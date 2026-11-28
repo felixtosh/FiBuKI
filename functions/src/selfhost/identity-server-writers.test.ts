@@ -24,6 +24,8 @@ import { saveIdentityCallable } from "../identity/saveIdentityCallable";
 import { linkIdentityPartners, restoreIdentity } from "../identity/identity";
 
 const db = getFirestore();
+/** The shim, as the module takes it. */
+const adminDb = db as unknown as FirebaseFirestore.Firestore;
 const USER = "stefan-test";
 
 const identityRef = () => db.doc(`users/${USER}/settings/userData`);
@@ -124,10 +126,10 @@ describe("the identity Partner sync writes its links back through the module", (
     const linkedBySync = (await identity())!.companies[0].partnerId;
 
     await expect(
-      linkIdentityPartners(db, USER, { companies: { [COMPANY.id]: { partnerId: "p-foreign", replaces: linkedBySync } } })
+      linkIdentityPartners(adminDb, USER, { companies: { [COMPANY.id]: { partnerId: "p-foreign", replaces: linkedBySync } } })
     ).rejects.toThrow(/not one of your Partners/);
     await expect(
-      linkIdentityPartners(db, USER, { companies: { [COMPANY.id]: { partnerId: "p-gone", replaces: linkedBySync } } })
+      linkIdentityPartners(adminDb, USER, { companies: { [COMPANY.id]: { partnerId: "p-gone", replaces: linkedBySync } } })
     ).rejects.toThrow(/not one of your Partners/);
 
     expect((await identity())!.companies[0].partnerId).toBe(linkedBySync);
@@ -246,12 +248,12 @@ describe("an account import keeps what the server keeps in the identity document
 
   it("puts the kept fields back beside a document that reappeared, without replacing anything in it", async () => {
     await identityRef().set({ country: "AT", taxNumber: "111111111" });
-    await restoreIdentity(db, USER, null, { finanzonline: FINANZONLINE });
+    await restoreIdentity(adminDb, USER, null, { finanzonline: FINANZONLINE });
     expect(await identity()).toMatchObject({ taxNumber: "111111111", finanzonline: FINANZONLINE });
 
     const newer = { ...FINANZONLINE, connectionStatus: "invalid" };
     await identityRef().set({ country: "AT", finanzonline: newer });
-    await restoreIdentity(db, USER, null, { finanzonline: FINANZONLINE });
+    await restoreIdentity(adminDb, USER, null, { finanzonline: FINANZONLINE });
     expect((await identity())!.finanzonline).toEqual(newer);
   });
 
