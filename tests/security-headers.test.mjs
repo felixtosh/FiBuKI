@@ -18,6 +18,11 @@ function headersFor(path, options) {
 }
 
 /** The values of one directive of the CSP a build sends. */
+// An exact entry of the directive's source list, never a substring of the policy.
+function hasSource(sources, origin) {
+  return sources.some((source) => source === origin);
+}
+
 function directive(options, name) {
   const csp = headers.contentSecurityPolicy(options);
   const found = csp
@@ -88,9 +93,9 @@ test("the self-host origins reach connect-src, img-src and frame-src; dev hosts 
     selfHostConnectSrc: ["https://api.example.test", "https://id.example.test"],
     selfHostMediaSrc: ["https://api.example.test"],
   };
-  assert.ok(directive(options, "connect-src").includes("https://id.example.test"));
-  assert.ok(directive(options, "img-src").includes("https://api.example.test"));
-  assert.ok(directive(options, "frame-src").includes("https://api.example.test"));
+  assert.ok(hasSource(directive(options, "connect-src"), "https://id.example.test"));
+  assert.ok(hasSource(directive(options, "img-src"), "https://api.example.test"));
+  assert.ok(hasSource(directive(options, "frame-src"), "https://api.example.test"));
   assert.equal(directive(PRODUCTION, "connect-src").includes("http://localhost:*"), false);
   assert.ok(directive(DEVELOPMENT, "connect-src").includes("http://localhost:*"));
 });
@@ -150,9 +155,9 @@ test("a production self-host deployment ships COOP same-origin and a policy with
   const scripts = shippedDirective(FIBUKI_COM, "script-src");
   assert.equal(scripts.includes("'unsafe-eval'"), false);
   assert.ok(scripts.includes("'wasm-unsafe-eval'"));
-  assert.ok(shippedDirective(FIBUKI_COM, "connect-src").includes("https://api.example.test"));
-  assert.ok(shippedDirective(FIBUKI_COM, "connect-src").includes("https://id.example.test"));
-  assert.ok(shippedDirective(FIBUKI_COM, "frame-src").includes("https://api.example.test"));
+  assert.ok(hasSource(shippedDirective(FIBUKI_COM, "connect-src"), "https://api.example.test"));
+  assert.ok(hasSource(shippedDirective(FIBUKI_COM, "connect-src"), "https://id.example.test"));
+  assert.ok(hasSource(shippedDirective(FIBUKI_COM, "frame-src"), "https://api.example.test"));
   assert.equal(shippedDirective(FIBUKI_COM, "connect-src").includes("http://localhost:*"), false);
   assert.equal(shippedHeaders(FIBUKI_COM, "/email-image.png").get("Cross-Origin-Resource-Policy"), "cross-origin");
 });
@@ -161,7 +166,7 @@ test("a production Firebase build ships COOP same-origin-allow-popups and ignore
   const env = { ...FIBUKI_COM, FIBUKI_BACKEND: undefined };
   assert.equal(shippedHeaders(env).get("Cross-Origin-Opener-Policy"), "same-origin-allow-popups");
   assert.equal(shippedDirective(env, "script-src").includes("'unsafe-eval'"), false);
-  assert.equal(shippedDirective(env, "connect-src").includes("https://api.example.test"), false);
+  assert.equal(hasSource(shippedDirective(env, "connect-src"), "https://api.example.test"), false);
 });
 
 test("anything but NODE_ENV=production is the dev server and keeps eval", () => {
