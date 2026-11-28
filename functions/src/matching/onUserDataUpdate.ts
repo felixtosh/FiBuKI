@@ -51,6 +51,7 @@ import {
 import { factChangeActivity } from "../fileFacts/applyFactChange";
 import { logActivity } from "../utils/activity";
 import { automationScope } from "../fiscalYears/settings";
+import { linkIdentityPartners, type IdentityPartnerLinks } from "../identity/identity";
 
 const db = getFirestore();
 
@@ -122,7 +123,9 @@ async function syncIdentityPartners(
   afterData: FirebaseFirestore.DocumentData
 ): Promise<void> {
   const now = Timestamp.now();
-  const updates: Record<string, unknown> = {};
+  // The Partners this run made or found. The identity module writes the links
+  // (#734), on the identity as it is stored then.
+  const links: IdentityPartnerLinks = { companies: {} };
 
   // === Sync Personal Entity ===
   const beforePersonal = beforeData.personalEntity as IdentityEntity | undefined;
@@ -138,7 +141,7 @@ async function syncIdentityPartners(
     );
 
     if (personalResult.partnerId && personalResult.partnerId !== afterPersonal.partnerId) {
-      updates["personalEntity.partnerId"] = personalResult.partnerId;
+      links.personal = personalResult.partnerId;
     }
   }
 
@@ -153,7 +156,6 @@ async function syncIdentityPartners(
   }
 
   // Sync each after company
-  const updatedCompanies: IdentityEntity[] = [];
   for (let i = 0; i < afterCompanies.length; i++) {
     const company = afterCompanies[i];
     if (!company.id) continue;
@@ -171,25 +173,12 @@ async function syncIdentityPartners(
       );
 
       if (result.partnerId && result.partnerId !== company.partnerId) {
-        // Track update to company's partnerId
-        updatedCompanies.push({ ...company, partnerId: result.partnerId });
-      } else {
-        updatedCompanies.push(company);
+        links.companies![company.id] = result.partnerId;
       }
-    } else {
-      updatedCompanies.push(company);
     }
 
     // Remove from before map (processed)
     beforeCompanyMap.delete(company.id);
-  }
-
-  // Check for any companies that were updated with new partnerIds
-  const companiesNeedUpdate = afterCompanies.some((c, i) =>
-    updatedCompanies[i]?.partnerId !== c.partnerId
-  );
-  if (companiesNeedUpdate) {
-    updates["companies"] = updatedCompanies;
   }
 
   // === Delete Partners for Removed Companies ===
@@ -201,13 +190,9 @@ async function syncIdentityPartners(
   }
 
   // === Apply Updates ===
-  if (Object.keys(updates).length > 0) {
-    const userDataRef = db.doc(`users/${userId}/settings/userData`);
-    await userDataRef.update({
-      ...updates,
-      updatedAt: now,
-    });
-    console.log(`[syncIdentityPartners] Updated userData:`, Object.keys(updates));
+  const linked = await linkIdentityPartners(db, userId, links);
+  if (linked.length > 0) {
+    console.log(`[syncIdentityPartners] Updated userData:`, linked);
   }
 }
 
@@ -674,20 +659,18 @@ export const onUserDataCreated = onDocumentCreated(
     }
 
     const now = Timestamp.now();
-    const updates: Record<string, unknown> = {};
+    const links: IdentityPartnerLinks = { companies: {}, legacy: {} };
 
     // Create partner for personal entity
     const personalEntity = data.personalEntity as IdentityEntity | undefined;
     if (personalEntity?.name?.trim()) {
       const partnerId = await createIdentityPartner(userId, "personalEntity", personalEntity, now);
-      updates["personalEntity.partnerId"] = partnerId;
+      links.personal = partnerId;
       console.log(`[onUserDataCreated] Created personal entity partner: ${partnerId}`);
     }
 
     // Create partners for companies
     const companies = (data.companies || []) as IdentityEntity[];
-    const updatedCompanies: IdentityEntity[] = [];
-    let companiesUpdated = false;
 
     for (const company of companies) {
       if (company.name?.trim() && !company.partnerId) {
@@ -697,23 +680,15 @@ export const onUserDataCreated = onDocumentCreated(
           company,
           now
         );
-        updatedCompanies.push({ ...company, partnerId });
-        companiesUpdated = true;
+        links.companies![company.id] = partnerId;
         console.log(`[onUserDataCreated] Created company partner for ${company.id}: ${partnerId}`);
-      } else {
-        updatedCompanies.push(company);
       }
-    }
-
-    if (companiesUpdated) {
-      updates["companies"] = updatedCompanies;
     }
 
     // === Legacy format support ===
     const name = data.name?.trim() || "";
     const companyName = data.companyName?.trim() || "";
     const identityPartnerIds: IdentityPartnerIds = data.identityPartnerIds || {};
-    let legacyUpdated = false;
 
     // Create name partner if set (legacy)
     if (name && !identityPartnerIds.name) {
@@ -728,8 +703,7 @@ export const onUserDataCreated = onDocumentCreated(
         createdAt: now,
       };
       const partnerId = await createIdentityPartner(userId, "personalEntity", legacyEntity, now);
-      identityPartnerIds.name = partnerId;
-      legacyUpdated = true;
+      links.legacy!.name = partnerId;
     }
 
     // Create companyName partner if set (legacy)
@@ -745,22 +719,13 @@ export const onUserDataCreated = onDocumentCreated(
         createdAt: now,
       };
       const partnerId = await createIdentityPartner(userId, `company:legacy`, legacyEntity, now);
-      identityPartnerIds.companyName = partnerId;
-      legacyUpdated = true;
+      links.legacy!.companyName = partnerId;
     }
 
-    if (legacyUpdated) {
-      updates["identityPartnerIds"] = identityPartnerIds;
-    }
-
-    // Apply updates
-    if (Object.keys(updates).length > 0) {
-      const userDataRef = db.doc(`users/${userId}/settings/userData`);
-      await userDataRef.update({
-        ...updates,
-        updatedAt: now,
-      });
-      console.log(`[onUserDataCreated] Updated userData with partner IDs:`, Object.keys(updates));
+    // Apply updates: the identity module writes the links (#734)
+    const linked = await linkIdentityPartners(db, userId, links);
+    if (linked.length > 0) {
+      console.log(`[onUserDataCreated] Updated userData with partner IDs:`, linked);
     } else {
       console.log(`[onUserDataCreated] No partners to create for user ${userId}`);
     }

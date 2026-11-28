@@ -11,6 +11,7 @@ import { Readable } from "stream";
 
 import { UserImport, ExportManifest } from "../types/user-export";
 import { parseCsv, prepareDocForImport } from "./csvParsers";
+import { deleteIdentity, restoreIdentity } from "../identity/identity";
 
 const BATCH_SIZE = 500;
 const PROCESSING_TIMEOUT_MS = 4 * 60 * 1000; // 4 minutes
@@ -75,8 +76,10 @@ async function processImport(
       "progress.phase": "wiping",
     });
 
-    // Wipe existing user data
-    await wipeUserData(db, userId, importRef, startTime);
+    // Wipe existing user data. What the server keeps in the identity document
+    // (the FinanzOnline status) is no part of an export's identity, so it is
+    // carried over the wipe and put back with the restore (#734).
+    const keptIdentityFields = await wipeUserData(db, userId, importRef, startTime);
 
     // Check timeout
     if (Date.now() - startTime > PROCESSING_TIMEOUT_MS) {
@@ -97,7 +100,8 @@ async function processImport(
       zipData,
       zipContent,
       importRef,
-      startTime
+      startTime,
+      keptIdentityFields
     );
 
     // Mark as completed
@@ -246,7 +250,7 @@ async function wipeUserData(
   userId: string,
   importRef: FirebaseFirestore.DocumentReference,
   startTime: number
-): Promise<void> {
+): Promise<Record<string, unknown>> {
   const collections = [
     "fileConnections",
     "files",
@@ -273,10 +277,12 @@ async function wipeUserData(
   await importRef.update({
     "progress.currentEntity": "Deleting user settings...",
   });
-  await db.doc(`users/${userId}/settings/userData`).delete();
+  const keptIdentityFields = await deleteIdentity(db, userId);
 
   // Delete notifications (optional, clean slate)
   await deleteSubcollection(db, `users/${userId}/notifications`);
+
+  return keptIdentityFields;
 }
 
 /**
@@ -338,7 +344,8 @@ async function importData_(
   zipData: ZipData,
   zipContent: Buffer,
   importRef: FirebaseFirestore.DocumentReference,
-  startTime: number
+  startTime: number,
+  keptIdentityFields: Record<string, unknown>
 ): Promise<Record<string, number>> {
   const counts: Record<string, number> = {
     sources: 0,
@@ -410,14 +417,13 @@ async function importData_(
     );
   }
 
-  // Import user data
+  // Import user data. The identity module writes it (#734): the export's
+  // document on top of what the server kept there, so an account's FinanzOnline
+  // status survives an import that carries none.
   if (zipData.userData) {
     await importRef.update({ "progress.currentEntity": "Importing user settings..." });
-    await db.doc(`users/${userId}/settings/userData`).set({
-      ...zipData.userData,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
   }
+  await restoreIdentity(db, userId, zipData.userData, keptIdentityFields);
 
   // Import storage files if included
   if (zipData.manifest?.includesStorageFiles) {
