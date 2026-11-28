@@ -23,6 +23,7 @@ import { markFileAsCopyCallable } from "../files/copyCallables";
 import * as billingCycle from "../matching/learnBillingCycle";
 import * as partnerProvenance from "../matching/partnerProvenance";
 import { performDeleteFile } from "../files/deleteFile";
+import { emailDomainSuspects, listEmailDomainSuspectsCallable } from "../fileConnections/emailDomainSuspects";
 
 const db = getFirestore();
 const ME = "writer-me";
@@ -583,5 +584,193 @@ describe("the Copy swap", () => {
     expect((await records()).map((r) => r.id)).toEqual([connectionDocId("f-orig", "t-1")]);
     expect(await isConnected("f-orig", "t-1")).toBe(true);
     expect((await data("files", "f-copy")).transactionIds).toEqual([]);
+  });
+});
+
+// #606: a File Connection teaches its Partner, and a Rejection takes back
+// exactly what that one connect taught.
+describe("what a File Connection taught, and what a Rejection takes back (#606)", () => {
+  const FROM = { sourceType: "gmail", searchPattern: "from:hetzner rechnung", resultType: "gmail_attachment", gmailMessageFrom: "Hetzner <billing@hetzner.com>" };
+
+  beforeEach(async () => {
+    vi.spyOn(billingCycle, "learnBillingCycleForPartner").mockResolvedValue(null);
+    await db.collection("partners").doc("p-1").set({ userId: ME, name: "Hetzner", emailDomains: [] });
+  });
+
+  const taught = async (fileId = "f-1", transactionId = "t-1") => (await records(fileId, transactionId))[0].data().taught;
+  const domains = async (partnerId = "p-1") => (await data("partners", partnerId)).emailDomains;
+  const patterns = async (partnerId = "p-1") =>
+    ((await data("partners", partnerId)).fileSourcePatterns ?? []).map((x: { pattern: string; usageCount: number }) => `${x.pattern} x${x.usageCount}`);
+
+  /** A second pair of the same Partner, its File from `sender`. */
+  async function otherPair(sender: string, origin: ConnectionOrigin = "auto") {
+    await seedFile("f-2", { gmailSenderDomain: sender });
+    await seedTx("t-2", { partnerId: "p-1", partnerType: "user" });
+    await connectFiles(db, ME, [{ fileId: "f-2", transactionId: "t-2" }], { origin });
+  }
+
+  it("a directed connect records the Partner, the domain it added and the patterns it created or counted", async () => {
+    await seedPair({ gmailSenderDomain: "hetzner.com" }, { partnerId: "p-1", partnerType: "user" });
+    await connectFiles(db, ME, [{ fileId: "f-1", transactionId: "t-1", sourceInfo: FROM }], { origin: "manual" });
+
+    expect(await taught()).toEqual({
+      partnerId: "p-1",
+      emailDomain: "hetzner.com",
+      patterns: [
+        { sourceType: "gmail", pattern: "from:hetzner.com", integrationId: null, resultType: "gmail_attachment" },
+        { sourceType: "gmail", pattern: "from:hetzner rechnung", integrationId: null, resultType: "gmail_attachment" },
+      ],
+    });
+  });
+
+  it("an automatic connect records only the domain", async () => {
+    await seedPair({ gmailSenderDomain: "hetzner.com" }, { partnerId: "p-1", partnerType: "user" });
+    await connectFiles(db, ME, [{ fileId: "f-1", transactionId: "t-1", sourceInfo: FROM }], { origin: "auto" });
+
+    expect(await taught()).toEqual({ partnerId: "p-1", emailDomain: "hetzner.com", patterns: [] });
+    expect(await patterns()).toEqual([]);
+  });
+
+  it("a connect records no domain the Partner already had, and nothing for a pair without a Partner", async () => {
+    await db.collection("partners").doc("p-1").update({ emailDomains: ["hetzner.com"] });
+    await seedPair({ gmailSenderDomain: "hetzner.com" }, { partnerId: "p-1", partnerType: "user" });
+    await connect("auto");
+    expect(await taught()).toEqual({ partnerId: "p-1", emailDomain: null, patterns: [] });
+
+    await seedFile("f-3", { gmailSenderDomain: "other.test" });
+    await seedTx("t-3");
+    await connectFiles(db, ME, [{ fileId: "f-3", transactionId: "t-3" }], { origin: "auto" });
+    expect(await taught("f-3", "t-3")).toEqual({ partnerId: null, emailDomain: null, patterns: [] });
+  });
+
+  it("a plain Unlink removes no domain", async () => {
+    await seedPair({ gmailSenderDomain: "hetzner.com" }, { partnerId: "p-1", partnerType: "user" });
+    await connectFiles(db, ME, [{ fileId: "f-1", transactionId: "t-1", sourceInfo: FROM }], { origin: "manual" });
+
+    await unlinkFile(db, ME, { fileId: "f-1", transactionId: "t-1" });
+
+    expect(await domains()).toEqual(["hetzner.com"]);
+    // The search pattern's use goes down as on every Unlink; the sender pattern stays.
+    expect(await patterns()).toEqual(["from:hetzner.com x1"]);
+  });
+
+  it("an Unlink with a Rejection removes the domain this connect taught, and the patterns it counted", async () => {
+    await seedPair({ gmailSenderDomain: "hetzner.com" }, { partnerId: "p-1", partnerType: "user" });
+    await connectFiles(db, ME, [{ fileId: "f-1", transactionId: "t-1", sourceInfo: FROM }], { origin: "manual" });
+
+    await unlinkFile(db, ME, { fileId: "f-1", transactionId: "t-1", reject: true });
+
+    expect(await domains()).toEqual([]);
+    expect(await patterns()).toEqual([]);
+    expect((await data("transactions", "t-1")).rejectedFileIds).toEqual(["f-1"]);
+  });
+
+  it("an Unlink with a Rejection keeps the domain another File Connection of that Partner supports", async () => {
+    await seedPair({ gmailSenderDomain: "hetzner.com" }, { partnerId: "p-1", partnerType: "user" });
+    await connect("auto");
+    await otherPair("hetzner.com");
+
+    await unlinkFile(db, ME, { fileId: "f-1", transactionId: "t-1", reject: true });
+
+    expect(await domains()).toEqual(["hetzner.com"]);
+  });
+
+  it("a File Connection from another sender, or of another Partner, is no support", async () => {
+    await db.collection("partners").doc("p-2").set({ userId: ME, name: "Other", emailDomains: [] });
+    await seedPair({ gmailSenderDomain: "hetzner.com" }, { partnerId: "p-1", partnerType: "user" });
+    await connect("auto");
+    await otherPair("elsewhere.test");
+    await seedFile("f-4", { gmailSenderDomain: "hetzner.com" });
+    await seedTx("t-4", { partnerId: "p-2", partnerType: "user" });
+    await connectFiles(db, ME, [{ fileId: "f-4", transactionId: "t-4" }], { origin: "auto" });
+
+    await unlinkFile(db, ME, { fileId: "f-1", transactionId: "t-1", reject: true });
+
+    expect(await domains("p-1")).toEqual(["elsewhere.test"]);
+    expect(await domains("p-2")).toEqual(["hetzner.com"]);
+  });
+
+  it("a Rejection leaves a domain this connect did not add", async () => {
+    await db.collection("partners").doc("p-1").update({ emailDomains: ["hetzner.com"] });
+    await seedPair({ gmailSenderDomain: "hetzner.com" }, { partnerId: "p-1", partnerType: "user" });
+    await connect("auto");
+
+    await unlinkFile(db, ME, { fileId: "f-1", transactionId: "t-1", reject: true });
+
+    expect(await domains()).toEqual(["hetzner.com"]);
+  });
+
+  describe("a legacy record, with nothing recorded", () => {
+    async function legacyPair() {
+      await db.collection("partners").doc("p-1").update({ emailDomains: ["hetzner.com", "kept.test"] });
+      await seedPair({ gmailSenderDomain: "hetzner.com" }, { partnerId: "p-1", partnerType: "user" });
+      await connect("auto");
+      const [record] = await records("f-1", "t-1");
+      const { taught: _taught, ...legacy } = record.data();
+      await record.ref.set(legacy);
+      expect(await taught()).toBeUndefined();
+    }
+
+    it("falls back to the File's sender domain and the Transaction's Partner", async () => {
+      await legacyPair();
+      await unlinkFile(db, ME, { fileId: "f-1", transactionId: "t-1", reject: true });
+      expect(await domains()).toEqual(["kept.test"]);
+    });
+
+    it("keeps the domain another File Connection supports, and on a plain Unlink", async () => {
+      await legacyPair();
+      await otherPair("hetzner.com");
+      await unlinkFile(db, ME, { fileId: "f-1", transactionId: "t-1", reject: true });
+      expect(await domains()).toEqual(["hetzner.com", "kept.test"]);
+
+      await unlinkFile(db, ME, { fileId: "f-2", transactionId: "t-2" });
+      expect(await domains()).toEqual(["hetzner.com", "kept.test"]);
+    });
+  });
+
+  describe("the admin report of suspect domains", () => {
+    async function suspects() {
+      await db.collection("partners").doc("p-1").update({ emailDomains: ["hetzner.com", "shared.test", "nofile.test"] });
+      await db.collection("partners").doc("p-2").set({ userId: ME, name: "Other", emailDomains: ["shared.test"] });
+      await db.collection("partners").doc("p-else").set({ userId: "someone-else", name: "Theirs", emailDomains: ["shared.test", "nofile.test"] });
+      await seedFile("f-h", { gmailSenderDomain: "hetzner.com", partnerId: "p-1" });
+      await seedFile("f-s1", { gmailSenderDomain: "shared.test", partnerId: "p-1" });
+      await seedFile("f-s2", { gmailSenderDomain: "shared.test", transactionIds: ["t-s2"] });
+      await seedTx("t-s2", { partnerId: "p-2", partnerType: "user", fileIds: ["f-s2"] });
+    }
+    const everything = async () => {
+      const out: Record<string, unknown> = {};
+      for (const name of ["partners", "files", "transactions", "fileConnections"]) {
+        const snap = await db.collection(name).get();
+        for (const d of snap.docs) out[`${name}/${d.id}`] = d.data();
+      }
+      return JSON.stringify(out);
+    };
+
+    it("lists a domain on two Partners and a domain with no File from that sender, and writes nothing", async () => {
+      await suspects();
+      const before = await everything();
+
+      const report = await emailDomainSuspects(db, ME);
+
+      expect(report.domainsOnSeveralPartners).toEqual([
+        { domain: "shared.test", partners: [{ partnerId: "p-1", partnerName: "Hetzner" }, { partnerId: "p-2", partnerName: "Other" }] },
+      ]);
+      expect(report.domainsWithoutFile).toEqual([{ partnerId: "p-1", partnerName: "Hetzner", domain: "nofile.test" }]);
+      expect(await everything()).toBe(before);
+    });
+
+    it("is an admin's to read", async () => {
+      await suspects();
+      const before = await everything();
+      const run = (uid: string, token: Record<string, unknown>, body: Record<string, unknown>) =>
+        (listEmailDomainSuspectsCallable as unknown as Callable).run({ data: body, auth: { uid, token } });
+
+      await expect(run(ME, {}, {})).rejects.toMatchObject({ code: "permission-denied" });
+      await expect(run("someone-else", {}, { userId: ME })).rejects.toMatchObject({ code: "permission-denied" });
+      const report = (await run("an-admin", { admin: true }, { userId: ME })) as { domainsWithoutFile: unknown[] };
+      expect(report.domainsWithoutFile).toHaveLength(1);
+      expect(await everything()).toBe(before);
+    });
   });
 });

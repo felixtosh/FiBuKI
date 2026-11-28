@@ -94,6 +94,17 @@ It refuses a connect (reason `closed`), an Unlink, a Rejection with it and the C
 when the Transaction is in the Closed stretch (#801, ADR-0018), reading the settings inside
 its Firestore transaction; a row the same plan creates is an insert and passes.
 
+**A File Connection records what it taught its Partner** (`taught` on the record, #606):
+the Partner, the email domain only if this connect added it, and the file source
+patterns it created or counted (an automated connect has none). A plain Unlink keeps
+the domain and lowers the record's search pattern as before. An Unlink with a Rejection
+takes back exactly what was taught: the domain goes unless another File Connection of
+that Partner has a File from the same sender, and the other taught patterns lose one
+use. A record from before #606 falls back to the File's sender domain and the
+Transaction's Partner. `listEmailDomainSuspectsCallable` (`listEmailDomainSuspects`,
+admins only) lists one domain on several Partners and a domain on a Partner with no
+File from that sender; it writes nothing.
+
 A File dated in the Closed stretch (#801) keeps its facts: the one File-facts applier
 refuses the panel's and MCP's corrections and the not-invoice ruling, and a correction that
 would date a File there. The recipient ruling and marking the File as a Copy are refused too:

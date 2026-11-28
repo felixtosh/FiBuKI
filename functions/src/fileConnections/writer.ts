@@ -62,6 +62,8 @@ import {
 import {
   learnFromConnection,
   unlearnFileSourcePattern,
+  unlearnFromRejection,
+  type ConnectionTaught,
   type FileConnectionSourceInfo,
 } from "./learning";
 
@@ -924,13 +926,54 @@ async function afterConnects(db: Db, userId: string, plan: ConnectPlan, options:
   await rematchRevertedTransactions(userId, [...plan.rematch]);
 
   for (const c of plan.connected) {
-    await learnFromConnection(db, userId, {
+    const taught = await learnFromConnection(db, userId, {
       origin: options.origin,
       partnerId: c.partnerId,
       transactionId: c.transactionId,
       fileData: c.fileData,
       sourceInfo: c.pair.sourceInfo,
     });
+    try {
+      await recordTaught(db, userId, c.fileId, c.transactionId, taught);
+    } catch (err) {
+      console.error("[fileConnections] Failed to record what the connection taught:", err);
+    }
+  }
+}
+
+/**
+ * Keep what a connect taught on the pair's record (#606), so a Rejection can
+ * take back exactly that. A pair connected again (a person confirming what
+ * automation connected) keeps the domain the first connect added.
+ */
+async function recordTaught(
+  db: Db,
+  userId: string,
+  fileId: string,
+  transactionId: string,
+  taught: ConnectionTaught
+): Promise<void> {
+  const records = await db
+    .collection(CONNECTIONS)
+    .where("userId", "==", userId)
+    .where("fileId", "==", fileId)
+    .where("transactionId", "==", transactionId)
+    .get();
+  for (const record of records.docs) {
+    const previous = record.data().taught as ConnectionTaught | undefined;
+    const samePartner = previous && previous.partnerId === taught.partnerId;
+    const patterns = [...(samePartner ? previous.patterns ?? [] : []), ...taught.patterns];
+    const merged: ConnectionTaught = {
+      partnerId: taught.partnerId,
+      emailDomain: taught.emailDomain ?? (samePartner ? previous.emailDomain : null),
+      patterns: patterns.filter(
+        (p, i) =>
+          patterns.findIndex(
+            (q) => q.sourceType === p.sourceType && q.pattern === p.pattern && q.integrationId === p.integrationId
+          ) === i
+      ),
+    };
+    await record.ref.update({ taught: merged });
   }
 }
 
@@ -1021,7 +1064,8 @@ export interface UnlinkResult {
 /**
  * Take a File Connection apart. Removes every record of the pair, takes the
  * pair off both id lists, derives a Partner the payee rule filled from the
- * Files that remain, and lowers the learned file source pattern's use.
+ * Files that remain, and lowers the learned file source pattern's use. With a
+ * Rejection, what the connect taught its Partner is taken back too (#606).
  */
 export async function unlinkFile(db: Db, userId: string, request: UnlinkRequest): Promise<UnlinkResult> {
   const { fileId, transactionId, reject = false, actor = "manual" } = request;
@@ -1110,6 +1154,8 @@ export async function unlinkFile(db: Db, userId: string, request: UnlinkRequest)
       rematch: revert.rematchTransactionId,
       // The pattern was learned on the Partner the pair held, before any revert.
       patternPartnerId: (before.partnerId as string | undefined) ?? (file.data.partnerId as string | undefined) ?? null,
+      transactionPartnerId: (before.partnerId as string | undefined) ?? null,
+      fileData: fileSnap.data()!,
     };
   });
 
@@ -1118,6 +1164,20 @@ export async function unlinkFile(db: Db, userId: string, request: UnlinkRequest)
       await unlearnFileSourcePattern(db, userId, result.patternPartnerId, transactionId, result.connection);
     } catch (err) {
       console.error("[fileConnections] Failed to decrement file source pattern:", err);
+    }
+  }
+  // A Rejection says the pair was wrong: what its connect taught is taken back (#606).
+  if (reject && result.connection) {
+    try {
+      await unlearnFromRejection(db, userId, {
+        fileId,
+        transactionId,
+        fileData: result.fileData,
+        connection: result.connection,
+        transactionPartnerId: result.transactionPartnerId,
+      });
+    } catch (err) {
+      console.error("[fileConnections] Failed to take back what the rejected connection taught:", err);
     }
   }
   await rematchRevertedTransactions(userId, [result.rematch]);

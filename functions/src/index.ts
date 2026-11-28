@@ -25,6 +25,8 @@ export { matchCategories } from "./matching/matchCategories";
 export { onCategoryCreate } from "./matching/onCategoryCreate";
 export { onCategoryUpdate } from "./matching/onCategoryUpdate";
 export { onTransactionUpdate } from "./matching/onTransactionUpdate";
+// The admin report of suspect learned email domains (#606).
+export { listEmailDomainSuspectsCallable as listEmailDomainSuspects } from "./fileConnections/emailDomainSuspects";
 // Partner email learning's callables (#631).
 export {
   addEmailDomainToPartnerCallable as addEmailDomainToPartner,

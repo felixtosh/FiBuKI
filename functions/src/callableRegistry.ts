@@ -149,6 +149,7 @@ export const CALLABLE_NAMES = [
   "listBankInstitutions",
   "listBenchmarkVersions",
   "listChatTraces",
+  "listEmailDomainSuspects",
   "listFolderChoices",
   "listInvoices",
   "lookupByVatId",
