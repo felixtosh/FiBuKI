@@ -28,8 +28,10 @@
  * mocked.
  *
  * Plus one geometry stub, scoped to this file: jsdom has no layout, so every
- * element's offsetWidth/offsetHeight is 0 and the virtualizer renders no body
- * rows at all. For the duration of these tests every element reports 1000 x
+ * element's size is 0 and the virtualizer renders no body rows at all. It reads
+ * the scroll container's clientWidth/clientHeight (offsetWidth/offsetHeight
+ * before @tanstack/virtual-core 3.18) and a row's offsetHeight, so both pairs
+ * are stubbed. For the duration of these tests every element reports 1000 x
  * 1000. That is a number we supply, not real layout, and nothing here asserts
  * against it: it only makes the scroll container big enough for all three rows
  * to mount. Which rows are on screen is not what this test is about.
@@ -229,7 +231,7 @@ import FilesPage from "@/app/(dashboard)/files/page";
 
 // --- Geometry stub (see the header) -----------------------------------------
 
-const STUBBED = ["offsetWidth", "offsetHeight"] as const;
+const STUBBED = ["offsetWidth", "offsetHeight", "clientWidth", "clientHeight"] as const;
 const originals = new Map<string, PropertyDescriptor | undefined>();
 
 beforeAll(() => {
@@ -243,6 +245,8 @@ afterAll(() => {
   for (const prop of STUBBED) {
     const original = originals.get(prop);
     if (original) Object.defineProperty(HTMLElement.prototype, prop, original);
+    // clientWidth/clientHeight live on Element.prototype: drop the shadow.
+    else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[prop];
   }
 });
 

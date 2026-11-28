@@ -4,6 +4,8 @@ import { use, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useSources } from "@/hooks/use-sources";
+import { useBankAccountsNoLongerInUse } from "@/hooks/use-bank-accounts-no-longer-in-use";
+import { activeFirst } from "@/functions/src/sources/bankAccountUse";
 import { useAuth } from "@/components/auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -69,6 +71,8 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
   // Rows the last sync skipped as dated before Tracked From (#794), per fiscal year.
   const [syncUntracked, setSyncUntracked] = useState(null as Record<string, number> | null);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  // For the edit dialog's linked-account picker (#817), read once it opens.
+  const { ids: noLongerInUseIds } = useBankAccountsNoLongerInUse({ enabled: isEditOpen });
   const [isAddCashPaymentOpen, setIsAddCashPaymentOpen] = useState(false);
   const [isEditingBalance, setIsEditingBalance] = useState(false);
   const [balanceInput, setBalanceInput] = useState("");
@@ -713,7 +717,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
         onClose={() => setIsEditOpen(false)}
         onSave={handleSaveEdit}
         source={source}
-        sources={sources}
+        sources={activeFirst(sources, noLongerInUseIds)}
       />
 
       {isCashBox ? (

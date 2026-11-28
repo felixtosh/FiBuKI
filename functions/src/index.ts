@@ -289,6 +289,7 @@ export {
   deleteSourceCallable as deleteSource,
   getBalanceAtDateCallable as getBalanceAtDate,
   getAccountBalancesCallable as getAccountBalances,
+  getBankAccountsNoLongerInUseCallable as getBankAccountsNoLongerInUse,
   backfillSourcePartnersCallable as backfillSourcePartners,
 } from "./sources";
 
