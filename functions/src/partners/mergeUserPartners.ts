@@ -999,7 +999,19 @@ export async function mergeUserPartnersInternal(
     );
   }
 
-  repointed.identityReferences = await repointIdentityPartners(db, userId, new Set(loserIds), survivorId);
+  const identityRepoint = await repointIdentityPartners(db, userId, new Set(loserIds), survivorId);
+  repointed.identityReferences = identityRepoint.repointed;
+
+  // An identity entity that came to name a loser after the plan was read (a
+  // "this is me" landing mid-merge) names the survivor now, and the survivor's
+  // update above did not carry its marker (#734). The identity sync does not
+  // repair that, so it is set here. Its own merge id: a write carrying the id
+  // the survivor already holds would read as somebody else's (#306).
+  if (identityRepoint.identitySourceField && isEmptyValue(mergedSurvivor.identitySourceField)) {
+    const marker: Doc = { identitySourceField: identityRepoint.identitySourceField, updatedAt: now };
+    stampMergeWrite(marker, newMergeWriteId());
+    await refs[0].update(marker);
+  }
 
   const tombstoneWrites = loserDocs.map((loser) => {
     const conflicts = conflictsByLoserId.get(loser.id);

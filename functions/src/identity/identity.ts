@@ -265,21 +265,36 @@ export async function writeIdentity(
 // Partner merge's repoint, the account import's restore
 // ============================================================================
 
+/** One link the identity sync wants set. */
+export interface IdentityPartnerLink {
+  /** The Partner the sync made or found for the entity. */
+  partnerId: string;
+  /** The link the sync read on the entity and means to replace (a Partner that is gone), if any. */
+  replaces?: string;
+}
+
 /** The Partners the identity sync made or found for the identity's entities. */
 export interface IdentityPartnerLinks {
   /** The personal entity's Partner. */
-  personal?: string;
+  personal?: IdentityPartnerLink;
   /** Company id -> that company's Partner. */
-  companies?: Record<string, string>;
-  /** The deprecated name / companyName pointers. */
+  companies?: Record<string, IdentityPartnerLink>;
+  /** Position in the stored list -> the Partner of a company stored without an id (a raw copy can hold one). */
+  companiesByPosition?: Record<number, IdentityPartnerLink>;
+  /** The deprecated name / companyName pointers; set only where none is stored. */
   legacy?: { name?: string; companyName?: string };
 }
+
+/** A link is set where the entity has none, or still has the one the sync read: a newer link is never replaced. */
+const takesLink = (stored: unknown, link: IdentityPartnerLink | undefined): link is IdentityPartnerLink =>
+  !!link && stored !== link.partnerId && (!stored || stored === link.replaces);
 
 /**
  * Link identity entities to their Partners (the identity sync's write-back).
  * It sets the links on the entities as they are stored now, not as the sync
  * read them: an entity that is gone by now gets no link and is not brought
- * back, and nothing else a save changed in the meantime is touched. Returns
+ * back, an entity linked to another Partner since the sync read it keeps that
+ * link, and nothing else a save changed in the meantime is touched. Returns
  * the fields it wrote.
  */
 export async function linkIdentityPartners(db: Db, userId: string, links: IdentityPartnerLinks): Promise<string[]> {
@@ -288,18 +303,18 @@ export async function linkIdentityPartners(db: Db, userId: string, links: Identi
     const fields: Doc = {};
 
     const personal = existing.personalEntity;
-    if (links.personal && isObject(personal) && personal.partnerId !== links.personal) {
-      fields.personalEntity = { ...personal, partnerId: links.personal };
+    if (isObject(personal) && takesLink(personal.partnerId, links.personal)) {
+      fields.personalEntity = { ...personal, partnerId: links.personal.partnerId };
     }
 
-    const companyLinks = links.companies ?? {};
     if (Array.isArray(existing.companies)) {
       let changed = false;
-      const next = (existing.companies as Doc[]).map((company) => {
-        const partnerId = isObject(company) && typeof company.id === "string" ? companyLinks[company.id] : undefined;
-        if (!partnerId || company.partnerId === partnerId) return company;
+      const next = (existing.companies as Doc[]).map((company, index) => {
+        if (!isObject(company)) return company;
+        const link = company.id ? links.companies?.[String(company.id)] : links.companiesByPosition?.[index];
+        if (!takesLink(company.partnerId, link)) return company;
         changed = true;
-        return { ...company, partnerId };
+        return { ...company, partnerId: link.partnerId };
       });
       if (changed) fields.companies = next;
     }
@@ -308,7 +323,7 @@ export async function linkIdentityPartners(db: Db, userId: string, links: Identi
     let legacyChanged = false;
     for (const key of ["name", "companyName"] as const) {
       const partnerId = links.legacy?.[key];
-      if (!partnerId || legacy[key] === partnerId) continue;
+      if (!partnerId || legacy[key]) continue;
       legacy[key] = partnerId;
       legacyChanged = true;
     }
@@ -402,21 +417,22 @@ export function planIdentityRepoint(data: Doc | undefined, loserIds: Set<string>
 /**
  * A Partner merge's repoint of the identity, worked out on the document as it
  * is stored when this runs, so a save that landed since the merge planned is
- * kept and what it linked is repointed too. Returns how many pointers moved.
+ * kept and what it linked is repointed too. Returns how many pointers moved
+ * and the marker of the entity that names the survivor now.
  */
 export async function repointIdentityPartners(
   db: Db,
   userId: string,
   loserIds: Set<string>,
   survivorId: string
-): Promise<number> {
-  let repointed = 0;
+): Promise<{ repointed: number; identitySourceField: string | null }> {
+  let result = { repointed: 0, identitySourceField: null as string | null };
   await transactIdentity(db, userId, (existing, now) => {
     const plan = planIdentityRepoint(existing, loserIds, survivorId);
-    repointed = plan.repointed;
+    result = { repointed: plan.repointed, identitySourceField: plan.identitySourceField };
     return Object.keys(plan.fields).length > 0 ? { ...plan.fields, updatedAt: now } : null;
   });
-  return repointed;
+  return result;
 }
 
 /** What the server keeps in the identity document beside the identity: every field no form holds (FinanzOnline). */
@@ -434,24 +450,34 @@ function serverKeptFields(data: Doc | undefined): Doc {
  */
 export async function deleteIdentity(db: Db, userId: string): Promise<Doc> {
   const ref = db.doc(identityDocPath(userId));
-  const kept = serverKeptFields((await ref.get()).data());
-  await ref.delete();
-  return kept;
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return {};
+    tx.delete(ref);
+    return serverKeptFields(snap.data() as Doc);
+  });
 }
 
 /**
  * The account import's restore: the exported document as it was, on top of
  * what the server kept (`kept` from the wipe, and anything written since).
  * A field the export carries wins; one it does not carry survives. With no
- * exported identity, only the kept fields are put back.
+ * exported identity, only the kept fields are put back, beside whatever the
+ * document holds by then.
  */
 export async function restoreIdentity(db: Db, userId: string, restored: Doc | null, kept: Doc = {}): Promise<void> {
   const ref = db.doc(identityDocPath(userId));
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
-    const server = { ...kept, ...serverKeptFields(snap.exists ? (snap.data() as Doc) : undefined) };
-    if (!restored && (snap.exists || Object.keys(server).length === 0)) return;
-    tx.set(ref, { ...server, ...(restored ?? {}), updatedAt: Timestamp.now() });
+    const stored = snap.exists ? (snap.data() as Doc) : undefined;
+    if (!restored) {
+      const missing = Object.fromEntries(Object.entries(kept).filter(([key]) => !stored || !(key in stored)));
+      if (Object.keys(missing).length === 0) return;
+      if (stored) tx.update(ref, missing);
+      else tx.set(ref, { ...missing, updatedAt: Timestamp.now() });
+      return;
+    }
+    tx.set(ref, { ...kept, ...serverKeptFields(stored), ...restored, updatedAt: Timestamp.now() });
   });
 }
 

@@ -141,7 +141,7 @@ async function syncIdentityPartners(
     );
 
     if (personalResult.partnerId && personalResult.partnerId !== afterPersonal.partnerId) {
-      links.personal = personalResult.partnerId;
+      links.personal = { partnerId: personalResult.partnerId, replaces: afterPersonal.partnerId };
     }
   }
 
@@ -173,7 +173,7 @@ async function syncIdentityPartners(
       );
 
       if (result.partnerId && result.partnerId !== company.partnerId) {
-        links.companies![company.id] = result.partnerId;
+        links.companies![company.id] = { partnerId: result.partnerId, replaces: company.partnerId };
       }
     }
 
@@ -659,20 +659,20 @@ export const onUserDataCreated = onDocumentCreated(
     }
 
     const now = Timestamp.now();
-    const links: IdentityPartnerLinks = { companies: {}, legacy: {} };
+    const links: IdentityPartnerLinks = { companies: {}, companiesByPosition: {}, legacy: {} };
 
     // Create partner for personal entity
     const personalEntity = data.personalEntity as IdentityEntity | undefined;
     if (personalEntity?.name?.trim()) {
       const partnerId = await createIdentityPartner(userId, "personalEntity", personalEntity, now);
-      links.personal = partnerId;
+      links.personal = { partnerId, replaces: personalEntity.partnerId };
       console.log(`[onUserDataCreated] Created personal entity partner: ${partnerId}`);
     }
 
     // Create partners for companies
     const companies = (data.companies || []) as IdentityEntity[];
 
-    for (const company of companies) {
+    for (const [index, company] of companies.entries()) {
       if (company.name?.trim() && !company.partnerId) {
         const partnerId = await createIdentityPartner(
           userId,
@@ -680,7 +680,10 @@ export const onUserDataCreated = onDocumentCreated(
           company,
           now
         );
-        links.companies![company.id] = partnerId;
+        // A raw copy (an import, an account migration) can store a company
+        // without an id; it is linked by its place in the list.
+        if (company.id) links.companies![company.id] = { partnerId };
+        else links.companiesByPosition![index] = { partnerId };
         console.log(`[onUserDataCreated] Created company partner for ${company.id}: ${partnerId}`);
       }
     }

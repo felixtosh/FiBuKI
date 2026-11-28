@@ -212,6 +212,8 @@ describe("Partner Merge", () => {
       const companies = store.getDoc(SETTINGS, "userData")!.companies as Doc[];
       expect(companies).toHaveLength(1);
       expect(companies[0].partnerId).toBe("survivor");
+      // The survivor is that company's Partner now, and says so.
+      expect(partnerDoc("survivor").identitySourceField).toBe("company:c1");
     });
   });
 

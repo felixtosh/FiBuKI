@@ -57,6 +57,10 @@ async function processImport(
 
   console.log(`[processUserImport] Starting import ${importId} for user ${userId}`);
 
+  // What the wipe took out of the identity document and the restore has not
+  // put back yet (#734).
+  let keptIdentityFields: Record<string, unknown> = {};
+
   try {
     // Download ZIP file
     const bucket = storage.bucket();
@@ -79,7 +83,7 @@ async function processImport(
     // Wipe existing user data. What the server keeps in the identity document
     // (the FinanzOnline status) is no part of an export's identity, so it is
     // carried over the wipe and put back with the restore (#734).
-    const keptIdentityFields = await wipeUserData(db, userId, importRef, startTime);
+    keptIdentityFields = await wipeUserData(db, userId, importRef, startTime);
 
     // Check timeout
     if (Date.now() - startTime > PROCESSING_TIMEOUT_MS) {
@@ -136,6 +140,15 @@ async function processImport(
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Unknown error";
     console.error(`[processUserImport] Failed import ${importId}:`, errorMessage);
+
+    // An import that fails after the wipe leaves no identity, but what the
+    // server kept in that document (the FinanzOnline status) was never the
+    // import's to drop: put it back (#734).
+    try {
+      await restoreIdentity(db, userId, null, keptIdentityFields);
+    } catch (restoreError) {
+      console.error(`[processUserImport] Could not put back the kept identity fields:`, restoreError);
+    }
 
     await importRef.update({
       status: "failed",
@@ -277,12 +290,13 @@ async function wipeUserData(
   await importRef.update({
     "progress.currentEntity": "Deleting user settings...",
   });
-  const keptIdentityFields = await deleteIdentity(db, userId);
 
   // Delete notifications (optional, clean slate)
   await deleteSubcollection(db, `users/${userId}/notifications`);
 
-  return keptIdentityFields;
+  // Last, so nothing in the wipe can fail between taking the kept fields out
+  // and handing them to the caller, who puts them back (#734).
+  return deleteIdentity(db, userId);
 }
 
 /**
