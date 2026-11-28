@@ -21,6 +21,8 @@ import { formatIban, normalizeIban } from "@/lib/import/deduplication";
 import { BankAccount } from "@/hooks/use-bank-connection";
 import { TransactionSource } from "@/types/source";
 import { useAuth } from "@/components/auth";
+import { useBankAccountsNoLongerInUse } from "@/hooks/use-bank-accounts-no-longer-in-use";
+import { activeFirst } from "@/functions/src/sources/bankAccountUse";
 
 interface AccountSelection {
   accountId: string;
@@ -43,6 +45,8 @@ function SelectAccountsContent() {
 
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [existingSources, setExistingSources] = useState<TransactionSource[]>([]);
+  // "Link to existing" offers the Bank Accounts in use first (#817).
+  const { ids: noLongerInUseIds } = useBankAccountsNoLongerInUse();
   const [selections, setSelections] = useState<Map<string, AccountSelection>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -320,7 +324,7 @@ function SelectAccountsContent() {
                           key={account.accountId}
                           account={account}
                           selection={selection}
-                          existingSources={existingSources}
+                          existingSources={activeFirst(existingSources, noLongerInUseIds)}
                           onUpdate={(updates) => updateSelection(account.accountId, updates)}
                         />
                       );

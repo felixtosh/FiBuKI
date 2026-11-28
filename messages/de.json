@@ -1448,6 +1448,10 @@
       "chooseCashBox": "Kassa wählen",
       "noCashBox": "Noch keine Kassa. Beim Speichern wird eine namens „{name}“ angelegt.",
       "defaultCashBoxName": "Kassa"
+    },
+    "noLongerInUse": {
+      "title": "Nicht mehr in Verwendung",
+      "hint": "Die letzte Transaktion dieser Bankkonten liegt nicht nach „Abgeschlossen bis“, und es ist keine Bank verbunden. Sie bleiben lesbar, und ein Import in sie ist weiterhin möglich."
     }
   }
 }
