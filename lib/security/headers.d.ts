@@ -10,3 +10,6 @@ export function contentSecurityPolicy(options: {
 }): string;
 
 export function securityHeaderRules(csp: string, options?: { selfHost?: boolean }): HeaderRule[];
+
+/** The header rules a build ships, from `process.env` alone. */
+export function securityHeadersFromEnv(env: Record<string, string | undefined>): HeaderRule[];

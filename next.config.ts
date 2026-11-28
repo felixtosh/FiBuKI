@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 import path from "path";
 import { fileURLToPath } from "url";
 import createNextIntlPlugin from "next-intl/plugin";
-import { contentSecurityPolicy, securityHeaderRules } from "./lib/security/headers.js";
+import { securityHeadersFromEnv } from "./lib/security/headers.js";
 
 const withNextIntl = createNextIntlPlugin("./i18n/request.ts");
 
@@ -60,29 +60,6 @@ const SELFHOST_ALIASES_TURBO: Record<string, string> = Object.fromEntries(
   Object.entries(SELFHOST_SHIMS).map(([spec, file]) => [spec, `./lib/selfhost/${file}`]),
 );
 
-// The self-host client talks to fibuki-api and Authentik from the browser, so
-// the strict CSP must allow those origins. connect-src: XHR/fetch to the data
-// plane (API) + OIDC discovery/token endpoints (issuer). img-src/frame-src: the
-// API origin serves storage downloads rendered as <img>/<iframe> (?token= URLs).
-function safeOrigin(u?: string): string | null {
-  if (!u) return null;
-  try {
-    return new URL(u).origin;
-  } catch {
-    return null;
-  }
-}
-const SELFHOST_API_ORIGIN = IS_SELFHOST ? safeOrigin(process.env.NEXT_PUBLIC_FIBUKI_API_URL) : null;
-const SELFHOST_OIDC_ORIGIN = IS_SELFHOST ? safeOrigin(process.env.NEXT_PUBLIC_OIDC_ISSUER) : null;
-const SELFHOST_CONNECT_SRC = [SELFHOST_API_ORIGIN, SELFHOST_OIDC_ORIGIN].filter(Boolean) as string[];
-const SELFHOST_MEDIA_SRC = [SELFHOST_API_ORIGIN].filter(Boolean) as string[];
-
-const CSP = contentSecurityPolicy({
-  isDev: IS_DEV,
-  selfHostConnectSrc: SELFHOST_CONNECT_SRC,
-  selfHostMediaSrc: SELFHOST_MEDIA_SRC,
-});
-
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   // imapflow is a Node-only IMAP client used by /api/mail/imap/connect; keep it
@@ -112,7 +89,7 @@ const nextConfig: NextConfig = {
     return config;
   },
   async headers() {
-    return securityHeaderRules(CSP, { selfHost: IS_SELFHOST });
+    return securityHeadersFromEnv(process.env);
   },
   async redirects() {
     // /categories was a duplicate of /settings/categories (#650). Next keeps the
