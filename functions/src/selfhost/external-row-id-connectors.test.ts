@@ -235,7 +235,45 @@ describe("the finAPI sync stores finAPI's transaction id as the External Row Id"
     expect(await lastSyncAt()).toBeDefined();
   }, 120_000);
 
-  it("a sync that fails before every row is stored leaves its last-sync time where it was", async () => {
+  it("a sync that stores one batch and then fails keeps its last-sync time, and the next sync stores the rest once", async () => {
+    const lines: FinapiLine[] = Array.from({ length: 620 }, (_, i) => ({
+      id: 7000 + i,
+      bankBookingDate: `2024-${String((i % 12) + 1).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}`,
+      amount: -(i + 1),
+      counterpartName: `Shop ${i}`,
+    }));
+    stubFinapi(lines);
+    // The first write batch (500 rows) is stored, the second is refused.
+    const realBatch = db.batch.bind(db);
+    let batches = 0;
+    const batch = vi.spyOn(db, "batch").mockImplementation(() => {
+      const made = realBatch();
+      if (++batches === 2) {
+        made.commit = async () => {
+          throw new Error("store unavailable");
+        };
+      }
+      return made;
+    });
+    try {
+      await expect(sync()).rejects.toThrow("store unavailable");
+    } finally {
+      batch.mockRestore();
+    }
+    expect((await db.collection("transactions").where("sourceId", "==", "fin-1").get()).size).toBe(500);
+    expect(await lastSyncAt()).toBeUndefined();
+
+    // The next sync fetches the same range: the stored rows are duplicates, the rest is written.
+    expect(await sync()).toMatchObject({ imported: 120, skipped: 500, total: 620 });
+
+    const rows = await db.collection("transactions").where("sourceId", "==", "fin-1").get();
+    expect(rows.size).toBe(620);
+    expect(new Set(rows.docs.map((d) => d.data().externalRowId))).toEqual(new Set(lines.map((l) => String(l.id))));
+    expect(await lastSyncAt()).toBeDefined();
+  }, 120_000);
+
+  // A guard only: this held before #824 too, since the time was always written last.
+  it("a sync that fails before any row is stored leaves its last-sync time where it was", async () => {
     stubFinapi([{ id: 101, bankBookingDate: "2024-03-01", amount: -10, counterpartName: "A" }]);
     // The store refuses the write: nothing of this sync is kept.
     const batch = vi.spyOn(db, "batch").mockImplementation(() => {
