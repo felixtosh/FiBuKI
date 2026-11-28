@@ -1,11 +1,10 @@
 /**
- * Deleting every Transaction of a Bank Account: what the
- * `deleteTransactionsBySource` callable and a bank sync whose start year
- * changed (#810) both run. Individual Transactions are never deleted
- * (accounting integrity); these go together, with their Bank Account's
- * contents. Deleting the Bank Account itself (sources/deleteSource.ts) and
- * deleting one Import (imports/deleteImportRecord.ts) still run their own
- * loops, which detach Files and adjust neither count.
+ * Deleting Transactions together: every Transaction of a Bank Account (the
+ * `deleteTransactionsBySource` callable, a bank sync whose start year changed
+ * (#810), and deleting the Bank Account itself, sources/deleteSource.ts), or
+ * every Transaction of one Import (imports/deleteImportRecord.ts). Individual
+ * Transactions are never deleted (accounting integrity). All four run
+ * `deleteTransactionDocs`, so they leave the same state behind (#825).
  *
  * - Refused whole when one of them is dated in the Closed stretch (#794).
  * - Every File comes off them first, through the File Connection writer
@@ -131,20 +130,37 @@ export async function deleteSourceTransactions(
     .where("userId", "==", userId)
     .where("sourceId", "==", sourceId)
     .get();
-  if (snapshot.empty) return { deleted: 0, countedTowardQuota: 0 };
+  return deleteTransactionDocs(db, userId, snapshot.docs, "A Transaction of this Bank Account", detach);
+}
+
+/**
+ * Delete these Transactions of the User: the whole set a caller read, a Bank
+ * Account's or an Import's. `closedSubject` starts the refusal when one of
+ * them is dated in the Closed stretch. A caller that takes anything else
+ * apart first (an Import's CSV file, a Bank Account's Imports) checks the
+ * Closed stretch itself before that.
+ */
+export async function deleteTransactionDocs(
+  db: Db,
+  userId: string,
+  docs: FirebaseFirestore.QueryDocumentSnapshot[],
+  closedSubject: string,
+  detach: DetachTransactionsOptions = {}
+): Promise<DeletedSourceTransactions> {
+  if (docs.length === 0) return { deleted: 0, countedTowardQuota: 0 };
 
   // Filed years keep their evidence (#794): refused whole, before anything is taken apart.
   await assertNotClosed(
     db,
     userId,
-    snapshot.docs.map((d) => toDateSafe(d.data().date)),
-    "A Transaction of this Bank Account"
+    docs.map((d) => toDateSafe(d.data().date)),
+    closedSubject
   );
 
   let deleted = 0;
   let countedTowardQuota = 0;
-  for (let i = 0; i < snapshot.docs.length; i += BATCH_SIZE) {
-    const chunk = snapshot.docs.slice(i, i + BATCH_SIZE);
+  for (let i = 0; i < docs.length; i += BATCH_SIZE) {
+    const chunk = docs.slice(i, i + BATCH_SIZE);
     const rows = chunk.map((d) => d.data());
     const holders = await categoryHolders(db, userId, rows);
 

@@ -5,8 +5,7 @@
 
 import { getStorage } from "firebase-admin/storage";
 import { createCallable, HttpsError } from "../utils/createCallable";
-import { detachTransactions } from "../fileConnections/writer";
-import { deleteTransactionLeftovers } from "../transactions/deleteTransactionLeftovers";
+import { deleteTransactionDocs } from "../transactions/deleteSourceTransactions";
 import { assertNotClosed } from "../fiscalYears/fiscalYears";
 import { toDateSafe } from "../utils/toDateSafe";
 
@@ -83,34 +82,17 @@ export const deleteImportRecordCallable = createCallable<
       .where("userId", "==", ctx.userId);
 
     const txSnapshot = await txQuery.get();
-    let deletedTransactions = 0;
 
-    // Batch delete transactions (Firestore has 500 doc limit per batch)
-    const BATCH_SIZE = 500;
-    const docs = txSnapshot.docs;
-
-    for (let i = 0; i < docs.length; i += BATCH_SIZE) {
-      const chunk = docs.slice(i, i + BATCH_SIZE);
-      // Take every File off them first, through the File Connection writer
-      // (#612): only these Transactions leave the Files' lists, and their
-      // records go with them.
-      await detachTransactions(
-        ctx.db,
-        ctx.userId,
-        chunk.map((d) => ({ id: d.id, data: d.data() }))
-      );
-
-      const batch = ctx.db.batch();
-      for (const txDoc of chunk) {
-        batch.delete(txDoc.ref);
-        deletedTransactions++;
-      }
-
-      await batch.commit();
-      // Their edit history and receipt searches go too: the same line imported
-      // again takes the same document id (#809).
-      await deleteTransactionLeftovers(ctx.db, chunk.map((d) => d.id));
-    }
+    // The shared delete (#825), over this Import's rows only: every File comes
+    // off them through the File Connection writer (#612), each No-document
+    // Category's count and the quota go down as for a Bank Account's rows
+    // (#799), and their edit history and receipt searches go too (#809).
+    const { deleted: deletedTransactions } = await deleteTransactionDocs(
+      ctx.db,
+      ctx.userId,
+      txSnapshot.docs,
+      "A Transaction of this Import"
+    );
 
     // Delete the import record
     await importRef.delete();

@@ -36,6 +36,12 @@ vi.mock("../../utils/createCallable", () => ({
   },
 }));
 
+// The mock store keeps no subcollections; what a deleted Transaction leaves
+// under its own document is covered against the self-host database.
+vi.mock("../../transactions/deleteTransactionLeftovers", () => ({
+  deleteTransactionLeftovers: async () => {},
+}));
+
 import { deleteSourceInternal } from "../deleteSource";
 
 const USER = "user-1";
