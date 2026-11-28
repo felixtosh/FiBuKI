@@ -14,7 +14,7 @@
 
 process.env.FIBUKI_STORAGE = "memory";
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { getFirestore, Timestamp, __resetFirestoreShim, __whenShimIdle } from "./firestore-shim";
 import { __resetTriggerShim } from "./trigger-shim";
 
@@ -29,6 +29,7 @@ import {
   removeNoReceiptCategoryFromTransaction,
   removePartnerFromCategory,
   seedCategories,
+  setCategoryLessonTimeoutForTest,
   unassignAutomaticCategory,
   whenCategoryTeachingSettles,
 } from "../noReceiptCategories/categories";
@@ -800,5 +801,85 @@ describe("seeding only ever creates (review B4)", () => {
     const live = await db.collection("noReceiptCategories").where("userId", "==", USER).where("isActive", "==", true).get();
     expect(live.docs.filter((d) => d.data().templateId === "bank-fees")).toHaveLength(1);
     expect(live.size).toBe(NO_RECEIPT_CATEGORY_TEMPLATES.length);
+  });
+});
+
+describe("teaching is queued per User, and a lesson that hangs is given up on (review round 2)", () => {
+  /** Learning for `stuckPartner` never answers; every other call answers at once. */
+  function hangFor(stuckPartner: string) {
+    learn.mockImplementation((...args: unknown[]) =>
+      (args[1] as { partnerId: string }).partnerId === stuckPartner
+        ? new Promise<never>(() => undefined)
+        : Promise.resolve({ patternsLearned: 0, patterns: [], excludePatterns: [], transactionsMatched: 0 })
+    );
+  }
+  const learnedFor = () => learn.mock.calls.map(([uid, pair]) => `${uid}:${(pair as { partnerId: string }).partnerId}`);
+
+  beforeEach(async () => {
+    await seedCategory("c-fees");
+    await seedCategory("c-other", {}, OTHER);
+    await db.collection("partners").doc("p-stuck").set({ userId: USER, name: "Stuck" });
+    await db.collection("partners").doc("p-next").set({ userId: USER, name: "Next" });
+    await db.collection("partners").doc("p-theirs").set({ userId: OTHER, name: "Theirs" });
+    await seedTransaction("t-stuck", { partnerId: "p-stuck" });
+    await seedTransaction("t-next", { partnerId: "p-next" });
+    await seedTransaction("t-theirs", { partnerId: "p-theirs" }, OTHER);
+  });
+
+  afterEach(async () => {
+    // The hung lesson is given up on after its timeout, so no run outlives its test.
+    await whenCategoryTeachingSettles();
+    setCategoryLessonTimeoutForTest();
+    learn.mockReset();
+    learn.mockResolvedValue({ patternsLearned: 0, patterns: [], excludePatterns: [], transactionsMatched: 0 });
+  });
+
+  it("a lesson that never settles does not block another User's lesson", async () => {
+    hangFor("p-stuck");
+    // Long enough that everything below happens while the lesson still hangs.
+    setCategoryLessonTimeoutForTest(1_500);
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t-stuck", categoryId: "c-fees" });
+    await vi.waitFor(() => expect(learnedFor()).toEqual([`${USER}:p-stuck`]));
+
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t-theirs", categoryId: "c-other" }, OTHER);
+
+    // The other User's learning ran while the first User's is still hanging.
+    await vi.waitFor(() => expect(learnedFor()).toEqual([`${USER}:p-stuck`, `${OTHER}:p-theirs`]));
+    // The same User's next lesson waits behind the hung one.
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t-next", categoryId: "c-fees" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(learnedFor()).toEqual([`${USER}:p-stuck`, `${OTHER}:p-theirs`]);
+  });
+
+  it("after the timeout the same User's next lesson runs", async () => {
+    hangFor("p-stuck");
+    setCategoryLessonTimeoutForTest(80);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t-stuck", categoryId: "c-fees" });
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t-next", categoryId: "c-fees" });
+    await whenCategoryTeachingSettles();
+
+    expect(learnedFor()).toEqual([`${USER}:p-stuck`, `${USER}:p-next`]);
+    expect(errors.mock.calls.map((c) => String(c[0])).some((line) => line.includes("did not finish within 80 ms"))).toBe(true);
+    errors.mockRestore();
+  });
+
+  it("a lesson that throws does not skip the ones after it, in its run or the next", async () => {
+    learn.mockImplementation((...args: unknown[]) =>
+      (args[1] as { partnerId: string }).partnerId === "p-stuck"
+        ? Promise.reject(new Error("model said no"))
+        : Promise.resolve({ patternsLearned: 0, patterns: [], excludePatterns: [], transactionsMatched: 0 })
+    );
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["t-stuck", "t-next"], categoryId: "c-fees" });
+    await seedTransaction("t-later", { partnerId: "p-next" });
+    await call(removeNoReceiptCategoryCallable, { transactionId: "t-next" });
+    await whenCategoryTeachingSettles();
+
+    expect(learnedFor()).toEqual([`${USER}:p-stuck`, `${USER}:p-next`, `${USER}:p-next`]);
+    expect((await partner("p-next")).categoryManualRemovals).toHaveLength(1);
+    errors.mockRestore();
   });
 });

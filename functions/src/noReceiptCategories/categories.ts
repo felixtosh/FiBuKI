@@ -69,51 +69,86 @@ export interface TeachOptions {
   lessons?: CategoryLessons | false;
 }
 
-/** One teaching run at a time in this process: learning calls a model and re-matches a Partner's Transactions. */
-let teaching: Promise<void> = Promise.resolve();
+/**
+ * How long one lesson (a Partner's stored removal, one Partner and category
+ * pair's learning, one re-match) may take. Learning makes two or three model
+ * calls, each without a timeout of its own; one that never answers is given
+ * up on here, logged, and the next lesson runs. The work it started is not
+ * cancelled, only no longer waited for.
+ */
+export const CATEGORY_LESSON_TIMEOUT_MS = 90_000;
+let lessonTimeoutMs = CATEGORY_LESSON_TIMEOUT_MS;
+
+/** For tests: a shorter lesson timeout. No argument restores `CATEGORY_LESSON_TIMEOUT_MS`. */
+export function setCategoryLessonTimeoutForTest(ms: number = CATEGORY_LESSON_TIMEOUT_MS): void {
+  lessonTimeoutMs = ms;
+}
+
+/**
+ * Each User's teaching runs, one after the other: learning calls a model and
+ * re-matches a Partner's Transactions, so a User's runs do not overlap. One
+ * chain per User, dropped when it empties, so nobody waits behind another
+ * User's bulk edit or behind a model call that hangs for them.
+ */
+const teachingByUser = new Map<string, Promise<void>>();
 
 /**
  * Teach what was collected, after the writes, without holding the caller, as
- * the browser did. Runs queue behind each other. A failure is logged; the
- * assigns and removes it follows stay done.
+ * the browser did. A failure or a timeout is logged; the assigns and removes
+ * it follows stay done, and the User's next run still runs.
  */
 export function teachCategoryLessons(db: Db, userId: string, lessons: CategoryLessons): void {
   if (lessons.partnerRemovals.length === 0 && lessons.learn.size === 0 && lessons.rematch.size === 0) return;
-  teaching = teaching.then(() => runLessons(db, userId, lessons));
+  const before = teachingByUser.get(userId) ?? Promise.resolve();
+  const run: Promise<void> = before
+    .catch(() => undefined)
+    .then(() => runLessons(db, userId, lessons))
+    .catch((error) => console.error("[categories] teaching run failed:", error))
+    .finally(() => {
+      if (teachingByUser.get(userId) === run) teachingByUser.delete(userId);
+    });
+  teachingByUser.set(userId, run);
+}
+
+/** One lesson, given up on after the timeout. Never rejects. */
+async function lesson(label: string, work: () => Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), lessonTimeoutMs);
+  });
+  try {
+    const outcome = await Promise.race([work().then(() => "done" as const), timedOut]);
+    if (outcome === "timeout") {
+      console.error(`[categories] ${label} did not finish within ${lessonTimeoutMs} ms: skipped`);
+    }
+  } catch (error) {
+    console.error(`[categories] ${label} failed:`, error);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function runLessons(db: Db, userId: string, lessons: CategoryLessons): Promise<void> {
-  const attempt = async (label: string, work: () => Promise<unknown>) => {
-    try {
-      await work();
-    } catch (error) {
-      console.error(`[categories] ${label} failed:`, error);
-    }
-  };
   for (const r of lessons.partnerRemovals) {
-    await attempt("partner category removal", () =>
+    await lesson("partner category removal", () =>
       r.kind === "store"
         ? storePartnerCategoryRemoval(db, userId, r.partnerId, r.categoryId, r.transactionId, r.tx)
         : clearPartnerCategoryRemoval(db, userId, r.partnerId, r.categoryId, r.transactionId)
     );
   }
   for (const pair of lessons.learn.values()) {
-    await attempt("partner category learning", () =>
+    await lesson("partner category learning", () =>
       learnPartnerCategory(userId, pair.partnerId, pair.categoryId, pair.transactionId)
     );
   }
   if (lessons.rematch.size > 0) {
-    await attempt("category re-matching", () => rematchTransactions(userId, [...lessons.rematch]));
+    await lesson("category re-matching", () => rematchTransactions(userId, [...lessons.rematch]));
   }
 }
 
-/** Resolves once every teaching run queued so far has finished (tests, one-off scripts). */
+/** Resolves once every teaching run queued so far, for every User, has finished (tests, one-off scripts). */
 export async function whenCategoryTeachingSettles(): Promise<void> {
-  let seen: Promise<void> | undefined;
-  while (seen !== teaching) {
-    seen = teaching;
-    await seen;
-  }
+  while (teachingByUser.size > 0) await Promise.all([...teachingByUser.values()]);
 }
 
 function lessonsFor(options: TeachOptions): { lessons: CategoryLessons | null; own: boolean } {
