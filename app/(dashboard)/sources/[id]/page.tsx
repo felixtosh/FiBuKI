@@ -72,7 +72,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
   const [syncUntracked, setSyncUntracked] = useState(null as Record<string, number> | null);
   const [isEditOpen, setIsEditOpen] = useState(false);
   // For the edit dialog's linked-account picker (#817), read once it opens.
-  const noLongerInUseIds = useBankAccountsNoLongerInUse({ enabled: isEditOpen });
+  const { ids: noLongerInUseIds } = useBankAccountsNoLongerInUse({ enabled: isEditOpen });
   const [isAddCashPaymentOpen, setIsAddCashPaymentOpen] = useState(false);
   const [isEditingBalance, setIsEditingBalance] = useState(false);
   const [balanceInput, setBalanceInput] = useState("");

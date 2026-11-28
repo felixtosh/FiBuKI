@@ -14,17 +14,31 @@ import en from "@/messages/en.json";
 import type { TransactionSource } from "@/types/source";
 import type { TaxFile } from "@/types/file";
 
-const server = vi.hoisted(() => ({ noLongerInUse: [] as string[], calls: [] as string[] }));
-const held = vi.hoisted(() => ({ sources: [] as unknown[] }));
+const server = vi.hoisted(() => ({
+  noLongerInUse: [] as string[],
+  calls: [] as string[],
+  /** The read fails. */
+  fails: false,
+  /** When set, the read waits for it. */
+  gate: null as Promise<void> | null,
+}));
+const held = vi.hoisted(() => ({ sources: [] as unknown[], loading: false }));
 
 vi.mock("@/lib/firebase/callable", () => ({
   callFunction: vi.fn(async (name: string) => {
     server.calls.push(name);
+    if (server.gate) await server.gate;
+    if (server.fails) throw new Error("unavailable");
     return { sourceIds: server.noLongerInUse };
   }),
 }));
 vi.mock("@/components/auth", () => ({ useAuth: () => ({ userId: "u-1" }) }));
-vi.mock("@/hooks/use-sources", () => ({ useSources: () => ({ sources: held.sources }) }));
+vi.mock("@/hooks/use-sources", () => ({
+  useSources: () => ({ sources: held.sources, loading: held.loading, addSource: async () => "s-new" }),
+}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }) }));
+vi.mock("@/hooks/use-page-title", () => ({ usePageTitle: () => {} }));
+vi.mock("@/components/sources/add-source-dialog", () => ({ AddSourceDialog: () => null }));
 // The dialog's own behaviour is covered elsewhere; here only the order it is handed.
 vi.mock("@/components/sources/add-cash-payment-dialog", () => ({
   AddCashPaymentDialog: ({ cashBoxes }: { cashBoxes: Array<{ id: string; name: string }> }) => (
@@ -38,6 +52,7 @@ vi.mock("@/components/sources/add-cash-payment-dialog", () => ({
 
 import { SourceList } from "@/components/sources/source-list";
 import { useFileCashPayment } from "@/components/files/file-cash-payment-action";
+import SourcesPage from "@/app/(dashboard)/sources/page";
 
 function account(id: string, name: string, extra: Partial<TransactionSource> = {}): TransactionSource {
   return { id, name, accountKind: "bank_account", type: "csv", currency: "EUR", isActive: true, userId: "u-1", ...extra } as TransactionSource;
@@ -64,7 +79,70 @@ function renderList(noLongerInUseIds: ReadonlySet<string>, onSourceClick = vi.fn
 beforeEach(() => {
   server.noLongerInUse = [];
   server.calls.length = 0;
+  server.fails = false;
+  server.gate = null;
   held.sources = [];
+  held.loading = false;
+});
+
+function renderPage() {
+  return render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <SourcesPage />
+    </NextIntlClientProvider>
+  );
+}
+
+describe("the Bank Accounts page", () => {
+  it("shows no account until the groups are known, then each in its group, after one read", async () => {
+    let answer = () => {};
+    server.gate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    server.noLongerInUse = ["s-old"];
+    // The accounts still load: nothing is asked yet.
+    held.loading = true;
+    const page = renderPage();
+    expect(server.calls).toEqual([]);
+
+    held.sources = [OLD, CURRENT];
+    held.loading = false;
+    page.rerender(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <SourcesPage />
+      </NextIntlClientProvider>
+    );
+
+    // Asked, not answered: no card is on screen as "in use" to be moved later.
+    await waitFor(() => expect(server.calls).toEqual(["getBankAccountsNoLongerInUse"]));
+    expect(screen.queryByText("SevDesk 2019")).toBeNull();
+    expect(screen.queryByText("Erste Business")).toBeNull();
+
+    answer();
+
+    await waitFor(() => expect(screen.getByText("Erste Business")).toBeTruthy());
+    expect(screen.getByRole("button", { name: /No longer in use/ })).toBeTruthy();
+    expect(screen.queryByText("SevDesk 2019")).toBeNull();
+    expect(server.calls).toEqual(["getBankAccountsNoLongerInUse"]);
+  });
+
+  it("a failed read leaves every account in use, and the list renders", async () => {
+    server.fails = true;
+    held.sources = [OLD, CURRENT];
+    renderPage();
+
+    await waitFor(() => expect(screen.getByText("SevDesk 2019")).toBeTruthy());
+    expect(screen.getByText("Erste Business")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /No longer in use/ })).toBeNull();
+    expect(server.calls).toEqual(["getBankAccountsNoLongerInUse"]);
+  });
+
+  it("with no Bank Account it asks nothing and shows the empty state", () => {
+    renderPage();
+
+    expect(screen.getByText("No bank accounts yet")).toBeTruthy();
+    expect(server.calls).toEqual([]);
+  });
 });
 
 describe("the Bank Account list", () => {

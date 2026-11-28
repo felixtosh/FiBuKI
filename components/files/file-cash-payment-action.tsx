@@ -25,7 +25,7 @@ export function useFileCashPayment(file: TaxFile): {
   const [isOpen, setIsOpen] = useState(false);
   const { sources } = useSources();
   // Read once the dialog opens: the order only matters where a Cash Box is picked.
-  const noLongerInUseIds = useBankAccountsNoLongerInUse({ enabled: isOpen });
+  const { ids: noLongerInUseIds } = useBankAccountsNoLongerInUse({ enabled: isOpen });
   const offer = cashPaymentOffer(file);
   const cashBoxes = useMemo(
     () =>

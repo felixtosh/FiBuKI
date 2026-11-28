@@ -144,7 +144,7 @@ export function SourceCard({ source, onClick, onImportClick, muted = false }: So
     <Card
       className={cn(
         "cursor-pointer hover:bg-muted/50 transition-colors",
-        muted && "opacity-60 grayscale hover:opacity-100"
+        muted && "opacity-60 grayscale hover:opacity-100 focus-within:opacity-100"
       )}
       data-muted={muted ? "true" : undefined}
       onClick={onClick}

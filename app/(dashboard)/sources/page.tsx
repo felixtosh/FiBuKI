@@ -16,11 +16,16 @@ export default function SourcesPage() {
   const router = useRouter();
   const { sources, loading, addSource } = useSources();
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
-  // Derived on the server (#817); read again when an account is added, removed,
-  // connected or disconnected.
-  const noLongerInUseIds = useBankAccountsNoLongerInUse({
+  // Derived on the server (#817), read once the accounts are here and again
+  // when one is added, removed, connected or disconnected.
+  const hasSources = sources.length > 0;
+  const noLongerInUse = useBankAccountsNoLongerInUse({
+    enabled: !loading && hasSources,
     refreshKey: sources.map((s) => `${s.id}:${s.apiConfig?.provider ?? ""}`).join("|"),
   });
+  const noLongerInUseIds = noLongerInUse.ids;
+  // The skeleton stays until the groups are known, so no card moves after it shows.
+  const listLoading = loading || (hasSources && !noLongerInUse.answered);
 
   // Set page title
   usePageTitle("Accounts");
@@ -78,7 +83,7 @@ export default function SourcesPage() {
       <SourceList
         sources={sources}
         noLongerInUseIds={noLongerInUseIds}
-        loading={loading}
+        loading={listLoading}
         onSourceClick={handleSourceClick}
         onImportClick={handleImportClick}
         onConnectClick={handleConnectClick}

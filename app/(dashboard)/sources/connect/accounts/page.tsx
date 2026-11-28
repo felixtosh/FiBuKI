@@ -46,7 +46,7 @@ function SelectAccountsContent() {
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [existingSources, setExistingSources] = useState<TransactionSource[]>([]);
   // "Link to existing" offers the Bank Accounts in use first (#817).
-  const noLongerInUseIds = useBankAccountsNoLongerInUse();
+  const { ids: noLongerInUseIds } = useBankAccountsNoLongerInUse();
   const [selections, setSelections] = useState<Map<string, AccountSelection>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
