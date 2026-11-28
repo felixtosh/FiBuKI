@@ -3,4 +3,10 @@ export interface HeaderRule {
   headers: { key: string; value: string }[];
 }
 
-export function securityHeaderRules(csp: string): HeaderRule[];
+export function contentSecurityPolicy(options: {
+  isDev: boolean;
+  selfHostConnectSrc: string[];
+  selfHostMediaSrc: string[];
+}): string;
+
+export function securityHeaderRules(csp: string, options?: { selfHost?: boolean }): HeaderRule[];
