@@ -259,22 +259,22 @@ describe("data plane: write", () => {
   });
 
   it("update/delete: ownership enforced on the EXISTING row", async () => {
-    await db.collection("files").doc("f-x").set({ userId: OTHER, fileName: "x.pdf" });
+    await db.collection("partners").doc("f-x").set({ userId: OTHER, fileName: "x.pdf" });
     await drainTriggers();
 
     const upd = await call("write", {
-      ops: [{ type: "update", path: "files/f-x", data: { fileName: "mine-now.pdf" } }],
+      ops: [{ type: "update", path: "partners/f-x", data: { fileName: "mine-now.pdf" } }],
     });
     const updMissing = await call("write", {
-      ops: [{ type: "update", path: "files/f-none", data: { fileName: "mine-now.pdf" } }],
+      ops: [{ type: "update", path: "partners/f-none", data: { fileName: "mine-now.pdf" } }],
     });
     expect(upd.status).toBe(404);
     expect(upd.status).toBe(updMissing.status);
     // A foreign delete is the same idempotent no-op as a missing one.
-    const del = await call("write", { ops: [{ type: "delete", path: "files/f-x" }] });
-    const delMissing = await call("write", { ops: [{ type: "delete", path: "files/f-none" }] });
+    const del = await call("write", { ops: [{ type: "delete", path: "partners/f-x" }] });
+    const delMissing = await call("write", { ops: [{ type: "delete", path: "partners/f-none" }] });
     expect(del.status).toBe(delMissing.status);
-    const still = await db.collection("files").doc("f-x").get();
+    const still = await db.collection("partners").doc("f-x").get();
     expect(still.data()).toMatchObject({ userId: OTHER, fileName: "x.pdf" });
   });
 
@@ -284,24 +284,24 @@ describe("data plane: write", () => {
     });
     expect(inv.status).toBe(403);
 
-    const del = await call("write", { ops: [{ type: "delete", path: "sources/never-existed" }] });
+    const del = await call("write", { ops: [{ type: "delete", path: "partners/never-existed" }] });
     expect(del.status).toBe(200);
     expect(del.body.ids).toEqual(["never-existed"]);
   });
 
   it("a multi-op request validates everything before writing anything", async () => {
-    await db.collection("sources").doc("s-1").set({ userId: USER, name: "N26" });
+    await db.collection("partners").doc("s-1").set({ userId: USER, name: "N26" });
     await drainTriggers();
 
     const r = await call("write", {
       ops: [
-        { type: "update", path: "sources/s-1", data: { name: "N26 Business" } },
+        { type: "update", path: "partners/s-1", data: { name: "N26 Business" } },
         { type: "update", path: "invoices/i-1", data: { status: "paid" } }, // denied
       ],
     });
     expect(r.status).toBe(403);
     // First op must NOT have landed.
-    expect((await db.collection("sources").doc("s-1").get()).data()!.name).toBe("N26");
+    expect((await db.collection("partners").doc("s-1").get()).data()!.name).toBe("N26");
   });
 
   it("ifUnchanged precondition: succeeds when field matches, 409 aborted when raced", async () => {
@@ -357,14 +357,14 @@ describe("data plane: write", () => {
   });
 
   it("set with merge patches instead of replacing", async () => {
-    await db.collection("sources").doc("s-m").set({ userId: USER, name: "N26", isActive: true });
+    await db.collection("partners").doc("s-m").set({ userId: USER, name: "N26", isActive: true });
     await drainTriggers();
 
     const r = await call("write", {
-      ops: [{ type: "set", path: "sources/s-m", data: { name: "N26 v2" }, merge: true }],
+      ops: [{ type: "set", path: "partners/s-m", data: { name: "N26 v2" }, merge: true }],
     });
     expect(r.status).toBe(200);
-    const doc = (await db.collection("sources").doc("s-m").get()).data()!;
+    const doc = (await db.collection("partners").doc("s-m").get()).data()!;
     expect(doc.name).toBe("N26 v2");
     expect(doc.isActive).toBe(true);
   });

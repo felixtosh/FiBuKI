@@ -238,22 +238,22 @@ describe("writes", () => {
   });
 
   it("setDoc merge patches; a foreign update is refused like a missing one", async () => {
-    await seed("sources/s1", { userId: USER, name: "N26", isActive: true });
+    await seed("partners/s1", { userId: USER, name: "N26", isActive: true });
     await drainTriggers();
-    await setDoc(doc(db, "sources", "s1"), { name: "N26 v2" }, { merge: true });
-    const stored = (await serverDb.collection("sources").doc("s1").get()).data()!;
+    await setDoc(doc(db, "partners", "s1"), { name: "N26 v2" }, { merge: true });
+    const stored = (await serverDb.collection("partners").doc("s1").get()).data()!;
     expect(stored.name).toBe("N26 v2");
     expect(stored.isActive).toBe(true);
 
-    await seed("files/fx", { userId: OTHER, fileName: "x.pdf" });
+    await seed("partners/fx", { userId: OTHER, fileName: "x.pdf" });
     await drainTriggers();
-    await expect(updateDoc(doc(db, "files", "fx"), { fileName: "mine.pdf" })).rejects.toMatchObject({
+    await expect(updateDoc(doc(db, "partners", "fx"), { fileName: "mine.pdf" })).rejects.toMatchObject({
       code: "not-found",
     });
-    await expect(updateDoc(doc(db, "files", "no-such"), { fileName: "mine.pdf" })).rejects.toMatchObject({
+    await expect(updateDoc(doc(db, "partners", "no-such"), { fileName: "mine.pdf" })).rejects.toMatchObject({
       code: "not-found",
     });
-    expect((await serverDb.collection("files").doc("fx").get()).data()!.fileName).toBe("x.pdf");
+    expect((await serverDb.collection("partners").doc("fx").get()).data()!.fileName).toBe("x.pdf");
   });
 
   it("deleteDoc works through a query snapshot's .ref", async () => {
@@ -270,16 +270,16 @@ describe("writes", () => {
   });
 
   it("writeBatch commits multiple ops atomically", async () => {
-    await seed("sources/s1", { userId: USER, name: "N26" });
+    await seed("partners/s1", { userId: USER, name: "N26" });
     await drainTriggers();
 
     const batch = writeBatch(db);
-    batch.update(doc(db, "sources", "s1"), { name: "N26 Business" });
-    batch.set(doc(db, "sources", "s2"), { userId: USER, name: "Wise" });
+    batch.update(doc(db, "partners", "s1"), { name: "N26 Business" });
+    batch.set(doc(db, "partners", "s2"), { userId: USER, name: "Wise" });
     await batch.commit();
 
-    expect((await serverDb.collection("sources").doc("s1").get()).data()!.name).toBe("N26 Business");
-    expect((await serverDb.collection("sources").doc("s2").get()).data()!.name).toBe("Wise");
+    expect((await serverDb.collection("partners").doc("s1").get()).data()!.name).toBe("N26 Business");
+    expect((await serverDb.collection("partners").doc("s2").get()).data()!.name).toBe("Wise");
   });
 });
 

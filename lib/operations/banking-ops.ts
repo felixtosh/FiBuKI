@@ -13,10 +13,9 @@ import {
   getDocs,
   getDoc,
   doc,
-  Timestamp,
 } from "firebase/firestore";
 import { OperationsContext } from "./types";
-import { getSourceById, updateSource } from "./source-ops";
+import { getSourceById } from "./source-ops";
 
 import {
   getBankingProvider,
@@ -179,39 +178,6 @@ export async function getBankConnectionAccounts(
 }
 
 // =========================================
-// SOURCE CREATION / LINKING
-// =========================================
-
-/**
- * Link a banking account to an existing source
- */
-export async function linkBankAccountToSource(
-  ctx: OperationsContext,
-  connectionId: string,
-  accountId: string,
-  sourceId: string
-): Promise<void> {
-  const connection = await getBankConnection(ctx, connectionId);
-  if (!connection) {
-    throw new Error(`Connection ${connectionId} not found`);
-  }
-
-  const source = await getSourceById(ctx, sourceId);
-  if (!source) {
-    throw new Error(`Source ${sourceId} not found`);
-  }
-
-  // Build config
-  const apiConfig = buildApiConfig(connection, accountId);
-
-  // Update source
-  await updateSource(ctx, sourceId, {
-    type: "api",
-    apiConfig: apiConfig as any, // Type assertion for now - TODO: fix BankingConfig types
-  });
-}
-
-// =========================================
 // TRANSACTION SYNC
 // =========================================
 
@@ -250,60 +216,4 @@ export async function getBankSyncStatus(
     daysRemaining: reauthInfo.daysRemaining,
     providerId: config.provider,
   };
-}
-
-// =========================================
-// HELPERS
-// =========================================
-
-function buildApiConfig(
-  connection: BankingConnection,
-  accountId: string
-): BankingConfig {
-  const baseConfig = {
-    provider: connection.providerId,
-    accountId,
-    institutionId: connection.institutionId,
-    institutionName: connection.institutionName,
-    institutionLogo: connection.institutionLogo,
-    expiresAt: connection.expiresAt,
-  };
-
-  switch (connection.providerId) {
-    case "truelayer":
-      return {
-        ...baseConfig,
-        provider: "truelayer",
-        accessToken: connection.providerData?.accessToken as string,
-        refreshToken: connection.providerData?.refreshToken as string,
-        tokenExpiresAt: Timestamp.fromDate(
-          new Date(connection.providerData?.tokenExpiresAt as string)
-        ),
-      };
-
-    case "plaid":
-      return {
-        ...baseConfig,
-        provider: "plaid",
-        accessToken: connection.providerData?.accessToken as string,
-        itemId: connection.providerData?.itemId as string,
-        syncCursor: undefined, // Will be populated after first sync
-      };
-
-    case "finapi":
-      return {
-        ...baseConfig,
-        provider: "finapi",
-        bankConnectionId: connection.providerData?.bankConnectionId as number,
-        userAccessToken: connection.providerData?.userAccessToken as string,
-        userRefreshToken: connection.providerData?.userRefreshToken as string,
-        tokenExpiresAt: Timestamp.fromDate(
-          new Date(connection.providerData?.tokenExpiresAt as string)
-        ),
-        finapiUserId: connection.providerData?.finapiUserId as string,
-      };
-
-    default:
-      throw new Error(`Unsupported provider: ${connection.providerId}`);
-  }
 }
