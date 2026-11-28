@@ -242,9 +242,17 @@ export function transactionIdForExternalRowId(sourceId: string, externalRowId: s
  * holds and is sent again with the others. A row without an id is written
  * under a random id, as before.
  *
- * The derived document can also be held by a row that no longer carries the id
- * (an import remap removed it, #804). That row is no duplicate; the new row is
- * then written under a random id, and found by `splitDuplicates` from then on.
+ * The same Bank Account and id twice in one call is written once; the later
+ * row is a duplicate.
+ *
+ * One case stays with the check before writing alone. The derived document
+ * can be held by a row that is no longer that Bank Account's line with that
+ * id: an import remap removed its id (applyImportRemap, #804), or the bank
+ * sync moved an orphaned row to another Bank Account (syncBankTransactions,
+ * the orphan reassignment). That row is no duplicate, so the new row is
+ * written under a random id, which the store cannot refuse: two Imports
+ * running at once can then both write it. From then on `splitDuplicates`
+ * finds it.
  */
 export async function createTransactions(
   db: Firestore,
@@ -252,15 +260,20 @@ export async function createTransactions(
 ): Promise<Array<string | null>> {
   const collection = db.collection("transactions");
   const ids: Array<string | null> = rows.map(() => null);
+  const taken = new Set<string>();
+  const all = rows.flatMap((data, index) => {
+    const keyed = typeof data.sourceId === "string" && typeof data.externalRowId === "string" && !!data.externalRowId;
+    const ref = keyed
+      ? collection.doc(transactionIdForExternalRowId(data.sourceId as string, data.externalRowId as string))
+      : collection.doc();
+    // The pair a second time in this call: not written.
+    if (keyed && taken.has(ref.id)) return [];
+    if (keyed) taken.add(ref.id);
+    return [{ index, data, ref, keyed }];
+  });
 
-  for (let start = 0; start < rows.length; start += WRITE_BATCH_SIZE) {
-    let pending = rows.slice(start, start + WRITE_BATCH_SIZE).map((data, offset) => {
-      const keyed = typeof data.sourceId === "string" && typeof data.externalRowId === "string" && !!data.externalRowId;
-      const ref = keyed
-        ? collection.doc(transactionIdForExternalRowId(data.sourceId as string, data.externalRowId as string))
-        : collection.doc();
-      return { index: start + offset, data, ref, keyed };
-    });
+  for (let start = 0; start < all.length; start += WRITE_BATCH_SIZE) {
+    let pending = all.slice(start, start + WRITE_BATCH_SIZE);
 
     while (pending.length > 0) {
       const batch = db.batch();

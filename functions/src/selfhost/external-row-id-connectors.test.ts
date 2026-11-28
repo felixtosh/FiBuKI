@@ -215,6 +215,21 @@ describe("the bank sync (finAPI) stores finAPI's transaction id too", () => {
     await expectOneDocumentPerId("api-1", ["201", "202"]);
   });
 
+  it("two syncs at the same time store each line once, and a line the store refused counts as skipped (#809)", async () => {
+    // Not a year change: nothing is deleted first.
+    await db.collection("sources").doc("api-1").update({ "apiConfig.syncFromYear": 2024 });
+    stubFinapi([
+      { id: 201, bankBookingDate: "2024-04-01", amount: -10, purpose: "A" },
+      { id: 202, bankBookingDate: "2024-04-02", amount: -20, purpose: "B" },
+    ]);
+
+    const results = (await Promise.all([sync(), sync()])) as Array<{ imported: number; skipped: number; total: number }>;
+
+    expect(results.reduce((n, r) => n + r.imported, 0)).toBe(2);
+    for (const r of results) expect(r.imported + r.skipped).toBe(r.total);
+    await expectOneDocumentPerId("api-1", ["201", "202"]);
+  });
+
   it("a row stored before ids existed still holds its line back by the connector's hash", async () => {
     stubFinapi([{ id: 201, bankBookingDate: "2024-04-01", amount: -10, purpose: "A" }]);
     await sync();

@@ -82,6 +82,7 @@ export async function importTrueLayerTransactions(
   // A line another sync stored since the check above is refused by the store and
   // counted as skipped (createTransactions, #809).
   let imported = 0;
+  let overLimit = 0;
   for (let i = 0; i < fresh.length; i += BATCH_SIZE) {
     const docs = fresh.slice(i, i + BATCH_SIZE).map(({ tx, amount, storedDay, reference, dedupeHash, externalRowId }, j) => ({
       sourceId,
@@ -115,7 +116,11 @@ export async function importTrueLayerTransactions(
       createdAt: now,
       updatedAt: now,
     }));
-    imported += (await createTransactions(db, docs)).filter(Boolean).length;
+    (await createTransactions(db, docs)).forEach((id, j) => {
+      if (!id) return;
+      imported++;
+      if (i + j >= withinQuota) overLimit++;
+    });
   }
 
   await db.collection("sources").doc(sourceId).update({
@@ -123,8 +128,9 @@ export async function importTrueLayerTransactions(
     updatedAt: now,
   });
 
-  if (withinQuota > 0) {
-    incrementTransactionCount(userId, withinQuota).catch((err) =>
+  // Only rows written within the quota count, as the CSV Import.
+  if (imported - overLimit > 0) {
+    incrementTransactionCount(userId, imported - overLimit).catch((err) =>
       console.error("[importTrueLayerTransactions] Failed to increment transaction count:", err)
     );
   }
@@ -135,6 +141,6 @@ export async function importTrueLayerTransactions(
     total: transactions.length,
     untrackedCount,
     untrackedByFiscalYear,
-    overLimitCount: fresh.length - withinQuota,
+    overLimitCount: overLimit,
   };
 }

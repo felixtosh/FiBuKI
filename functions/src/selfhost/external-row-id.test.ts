@@ -17,7 +17,9 @@ import { __resetTriggerShim } from "./trigger-shim";
 // REAL application code, unmodified:
 import { handleTool } from "../tools/handlers";
 import { bulkCreateTransactionsCallable } from "../imports/bulkCreateTransactions";
-import { transactionIdForExternalRowId } from "../imports/dedupe";
+import { createTransactions, transactionIdForExternalRowId } from "../imports/dedupe";
+import { deleteImportRecordCallable } from "../imports/deleteImportRecord";
+import { deleteTransactionLeftovers } from "../transactions/deleteTransactionLeftovers";
 import { TOOL_DEFINITIONS } from "../tools/definitions";
 
 const db = getFirestore();
@@ -382,5 +384,74 @@ describe("the store holds one row per Bank Account and External Row Id (#809)", 
     expect(await storedIds()).toEqual(["CONTRACT-7", null]);
     expect(sum(results, "count")).toBe(2);
     expect(results.reduce((n, r) => n + r.reusedIdCount, 0)).toBe(1);
+  });
+});
+
+describe("a deleted Transaction's document id can be taken again (#809)", () => {
+  const leftovers = async (id: string) => {
+    const ref = db.collection("transactions").doc(id);
+    return { history: (await ref.collection("history").get()).size, searches: (await ref.collection("searches").get()).size };
+  };
+
+  it("an Import deleted and its line imported again: the new Transaction has no history and no searches", async () => {
+    await db.collection("imports").doc("job-d").set({ userId: USER, sourceId: "src-1" });
+    const first = await importRows([line("bank-1"), line("bank-2", { amount: -460 })], { importJobId: "job-d" });
+    const [id, other] = first.transactionIds;
+    // An edit and a receipt search, kept under the Transaction.
+    for (const tx of [id, other]) {
+      const ref = db.collection("transactions").doc(tx);
+      await ref.collection("history").doc("h1").set({ previousValues: { name: "Edited" }, changedFields: ["name"] });
+      await ref.collection("searches").doc("s1").set({ precisionSearchQueueId: "q1", status: "completed" });
+    }
+    // Another Transaction's are not touched.
+    const kept = (await importRows([line("bank-9", { amount: -490 })])).transactionIds[0];
+    await db.collection("transactions").doc(kept).collection("history").doc("h1").set({ changedFields: ["name"] });
+
+    await deleteImportRecordCallable.run({ data: { importId: "job-d" }, auth: { uid: USER, token: {} } } as never);
+    expect(await storedIds()).toEqual(["bank-9"]);
+
+    const again = await importRows([line("bank-1")]);
+
+    expect(again.transactionIds).toEqual([id]);
+    expect(await leftovers(id)).toEqual({ history: 0, searches: 0 });
+    expect(await leftovers(other)).toEqual({ history: 0, searches: 0 });
+    expect(await leftovers(kept)).toEqual({ history: 1, searches: 0 });
+  });
+
+  it("deleteTransactionLeftovers takes any number of ids, and none", async () => {
+    const ids = Array.from({ length: 60 }, (_, i) => `gone-${i}`);
+    for (const id of ids) await db.collection("transactions").doc(id).collection("history").doc("h").set({ changedFields: [] });
+
+    await deleteTransactionLeftovers(db as never, []);
+    expect((await leftovers("gone-0")).history).toBe(1);
+
+    await deleteTransactionLeftovers(db as never, ids);
+    expect(await Promise.all(ids.map(async (id) => (await leftovers(id)).history))).toEqual(ids.map(() => 0));
+  });
+});
+
+describe("createTransactions, the one write of every Import path (#809)", () => {
+  const doc = (externalRowId: string | null, name: string) => ({
+    userId: USER,
+    sourceId: "src-1",
+    name,
+    ...(externalRowId ? { externalRowId } : {}),
+  });
+
+  it("the same Bank Account and id twice in one call: the first is written, the second is a duplicate", async () => {
+    const ids = await createTransactions(db as never, [doc("bank-1", "A"), doc(null, "B"), doc("bank-1", "C"), doc("bank-2", "D")]);
+
+    expect(ids.map((id) => id !== null)).toEqual([true, true, false, true]);
+    expect(await storedIds()).toEqual(["bank-1", "bank-2", null]);
+    expect((await db.collection("transactions").doc(ids[0]!).get()).data()!.name).toBe("A");
+  });
+
+  it("a stored id among new ones: null for it, document ids for the others", async () => {
+    await createTransactions(db as never, [doc("bank-1", "A")]);
+
+    const ids = await createTransactions(db as never, [doc("bank-2", "B"), doc("bank-1", "A again"), doc(null, "C")]);
+
+    expect(ids.map((id) => id !== null)).toEqual([true, false, true]);
+    expect(await storedIds()).toEqual(["bank-1", "bank-2", null]);
   });
 });

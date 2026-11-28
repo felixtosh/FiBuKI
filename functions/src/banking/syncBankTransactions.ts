@@ -535,7 +535,7 @@ export const syncBankTransactionsCallable = createCallable<
       sourceId,
       txDocs.filter((t) => !existingHashes.has(t.dedupeHash))
     );
-    const skippedCount = existingHashes.size + idDuplicates.length;
+    let skippedCount = existingHashes.size + idDuplicates.length;
 
     console.log(
       `[syncBankTransactions] ${newTransactions.length} new, ${skippedCount} duplicates`
@@ -546,6 +546,7 @@ export const syncBankTransactionsCallable = createCallable<
     // ========================================================================
     // A line another sync stored since the split is refused by the store, not written (#809).
     const imported = (await createTransactions(db, newTransactions)).filter(Boolean).length;
+    skippedCount += newTransactions.length - imported;
 
     // ========================================================================
     // 11. Create import record for audit
