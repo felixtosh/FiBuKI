@@ -154,6 +154,40 @@ describe("the finAPI sync stores finAPI's transaction id as the External Row Id"
     expect(res).toMatchObject({ imported: 0, skipped: 1 });
     expect(await stored("fin-1")).toHaveLength(1);
   });
+
+  // #808: the duplicate check covers every row of a sync, not only the first 30
+  // (one `in` query holds 30 values).
+  const fortyFive = (): FinapiLine[] =>
+    Array.from({ length: 45 }, (_, i) => ({
+      id: 1000 + i,
+      bankBookingDate: `2024-03-${String((i % 28) + 1).padStart(2, "0")}`,
+      amount: -(i + 1),
+      counterpartName: `Shop ${String(i).padStart(2, "0")}`,
+    }));
+
+  it("a sync returning 45 new Transactions writes all 45", async () => {
+    stubFinapi(fortyFive());
+
+    expect(await sync()).toMatchObject({ imported: 45, skipped: 0 });
+    expect((await stored("fin-1")).map((r) => r.externalRowId)).toEqual(fortyFive().map((l) => String(l.id)));
+  });
+
+  it("a sync returning 45 Transactions that are all already stored writes none", async () => {
+    stubFinapi(fortyFive());
+    await sync();
+
+    expect(await sync()).toMatchObject({ imported: 0, skipped: 45 });
+    expect(await stored("fin-1")).toHaveLength(45);
+  });
+
+  it("45 Transactions stored before ids existed are all held back by the connector's hash", async () => {
+    stubFinapi(fortyFive());
+    await sync();
+    await forgetIds("fin-1");
+
+    expect(await sync()).toMatchObject({ imported: 0, skipped: 45 });
+    expect(await stored("fin-1")).toHaveLength(45);
+  });
 });
 
 describe("the bank sync (finAPI) stores finAPI's transaction id too", () => {
