@@ -108,6 +108,7 @@ import {
   TransactionData,
 } from "../utils/partner-matcher";
 import { activityEntry, logActivity, type ActivityActor } from "../utils/activity";
+import { identityDocPath, planIdentityRepoint, repointIdentityPartners } from "../identity/identity";
 
 const PARTNERS = "partners";
 const TRANSACTIONS = "transactions";
@@ -725,24 +726,6 @@ async function repointInvoices(
   return snapshot.size;
 }
 
-interface IdentityRepointPlan {
-  /** Field updates for the identity settings document; empty when none moved. */
-  updates: Doc;
-  /** How many pointers move. */
-  repointed: number;
-  /**
-   * The marker the survivor inherits because it is now that identity entity's
-   * Partner — `"personalEntity"` or `company:{id}`, exactly what
-   * `syncIdentityPartners` writes — or null when no entity moved. It does not
-   * depend on the loser having carried one: identity sync writes through the
-   * entity's `partnerId`, so a survivor an entity now names is synced whether
-   * or not it says so, and the marker is what makes the UI honest about it.
-   * Only the entities identity sync maintains hand one over; the deprecated
-   * `identityPartnerIds` pointers move without minting a legacy marker.
-   */
-  identitySourceField: string | null;
-}
-
 /**
  * Plan the identity settings document's repoint: the entity that carries the
  * Partner link, plus the two deprecated pointers the identity page and the
@@ -750,94 +733,27 @@ interface IdentityRepointPlan {
  * is my company" by pointing it at a record nothing lists.
  *
  * Planned rather than done, because the survivor's single update has to carry
- * the marker this read decides on, and that write comes first (#307).
+ * the marker this read decides on, and that write comes first (#307). The
+ * marker is the one the survivor inherits because it is now that identity
+ * entity's Partner. It does not depend on the loser having carried one:
+ * identity sync writes through the entity's `partnerId`, so a survivor an
+ * entity now names is synced whether or not it says so, and the marker is what
+ * makes the UI honest about it.
+ *
+ * This only reads. The write is the identity module's
+ * (`repointIdentityPartners`), which works the repoint out again on the
+ * document as it is stored then, so an identity save that lands in between is
+ * kept (#734).
  */
-async function planIdentityRepoint(
+async function planIdentityMarker(
   db: FirebaseFirestore.Firestore,
   userId: string,
   loserIds: Set<string>,
   survivorId: string
-): Promise<IdentityRepointPlan> {
-  const empty: IdentityRepointPlan = { updates: {}, repointed: 0, identitySourceField: null };
-
-  const snapshot = await db.collection(`users/${userId}/settings`).doc("userData").get();
-  if (!snapshot.exists) return empty;
-
-  const data = snapshot.data() as Doc;
-  const updates: Doc = {};
-  let repointed = 0;
-  let identitySourceField: string | null = null;
-
-  const repointEntity = (entity: unknown, sourceField: string | null): Doc | null => {
-    const record = asRecord(entity);
-    if (!loserIds.has(text(record.partnerId))) return null;
-    repointed++;
-    // First entity wins, so a survivor that swallows two identity Partners at
-    // once is marked for one of them rather than for whichever came last.
-    if (identitySourceField === null && sourceField) identitySourceField = sourceField;
-    return { ...record, partnerId: survivorId };
-  };
-
-  const personal = repointEntity(data.personalEntity, "personalEntity");
-  if (personal) updates.personalEntity = personal;
-
-  const companies = data.companies;
-  if (Array.isArray(companies)) {
-    let anyChanged = false;
-    const next = companies.map((company) => {
-      // An entity with no id cannot be named by a marker; it still repoints.
-      const companyId = text(asRecord(company).id);
-      const repointedCompany = repointEntity(company, companyId ? `company:${companyId}` : null);
-      if (!repointedCompany) return company;
-      anyChanged = true;
-      return repointedCompany;
-    });
-    if (anyChanged) updates.companies = next;
-  }
-
-  const markedAsMe = data.markedAsMe;
-  if (Array.isArray(markedAsMe) && markedAsMe.some((id) => loserIds.has(text(id)))) {
-    const next: string[] = [];
-    for (const id of markedAsMe) {
-      const mapped = loserIds.has(text(id)) ? survivorId : text(id);
-      if (mapped && !next.includes(mapped)) next.push(mapped);
-    }
-    repointed += markedAsMe.filter((id) => loserIds.has(text(id))).length;
-    updates.markedAsMe = next;
-  }
-
-  const legacy = asRecord(data.identityPartnerIds);
-  const legacyNext: Doc = { ...legacy };
-  let legacyChanged = false;
-  for (const key of ["name", "companyName"]) {
-    if (loserIds.has(text(legacy[key]))) {
-      legacyNext[key] = survivorId;
-      legacyChanged = true;
-      repointed++;
-    }
-  }
-  if (legacyChanged) updates.identityPartnerIds = legacyNext;
-
-  if (Object.keys(updates).length === 0) return empty;
-
-  return { updates, repointed, identitySourceField };
-}
-
-/** Write what `planIdentityRepoint` worked out. */
-async function applyIdentityRepoint(
-  db: FirebaseFirestore.Firestore,
-  userId: string,
-  plan: IdentityRepointPlan,
-  now: Timestamp
-): Promise<number> {
-  if (Object.keys(plan.updates).length === 0) return 0;
-
-  await db
-    .collection(`users/${userId}/settings`)
-    .doc("userData")
-    .update({ ...plan.updates, updatedAt: now });
-
-  return plan.repointed;
+): Promise<string | null> {
+  const snapshot = await db.doc(identityDocPath(userId)).get();
+  if (!snapshot.exists) return null;
+  return planIdentityRepoint(snapshot.data() as Doc, loserIds, survivorId).identitySourceField;
 }
 
 /** Rewrite every Merged Partner that pointed at a loser to point at the survivor. */
@@ -1026,7 +942,7 @@ export async function mergeUserPartnersInternal(
 
   // Read before anything is written: the survivor's single update carries the
   // identity marker this plan decides on, so the plan has to exist first.
-  const identityPlan = await planIdentityRepoint(db, userId, new Set(loserIds), survivorId);
+  const identityMarker = await planIdentityMarker(db, userId, new Set(loserIds), survivorId);
 
   const now = Timestamp.now();
   // Every Partner write below carries this id, so `onPartnerUpdate` recognises
@@ -1034,7 +950,7 @@ export async function mergeUserPartnersInternal(
   const mergeWriteId = newMergeWriteId();
   const { survivorUpdates, mergedSurvivor, conflictsByLoserId, aliasesAdded } =
     mergePartnerFields(survivorDoc, loserDocs, now, {
-      identitySourceField: identityPlan.identitySourceField,
+      identitySourceField: identityMarker,
     });
 
   // --- write order: the survivor gains first, the losers become tombstones
@@ -1083,7 +999,7 @@ export async function mergeUserPartnersInternal(
     );
   }
 
-  repointed.identityReferences = await applyIdentityRepoint(db, userId, identityPlan, now);
+  repointed.identityReferences = await repointIdentityPartners(db, userId, new Set(loserIds), survivorId);
 
   const tombstoneWrites = loserDocs.map((loser) => {
     const conflicts = conflictsByLoserId.get(loser.id);

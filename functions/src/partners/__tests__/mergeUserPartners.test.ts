@@ -82,6 +82,7 @@ vi.mock("firebase-functions/params", () => ({
 const { mergeUserPartnersInternal, mergeUserPartnersCallable, mergePartnerFields } =
   await import("../mergeUserPartners");
 const handlers = await import("../../tools/handlers");
+const { saveIdentity } = await import("../../identity/identity");
 const { loadPartnerMatchingContext } = await import("../../matching/partnerMatchingShared");
 
 const USER = "user-merge-262";
@@ -120,6 +121,98 @@ describe("Partner Merge", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  // ==========================================================================
+  // A merge alongside an identity save (#734)
+  // ==========================================================================
+
+  describe("an identity save that lands while a merge runs", () => {
+    const SETTINGS = `users/${USER}/settings`;
+
+    /**
+     * A database whose first read of the identity document is followed by
+     * `save`, before the reader gets to act on what it read: the merge reads
+     * the identity early (the survivor's update carries the marker) and writes
+     * it late, and a save from the settings screen can land in between.
+     */
+    function dbWithSaveAfterFirstIdentityRead(save: () => Promise<unknown>): FirebaseFirestore.Firestore {
+      const base = createMockFirestore();
+      let fired = false;
+      const hooked = <R extends { get: () => Promise<unknown> }>(ref: R): R => ({
+        ...ref,
+        get: async () => {
+          const snapshot = await ref.get();
+          if (!fired) {
+            fired = true;
+            await save();
+          }
+          return snapshot;
+        },
+      });
+      return {
+        ...base,
+        collection: (name: string) => {
+          const collection = base.collection(name);
+          if (name !== SETTINGS) return collection;
+          return {
+            ...collection,
+            doc: (id: string) => (id === "userData" ? hooked(collection.doc(id)) : collection.doc(id)),
+          };
+        },
+        doc: (path: string) => (path === `${SETTINGS}/userData` ? hooked(base.doc(path)) : base.doc(path)),
+      } as unknown as FirebaseFirestore.Firestore;
+    }
+
+    it("keeps the company the save added and repoints the merged one", async () => {
+      seedPartner("survivor", { name: "Felix GmbH" });
+      seedPartner("loser", { name: "Felix Gesellschaft" });
+      store.setDoc(SETTINGS, "userData", {
+        country: "AT",
+        companies: [{ id: "c1", type: "company", name: "Felix GmbH", aliases: [], ibans: [], partnerId: "loser" }],
+      });
+
+      // The settings screen's save: the stored company as it is, plus a new one.
+      const save = () =>
+        saveIdentity(db(), USER, {
+          companies: [
+            { id: "c1", type: "company", name: "Felix GmbH", aliases: [], ibans: [], partnerId: "loser" },
+            { id: "c2", type: "company", name: "Neue GmbH", aliases: [], ibans: [] },
+          ],
+        });
+
+      const result = await mergeUserPartnersInternal(dbWithSaveAfterFirstIdentityRead(save), USER, {
+        survivorId: "survivor",
+        loserIds: ["loser"],
+      });
+
+      const companies = store.getDoc(SETTINGS, "userData")!.companies as Doc[];
+      expect(companies.map((c) => c.name)).toEqual(["Felix GmbH", "Neue GmbH"]);
+      expect(companies[0].partnerId).toBe("survivor");
+      expect(result.repointed.identityReferences).toBe(1);
+      expect(partnerDoc("survivor").identitySourceField).toBe("company:c1");
+    });
+
+    it("repoints a link the save made while the merge ran", async () => {
+      seedPartner("survivor", { name: "Felix GmbH" });
+      seedPartner("loser", { name: "Felix Gesellschaft" });
+      store.setDoc(SETTINGS, "userData", { country: "AT", companies: [] });
+
+      // "This is me" on the Partner that is being merged away.
+      const save = () =>
+        saveIdentity(db(), USER, {
+          companies: [{ id: "c1", type: "company", name: "Felix GmbH", aliases: [], ibans: [], partnerId: "loser" }],
+        });
+
+      await mergeUserPartnersInternal(dbWithSaveAfterFirstIdentityRead(save), USER, {
+        survivorId: "survivor",
+        loserIds: ["loser"],
+      });
+
+      const companies = store.getDoc(SETTINGS, "userData")!.companies as Doc[];
+      expect(companies).toHaveLength(1);
+      expect(companies[0].partnerId).toBe("survivor");
+    });
   });
 
   // ==========================================================================
