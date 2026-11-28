@@ -28,6 +28,7 @@ import { syncBankTransactionsCallable } from "../banking/syncBankTransactions";
 import { bulkCreateTransactionsCallable } from "../imports/bulkCreateTransactions";
 import { applyImportRemapCallable } from "../imports/applyImportRemap";
 import { externalRowIdsFromReferences } from "../imports/externalRowId";
+import { transactionIdForExternalRowId } from "../imports/dedupe";
 
 const truelayer = vi.hoisted(() => ({ lines: [] as Array<Record<string, unknown>> }));
 
@@ -63,6 +64,16 @@ async function stored(sourceId: string): Promise<Stored[]> {
       return { externalRowId: data.externalRowId ?? null, name: data.name, amount: data.amount };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The store holds one row per Bank Account and External Row Id (#809): each
+ * stored row sits under the document id derived from the pair, which a second
+ * create of the same pair cannot take.
+ */
+async function expectOneDocumentPerId(sourceId: string, ids: string[]) {
+  const snap = await db.collection("transactions").where("sourceId", "==", sourceId).get();
+  expect(snap.docs.map((d) => d.id).sort()).toEqual(ids.map((id) => transactionIdForExternalRowId(sourceId, id)).sort());
 }
 
 /** A row stored before this change: same row, no External Row Id. */
@@ -130,6 +141,19 @@ describe("the finAPI sync stores finAPI's transaction id as the External Row Id"
     expect((await stored("fin-1")).map((r) => r.externalRowId)).toEqual(["101", "102"]);
   });
 
+  it("two syncs at the same time store each line once, under the id's own document (#809)", async () => {
+    stubFinapi([
+      { id: 101, bankBookingDate: "2024-03-01", amount: -10, counterpartName: "A" },
+      { id: 102, bankBookingDate: "2024-03-02", amount: -20, counterpartName: "B" },
+    ]);
+
+    const results = await Promise.all([sync(), sync()]);
+
+    expect(results.reduce((n, r) => n + r.imported, 0)).toBe(2);
+    expect(results.reduce((n, r) => n + r.skipped, 0)).toBe(2);
+    await expectOneDocumentPerId("fin-1", ["101", "102"]);
+  });
+
   it("syncing the same transaction twice stores it once, even when the bank moved its booking date", async () => {
     stubFinapi([{ id: 101, bankBookingDate: "2024-03-01", amount: -10, counterpartName: "A" }]);
     await sync();
@@ -188,6 +212,7 @@ describe("the bank sync (finAPI) stores finAPI's transaction id too", () => {
 
     expect(res).toMatchObject({ imported: 1, skipped: 1 });
     expect((await stored("api-1")).map((r) => r.externalRowId)).toEqual(["201", "202"]);
+    await expectOneDocumentPerId("api-1", ["201", "202"]);
   });
 
   it("a row stored before ids existed still holds its line back by the connector's hash", async () => {
@@ -250,6 +275,16 @@ describe("the TrueLayer syncs store TrueLayer's transaction id as the External R
 
     expect(res).toMatchObject({ imported: 1, skipped: 1 });
     expect((await stored("tl-src")).map((r) => r.externalRowId)).toEqual(["tl-1", "tl-2"]);
+  });
+
+  it("two syncs at the same time store each line once, under the id's own document (#809)", async () => {
+    truelayer.lines = [tlLine("tl-1", "2024-05-01", 5, "A"), tlLine("tl-2", "2024-05-02", 7, "B")];
+
+    const results = await Promise.all([sync(), sync()]);
+
+    expect(results.reduce((n, r) => n + r.imported, 0)).toBe(2);
+    expect(results.reduce((n, r) => n + r.skipped, 0)).toBe(2);
+    await expectOneDocumentPerId("tl-src", ["tl-1", "tl-2"]);
   });
 
   it("two identical lines with different ids are both kept", async () => {

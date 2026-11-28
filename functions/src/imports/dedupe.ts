@@ -28,6 +28,12 @@
  * still repeat every month. Such an id finds a stored line only when that line
  * has the same day and amount too; otherwise the row is written without the
  * id, decided like any row without one, and counted.
+ *
+ * The question is asked before writing, so two Imports running at once could
+ * both hear "fresh". The store answers that (#809): every Import path writes
+ * through `createTransactions`, which gives a row with an id a document id
+ * derived from Bank Account and id and creates it, so the second create fails
+ * and its row is a duplicate.
  */
 
 import { createHash } from "crypto";
@@ -207,4 +213,88 @@ export async function splitDuplicates<
     (duplicate ? duplicates : fresh).push(row);
   }
   return { fresh, duplicates, reusedIds };
+}
+
+/** What firebase-admin and the self-host store throw on a create of a document that exists. */
+const ALREADY_EXISTS = 6;
+/** Firestore's limit of writes in one batch. */
+const WRITE_BATCH_SIZE = 500;
+
+/**
+ * The document id of a Transaction that carries an External Row Id (#809):
+ * derived from its Bank Account and the id, so the store itself holds one row
+ * per pair. Rows stored before this, and rows without an id, have random ids.
+ */
+export function transactionIdForExternalRowId(sourceId: string, externalRowId: string): string {
+  return `xr_${createHash("sha256").update(JSON.stringify([sourceId, externalRowId])).digest("hex").slice(0, 40)}`;
+}
+
+/**
+ * Write the rows `splitDuplicates` found fresh, the one write of every Import
+ * path. Returns each row's document id, or null where the store already holds
+ * the row's External Row Id for its Bank Account: a duplicate, not written.
+ *
+ * `splitDuplicates` is a check made before writing, so two Imports of one Bank
+ * Account running at once can both find an id fresh. A row with an id is
+ * therefore created under the id derived from the pair, and the create fails
+ * when that document exists, in Firestore and in the self-host store alike. A
+ * batch is all or nothing, so a failed batch drops the rows the store already
+ * holds and is sent again with the others. A row without an id is written
+ * under a random id, as before.
+ *
+ * The derived document can also be held by a row that no longer carries the id
+ * (an import remap removed it, #804). That row is no duplicate; the new row is
+ * then written under a random id, and found by `splitDuplicates` from then on.
+ */
+export async function createTransactions(
+  db: Firestore,
+  rows: Array<Record<string, unknown>>
+): Promise<Array<string | null>> {
+  const collection = db.collection("transactions");
+  const ids: Array<string | null> = rows.map(() => null);
+
+  for (let start = 0; start < rows.length; start += WRITE_BATCH_SIZE) {
+    let pending = rows.slice(start, start + WRITE_BATCH_SIZE).map((data, offset) => {
+      const keyed = typeof data.sourceId === "string" && typeof data.externalRowId === "string" && !!data.externalRowId;
+      const ref = keyed
+        ? collection.doc(transactionIdForExternalRowId(data.sourceId as string, data.externalRowId as string))
+        : collection.doc();
+      return { index: start + offset, data, ref, keyed };
+    });
+
+    while (pending.length > 0) {
+      const batch = db.batch();
+      for (const row of pending) {
+        if (row.keyed) batch.create(row.ref, row.data);
+        else batch.set(row.ref, row.data);
+      }
+      try {
+        await batch.commit();
+        for (const row of pending) ids[row.index] = row.ref.id;
+        break;
+      } catch (error) {
+        if ((error as { code?: unknown })?.code !== ALREADY_EXISTS) throw error;
+        const keyed = pending.filter((row) => row.keyed);
+        const held = await db.getAll(...keyed.map((row) => row.ref));
+        const stored = new Set<number>();
+        let found = false;
+        keyed.forEach((row, k) => {
+          if (!held[k].exists) return;
+          found = true;
+          const holder = held[k].data()!;
+          if (holder.sourceId === row.data.sourceId && holder.externalRowId === row.data.externalRowId) {
+            stored.add(row.index);
+          } else {
+            row.ref = collection.doc();
+            row.keyed = false;
+          }
+        });
+        // Nothing explains the refusal: not ours to retry.
+        if (!found) throw error;
+        pending = pending.filter((row) => !stored.has(row.index));
+      }
+    }
+  }
+
+  return ids;
 }
