@@ -5,8 +5,9 @@
  * already made, and a failed lesson must not be reported as a failed connect.
  */
 
-import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { Timestamp } from "firebase-admin/firestore";
 import { learnBillingCycleForPartner } from "../matching/learnBillingCycle";
+import { addPartnerEmailDomain } from "../partners/emailLearning";
 import { ORIGIN_RULES, type ConnectionOrigin } from "./rules";
 
 type Db = FirebaseFirestore.Firestore;
@@ -92,12 +93,8 @@ async function learnOnPartner(
   const updates: Record<string, unknown> = { updatedAt: now };
   let changed = false;
 
-  const existingDomains: string[] = partnerData.emailDomains || [];
-  if (senderDomain && !existingDomains.includes(senderDomain)) {
-    updates.emailDomains = FieldValue.arrayUnion(senderDomain);
-    updates.emailDomainsUpdatedAt = now;
-    changed = true;
-  }
+  // The email domain goes through Partner email learning, its one writer (#631).
+  if (senderDomain) await addPartnerEmailDomain(db, userId, partnerId, senderDomain);
 
   if (directed) {
     const patterns = [...((partnerData.fileSourcePatterns || []) as PartnerFileSourcePattern[])];

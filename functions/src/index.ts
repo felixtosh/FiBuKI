@@ -25,6 +25,11 @@ export { matchCategories } from "./matching/matchCategories";
 export { onCategoryCreate } from "./matching/onCategoryCreate";
 export { onCategoryUpdate } from "./matching/onCategoryUpdate";
 export { onTransactionUpdate } from "./matching/onTransactionUpdate";
+// Partner email learning's callables (#631).
+export {
+  addEmailDomainToPartnerCallable as addEmailDomainToPartner,
+  removeEmailPatternFromPartnerCallable as removeEmailPatternFromPartner,
+} from "./partners/emailLearningCallables";
 // The No-document Categories module's callables (#629, #630).
 export {
   assignNoReceiptCategoryCallable as assignNoReceiptCategory,

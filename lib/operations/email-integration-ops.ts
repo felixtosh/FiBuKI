@@ -6,14 +6,12 @@ import {
   getDocs,
   getDoc,
   doc,
-  updateDoc,
-  Timestamp,
-  arrayRemove,
 } from "firebase/firestore";
 import {
   EmailIntegration,
   EmailSearchPattern,
 } from "@/types/email-integration";
+import { callFunction } from "@/lib/firebase/callable";
 import { OperationsContext } from "./types";
 
 const INTEGRATIONS_COLLECTION = "emailIntegrations";
@@ -127,39 +125,14 @@ export async function getDisconnectedIntegrationByEmail(
 const PARTNERS_COLLECTION = "partners";
 
 /**
- * Remove an email search pattern from a partner
+ * Remove an email search pattern from the User's Partner, by its text: the
+ * server finds it wherever it stands in the list (Partner email learning, #631).
  */
-export async function removeEmailPatternFromPartner(
-  ctx: OperationsContext,
-  partnerId: string,
-  patternIndex: number
-): Promise<void> {
-  const partnerRef = doc(ctx.db, PARTNERS_COLLECTION, partnerId);
-  const partnerSnap = await getDoc(partnerRef);
-
-  if (!partnerSnap.exists()) {
-    throw new Error("Partner not found");
-  }
-
-  const partnerData = partnerSnap.data();
-  if (partnerData.userId !== ctx.userId) {
-    throw new Error("Partner not found");
-  }
-
-  const patterns =
-    (partnerData.emailSearchPatterns as EmailSearchPattern[]) || [];
-  if (patternIndex < 0 || patternIndex >= patterns.length) {
-    throw new Error("Pattern not found");
-  }
-
-  // Remove the pattern at the specified index
-  patterns.splice(patternIndex, 1);
-
-  await updateDoc(partnerRef, {
-    emailSearchPatterns: patterns,
-    emailPatternsUpdatedAt: Timestamp.now(),
-    updatedAt: Timestamp.now(),
-  });
+export async function removeEmailPatternFromPartner(partnerId: string, pattern: string): Promise<void> {
+  await callFunction<{ partnerId: string; pattern: string }, { success: boolean; removed: boolean }>(
+    "removeEmailPatternFromPartner",
+    { partnerId, pattern }
+  );
 }
 
 /**

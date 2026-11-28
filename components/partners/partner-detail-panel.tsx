@@ -196,7 +196,6 @@ export function PartnerDetailPanel({
 
   // Check if this partner is linked to identity settings
   const isIdentityLinked = !!partner.identitySourceField;
-  const ctx = useMemo(() => ({ db, userId: userId ?? "" }), [userId]);
   const [receiptHints, setReceiptHints] = useState<ReceiptHintsData>(EMPTY_RECEIPT_HINTS);
   const [isLoadingReceiptHints, setIsLoadingReceiptHints] = useState(true);
   const gmailFilePatterns = useMemo(
@@ -627,7 +626,10 @@ export function PartnerDetailPanel({
   };
 
   const handleRemoveEmailPattern = async (patternIndex: number) => {
-    await removeEmailPatternFromPartner(ctx, partner.id, patternIndex);
+    // By its text: the server finds the pattern, whatever learning has moved in the list since.
+    const pattern = partner.emailSearchPatterns?.[patternIndex]?.pattern;
+    if (!pattern) return;
+    await removeEmailPatternFromPartner(partner.id, pattern);
   };
 
   /**

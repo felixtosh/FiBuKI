@@ -11,7 +11,22 @@
  * trigger bus the backend chains run on.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
+
+// No domain table is writable by the browser any more (ADR-0016), so the write
+// mechanics the data plane still has for an owner-scoped table (the userId
+// stamp, ownership on the existing row, sentinels, merge, batches) run on a
+// table only this test's policy knows. data-policy.test.ts holds the real policy.
+vi.mock("./data-policy", async (original) => {
+  const actual = await original<typeof import("./data-policy")>();
+  return {
+    ...actual,
+    TOP_LEVEL_POLICIES: {
+      ...actual.TOP_LEVEL_POLICIES,
+      ownerRows: { read: "owner", create: "owner", update: "owner", delete: "owner" },
+    },
+  };
+});
 import { getFirestore, Timestamp, __resetFirestoreShim, __whenShimIdle } from "./firestore-shim";
 import { drainTriggers, __resetTriggerShim, onDocumentCreated } from "./trigger-shim";
 import { startTestDataPlane, type TestServer } from "./test-helpers";
@@ -194,14 +209,14 @@ describe("data plane: get", () => {
 describe("data plane: write", () => {
   it("add: stamps a new id, decodes sentinels, fires the trigger bus", async () => {
     const fired: string[] = [];
-    onDocumentCreated({ document: "partners/{id}" }, async (e) => {
+    onDocumentCreated({ document: "ownerRows/{id}" }, async (e) => {
       fired.push(e.params.id);
     });
 
     const r = await call("write", {
       ops: [{
         type: "add",
-        path: "partners",
+        path: "ownerRows",
         data: {
           userId: USER,
           name: "Hetzner",
@@ -216,7 +231,7 @@ describe("data plane: write", () => {
     await drainTriggers();
     expect(fired).toEqual([id]);
 
-    const doc = (await db.collection("partners").doc(id).get()).data()!;
+    const doc = (await db.collection("ownerRows").doc(id).get()).data()!;
     expect(doc.name).toBe("Hetzner");
     expect(doc.createdAt).toBeInstanceOf(Timestamp);
     expect(doc.tags).toEqual(["hosting"]);
@@ -224,17 +239,17 @@ describe("data plane: write", () => {
 
   it("add: rejects foreign or missing userId on owner collections", async () => {
     const foreign = await call("write", {
-      ops: [{ type: "add", path: "partners", data: { userId: OTHER, name: "X" } }],
+      ops: [{ type: "add", path: "ownerRows", data: { userId: OTHER, name: "X" } }],
     });
     expect(foreign.status).toBe(403);
     const missing = await call("write", {
-      ops: [{ type: "add", path: "partners", data: { name: "X" } }],
+      ops: [{ type: "add", path: "ownerRows", data: { name: "X" } }],
     });
     expect(missing.status).toBe(403);
   });
 
   it("update: increment/arrayRemove/deleteField sentinels against the real store", async () => {
-    await db.collection("partners").doc("c-1").set({
+    await db.collection("ownerRows").doc("c-1").set({
       userId: USER, name: "Fees", useCount: 2, examples: ["a", "b"], stale: true,
     });
     await drainTriggers();
@@ -242,7 +257,7 @@ describe("data plane: write", () => {
     const r = await call("write", {
       ops: [{
         type: "update",
-        path: "partners/c-1",
+        path: "ownerRows/c-1",
         data: {
           useCount: { __sv: "increment", n: 1 },
           examples: { __sv: "arrayRemove", v: ["a"] },
@@ -252,29 +267,29 @@ describe("data plane: write", () => {
     });
     expect(r.status).toBe(200);
 
-    const doc = (await db.collection("partners").doc("c-1").get()).data()!;
+    const doc = (await db.collection("ownerRows").doc("c-1").get()).data()!;
     expect(doc.useCount).toBe(3);
     expect(doc.examples).toEqual(["b"]);
     expect("stale" in doc).toBe(false);
   });
 
   it("update/delete: ownership enforced on the EXISTING row", async () => {
-    await db.collection("partners").doc("f-x").set({ userId: OTHER, fileName: "x.pdf" });
+    await db.collection("ownerRows").doc("f-x").set({ userId: OTHER, fileName: "x.pdf" });
     await drainTriggers();
 
     const upd = await call("write", {
-      ops: [{ type: "update", path: "partners/f-x", data: { fileName: "mine-now.pdf" } }],
+      ops: [{ type: "update", path: "ownerRows/f-x", data: { fileName: "mine-now.pdf" } }],
     });
     const updMissing = await call("write", {
-      ops: [{ type: "update", path: "partners/f-none", data: { fileName: "mine-now.pdf" } }],
+      ops: [{ type: "update", path: "ownerRows/f-none", data: { fileName: "mine-now.pdf" } }],
     });
     expect(upd.status).toBe(404);
     expect(upd.status).toBe(updMissing.status);
     // A foreign delete is the same idempotent no-op as a missing one.
-    const del = await call("write", { ops: [{ type: "delete", path: "partners/f-x" }] });
-    const delMissing = await call("write", { ops: [{ type: "delete", path: "partners/f-none" }] });
+    const del = await call("write", { ops: [{ type: "delete", path: "ownerRows/f-x" }] });
+    const delMissing = await call("write", { ops: [{ type: "delete", path: "ownerRows/f-none" }] });
     expect(del.status).toBe(delMissing.status);
-    const still = await db.collection("partners").doc("f-x").get();
+    const still = await db.collection("ownerRows").doc("f-x").get();
     expect(still.data()).toMatchObject({ userId: OTHER, fileName: "x.pdf" });
   });
 
@@ -284,24 +299,24 @@ describe("data plane: write", () => {
     });
     expect(inv.status).toBe(403);
 
-    const del = await call("write", { ops: [{ type: "delete", path: "partners/never-existed" }] });
+    const del = await call("write", { ops: [{ type: "delete", path: "ownerRows/never-existed" }] });
     expect(del.status).toBe(200);
     expect(del.body.ids).toEqual(["never-existed"]);
   });
 
   it("a multi-op request validates everything before writing anything", async () => {
-    await db.collection("partners").doc("s-1").set({ userId: USER, name: "N26" });
+    await db.collection("ownerRows").doc("s-1").set({ userId: USER, name: "N26" });
     await drainTriggers();
 
     const r = await call("write", {
       ops: [
-        { type: "update", path: "partners/s-1", data: { name: "N26 Business" } },
+        { type: "update", path: "ownerRows/s-1", data: { name: "N26 Business" } },
         { type: "update", path: "invoices/i-1", data: { status: "paid" } }, // denied
       ],
     });
     expect(r.status).toBe(403);
     // First op must NOT have landed.
-    expect((await db.collection("partners").doc("s-1").get()).data()!.name).toBe("N26");
+    expect((await db.collection("ownerRows").doc("s-1").get()).data()!.name).toBe("N26");
   });
 
   it("ifUnchanged precondition: succeeds when field matches, 409 aborted when raced", async () => {
@@ -357,21 +372,21 @@ describe("data plane: write", () => {
   });
 
   it("set with merge patches instead of replacing", async () => {
-    await db.collection("partners").doc("s-m").set({ userId: USER, name: "N26", isActive: true });
+    await db.collection("ownerRows").doc("s-m").set({ userId: USER, name: "N26", isActive: true });
     await drainTriggers();
 
     const r = await call("write", {
-      ops: [{ type: "set", path: "partners/s-m", data: { name: "N26 v2" }, merge: true }],
+      ops: [{ type: "set", path: "ownerRows/s-m", data: { name: "N26 v2" }, merge: true }],
     });
     expect(r.status).toBe(200);
-    const doc = (await db.collection("partners").doc("s-m").get()).data()!;
+    const doc = (await db.collection("ownerRows").doc("s-m").get()).data()!;
     expect(doc.name).toBe("N26 v2");
     expect(doc.isActive).toBe(true);
   });
 
   it("rejects unknown wire tags loudly instead of storing them", async () => {
     const r = await call("write", {
-      ops: [{ type: "add", path: "partners", data: { userId: USER, weird: { __blob: "x" } } }],
+      ops: [{ type: "add", path: "ownerRows", data: { userId: USER, weird: { __blob: "x" } } }],
     });
     expect(r.status).toBe(400);
     expect(r.body.error.message).toContain("__blob");
@@ -469,7 +484,7 @@ describe("data plane: write", () => {
 
   it("rejects a malformed __ts value as 400, not 500", async () => {
     const r = await call("write", {
-      ops: [{ type: "add", path: "partners", data: { userId: USER, at: { __ts: [1, 9_999_999_999] } } }],
+      ops: [{ type: "add", path: "ownerRows", data: { userId: USER, at: { __ts: [1, 9_999_999_999] } } }],
     });
     expect(r.status).toBe(400);
   });
