@@ -11,7 +11,7 @@ import { defineSecret } from "firebase-functions/params";
 import { getFirestore, Timestamp, FieldValue } from "firebase-admin/firestore";
 import { toDateSafe } from "../utils/toDateSafe";
 import { splitUntracked } from "../fiscalYears/fiscalYears";
-import { splitDuplicates } from "../imports/dedupe";
+import { createTransactions, splitDuplicates } from "../imports/dedupe";
 
 // Define secrets
 const finapiClientId = defineSecret("FINAPI_CLIENT_ID");
@@ -234,7 +234,7 @@ export const syncFinapiTransactions = onCall(
     }
 
     // Create new transactions
-    const batch = db.batch();
+    const docs: Array<Record<string, unknown>> = [];
     let imported = 0;
     const syncJobId = `finapi_sync_${sourceId}_${Date.now()}`;
 
@@ -251,8 +251,7 @@ export const syncFinapiTransactions = onCall(
       tracked.map((tx) => ({ tx, dedupeHash: generateDedupeHash(tx, sourceId), externalRowId: String(tx.id) }))
     );
     for (const { tx, dedupeHash, externalRowId } of fresh) {
-      const txRef = db.collection("transactions").doc();
-      batch.set(txRef, {
+      docs.push({
         userId,
         sourceId,
         date: Timestamp.fromDate(new Date(tx.bankBookingDate)),
@@ -282,9 +281,8 @@ export const syncFinapiTransactions = onCall(
       if (imported >= 500) break; // Batch limit
     }
 
-    if (imported > 0) {
-      await batch.commit();
-    }
+    // A line another sync stored since the split is refused by the store and skipped (#809).
+    imported = (await createTransactions(db, docs)).filter(Boolean).length;
 
     // Update source
     await sourceRef.update({
@@ -294,7 +292,7 @@ export const syncFinapiTransactions = onCall(
 
     return {
       imported,
-      skipped: duplicates.length,
+      skipped: duplicates.length + docs.length - imported,
       total: transactions.length,
       ...untracked,
     };

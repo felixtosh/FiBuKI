@@ -6,6 +6,7 @@
 import { getStorage } from "firebase-admin/storage";
 import { createCallable, HttpsError } from "../utils/createCallable";
 import { detachTransactions } from "../fileConnections/writer";
+import { deleteTransactionLeftovers } from "../transactions/deleteTransactionLeftovers";
 import { assertNotClosed } from "../fiscalYears/fiscalYears";
 import { toDateSafe } from "../utils/toDateSafe";
 
@@ -106,6 +107,9 @@ export const deleteImportRecordCallable = createCallable<
       }
 
       await batch.commit();
+      // Their edit history and receipt searches go too: the same line imported
+      // again takes the same document id (#809).
+      await deleteTransactionLeftovers(ctx.db, chunk.map((d) => d.id));
     }
 
     // Delete the import record
