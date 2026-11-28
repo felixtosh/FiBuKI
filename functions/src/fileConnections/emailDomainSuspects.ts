@@ -50,7 +50,10 @@ export async function emailDomainSuspects(db: Db, userId: string): Promise<Email
 
   const byDomain = new Map<string, Array<{ partnerId: string; partnerName: string }>>();
   const domainsWithoutFile: EmailDomainSuspects["domainsWithoutFile"] = [];
-  const sorted = [...partners.docs].sort((a, b) => a.id.localeCompare(b.id));
+  // A Partner merged into another, or switched off, takes no part in matching:
+  // its stored domains are not live evidence.
+  const live = partners.docs.filter((p) => !p.data().mergedInto && p.data().isActive !== false);
+  const sorted = [...live].sort((a, b) => a.id.localeCompare(b.id));
   for (const p of sorted) {
     const partnerName = String(p.data().name ?? p.id);
     const domains = Array.isArray(p.data().emailDomains) ? (p.data().emailDomains as unknown[]) : [];

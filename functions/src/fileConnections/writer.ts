@@ -63,6 +63,7 @@ import {
   learnFromConnection,
   unlearnFileSourcePattern,
   unlearnFromRejection,
+  PENDING_TAUGHT,
   type ConnectionTaught,
   type FileConnectionSourceInfo,
 } from "./learning";
@@ -602,6 +603,8 @@ async function planConnects(
             ref: rec.ref,
             data: {
               ...rec.data(),
+              // A record from before #606 confirmed now: what this connect teaches is recorded below.
+              taught: rec.data().taught ?? PENDING_TAUGHT,
               origin,
               connectionType: rules.connectionType,
               confirmedFrom: rec.data().connectionType,
@@ -806,6 +809,12 @@ async function planConnects(
       const value = pair.sourceInfo?.[key];
       if (typeof value === "string" && value) record[key] = value;
     }
+    // What the connect teaches is learned after this write (#606). The record
+    // says so from the start, so it is never read as one from before #606: a
+    // Rejection that finds it still pending takes nothing back. A pair written
+    // again keeps what its earlier record said it taught.
+    const taughtBefore = existing.length > 0 ? (earliest(existing).data().taught as ConnectionTaught | undefined) : undefined;
+    record.taught = taughtBefore ?? PENDING_TAUGHT;
     sets.push({ ref: db.collection(CONNECTIONS).doc(connectionId), data: record });
 
     if (stored && origin === "suggestion") {
@@ -959,8 +968,26 @@ async function recordTaught(
     .where("fileId", "==", fileId)
     .where("transactionId", "==", transactionId)
     .get();
+  if (records.empty) {
+    // The pair was taken apart while its lesson was still being learned. If
+    // that was a Rejection, it found the record pending and took nothing back:
+    // what was just taught is taken back now.
+    const t = await db.collection("transactions").doc(transactionId).get();
+    if (t.exists && t.data()?.userId === userId && isFileRejected(t.data(), fileId)) {
+      const file = await db.collection("files").doc(fileId).get();
+      await unlearnFromRejection(db, userId, {
+        fileId,
+        transactionId,
+        fileData: file.data() ?? {},
+        connection: { taught },
+        transactionPartnerId: null,
+      });
+    }
+    return;
+  }
   for (const record of records.docs) {
-    const previous = record.data().taught as ConnectionTaught | undefined;
+    const stored = record.data().taught as ConnectionTaught | undefined;
+    const previous = stored && !stored.pending ? stored : undefined;
     const samePartner = previous && previous.partnerId === taught.partnerId;
     const patterns = [...(samePartner ? previous.patterns ?? [] : []), ...taught.patterns];
     const merged: ConnectionTaught = {

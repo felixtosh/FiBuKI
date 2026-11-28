@@ -100,8 +100,13 @@ patterns it created or counted (an automated connect has none). A plain Unlink k
 the domain and lowers the record's search pattern as before. An Unlink with a Rejection
 takes back exactly what was taught: the domain goes unless another File Connection of
 that Partner has a File from the same sender, and the other taught patterns lose one
-use. A record from before #606 falls back to the File's sender domain and the
-Transaction's Partner. `listEmailDomainSuspectsCallable` (`listEmailDomainSuspects`,
+use. Only what the connect itself added is taken back: a domain File Partner matching
+learned from the File before the connect stays, and so does a pattern another File
+Connection on the same Transaction counted. The record is written with `taught` pending,
+so it is never read as one from before #606, and a Rejection that lands before the
+lesson is honoured once the lesson has. After a Partner merge the lesson is taken back on
+the Partner that stays. A record from before #606 falls back to the File's sender domain
+and the Transaction's Partner. `listEmailDomainSuspectsCallable` (`listEmailDomainSuspects`,
 admins only) lists one domain on several Partners and a domain on a Partner with no
 File from that sender; it writes nothing.
 

@@ -13,6 +13,15 @@
  * walk does not read.) No writer that adds or removes a single domain or
  * pattern is ever added to it.
  *
+ * What the walk cannot see, so a review still has to: an update object built
+ * first and passed by name (`const row = { emailDomains }; ref.update(row)`,
+ * unless it is filled by a field assignment the first rule reads), a spread
+ * of another Partner's fields, the path form `update("emailDomains", v)`, a
+ * key nested more than one object deep, and writers that copy whole rows by a
+ * table of field names: the Partner merge (partners/mergeUserPartners.ts
+ * unions both lists into the Partner that stays), the data import's restore
+ * and the account delete.
+ *
  * A static walk, as fileFacts/__tests__/one-writer.test.ts: it reads shapes,
  * not intent. A line it flags that writes neither field goes in ALLOWED with
  * the reason, never a looser pattern.

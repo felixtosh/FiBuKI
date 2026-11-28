@@ -14,7 +14,7 @@
 import { Timestamp } from "firebase-admin/firestore";
 import { learnBillingCycleForPartner } from "../matching/learnBillingCycle";
 import { addPartnerEmailDomain, normalizeEmailDomain, removePartnerEmailDomain } from "../partners/emailLearning";
-import { ORIGIN_RULES, type ConnectionOrigin } from "./rules";
+import { ORIGIN_RULES, connectionDocId, type ConnectionOrigin } from "./rules";
 
 type Db = FirebaseFirestore.Firestore;
 type Data = FirebaseFirestore.DocumentData;
@@ -64,9 +64,18 @@ export interface ConnectionTaught {
   emailDomain: string | null;
   /** The file source patterns this connect created or counted. An automated connect has none. */
   patterns: TaughtPattern[];
+  /**
+   * True from the connect's own write until its lesson has been learned and
+   * recorded. A Rejection that finds it takes nothing back: nothing is known
+   * to have been taught yet, and the record is not one from before #606.
+   */
+  pending?: true;
 }
 
 const NOTHING_TAUGHT: ConnectionTaught = { partnerId: null, emailDomain: null, patterns: [] };
+
+/** What a record holds between the connect's write and its lesson. */
+export const PENDING_TAUGHT: ConnectionTaught = { ...NOTHING_TAUGHT, pending: true };
 
 export interface ConnectionLesson {
   origin: ConnectionOrigin;
@@ -205,7 +214,7 @@ export async function unlearnFileSourcePattern(
   const sourceType = connection.sourceType as string | undefined;
   const searchPattern = connection.searchPattern as string | undefined;
   if (!sourceType || !searchPattern) return;
-  await lowerPatternUse(db, userId, partnerId, transactionId, {
+  await lowerPatternUse(db, userId, partnerId, transactionId, String(connection.fileId ?? ""), {
     sourceType,
     pattern: searchPattern,
     integrationId: (connection.gmailIntegrationId as string | undefined) ?? null,
@@ -213,12 +222,50 @@ export async function unlearnFileSourcePattern(
   });
 }
 
-/** One use less on the Partner's pattern; a pattern with no use left goes. */
+const samePattern = (a: TaughtPattern, b: { sourceType?: string; pattern?: string }) =>
+  a.sourceType === b.sourceType && a.pattern.toLowerCase() === String(b.pattern ?? "").toLowerCase();
+
+/**
+ * Whether another File Connection still on the Transaction counted the same
+ * pattern for the Partner: two Files from one sender on one Transaction share
+ * the pattern, and its list of Transactions names that Transaction once.
+ */
+async function countedByAnotherConnection(
+  db: Db,
+  userId: string,
+  partnerId: string,
+  transactionId: string,
+  fileId: string,
+  taught: TaughtPattern
+): Promise<boolean> {
+  const others = await db
+    .collection("fileConnections")
+    .where("userId", "==", userId)
+    .where("transactionId", "==", transactionId)
+    .get();
+  return others.docs.some((doc) => {
+    const data = doc.data();
+    if (data.fileId === fileId) return false;
+    const lesson = data.taught as ConnectionTaught | undefined;
+    if (lesson && !lesson.pending) {
+      return lesson.partnerId === partnerId && lesson.patterns.some((p) => samePattern(taught, p));
+    }
+    // A record with no lesson recorded: its own search pattern is what it counted.
+    return samePattern(taught, { sourceType: data.sourceType, pattern: data.searchPattern });
+  });
+}
+
+/**
+ * One use less on the Partner's pattern; a pattern with no use left goes. The
+ * pattern stays, and keeps the Transaction, while another File Connection on
+ * that Transaction counted it too.
+ */
 async function lowerPatternUse(
   db: Db,
   userId: string,
   partnerId: string,
   transactionId: string,
+  fileId: string,
   taught: TaughtPattern
 ): Promise<void> {
   const partnerRef = db.collection("partners").doc(partnerId);
@@ -239,8 +286,11 @@ async function lowerPatternUse(
 
   const now = Timestamp.now();
   const target = patterns[index];
-  const remainingTxIds = (target.sourceTransactionIds || []).filter((id) => id !== transactionId);
-  const nextUsageCount = Math.max(0, target.usageCount - 1);
+  const shared = await countedByAnotherConnection(db, userId, partnerId, transactionId, fileId, taught);
+  const remainingTxIds = shared
+    ? target.sourceTransactionIds || []
+    : (target.sourceTransactionIds || []).filter((id) => id !== transactionId);
+  const nextUsageCount = Math.max(shared ? 1 : 0, target.usageCount - 1);
   const next =
     nextUsageCount === 0 || remainingTxIds.length === 0
       ? patterns.filter((_, i) => i !== index)
@@ -275,6 +325,23 @@ export interface RejectedConnection {
 }
 
 /**
+ * The Partner a lesson lives on today: a Partner merged into another since is
+ * hidden, and the one that stays carries its domains and patterns, so the
+ * lesson is taken back there. Null when it is not the User's.
+ */
+async function activePartnerId(db: Db, userId: string, partnerId: string): Promise<string | null> {
+  let id = partnerId;
+  for (let hop = 0; hop < 10; hop++) {
+    const snap = await db.collection("partners").doc(id).get();
+    if (!snap.exists || snap.data()?.userId !== userId) return null;
+    const mergedInto = snap.data()?.mergedInto;
+    if (typeof mergedInto !== "string" || !mergedInto || mergedInto.includes("/")) return id;
+    id = mergedInto;
+  }
+  return null;
+}
+
+/**
  * A Rejection takes back what the connect taught (#606). Called after the
  * Unlink has committed, and after `unlearnFileSourcePattern`, which every
  * Unlink runs for the record's search pattern.
@@ -283,33 +350,48 @@ export interface RejectedConnection {
  *   Connection of that Partner has a File from that sender: shared evidence
  *   wins.
  * - The other patterns the connect created or counted lose one use.
+ * - A record still pending (its lesson not learned yet) takes nothing back;
+ *   the writer does it once the lesson has landed.
  * - A record from before #606 holds no `taught`: the File's sender domain and
  *   the Transaction's Partner stand in, under the same shared-evidence rule.
+ *
+ * Only what the connect itself added is taken back. A domain File Partner
+ * matching learned from the File before the connect (the usual order on
+ * upload) was not taught by the File Connection: the connect finds it there
+ * and records no domain, so rejecting the pair leaves it. That lesson rests on
+ * the File's Partner, which a Rejection of the File and Transaction pair does
+ * not dispute.
  */
 export async function unlearnFromRejection(db: Db, userId: string, rejected: RejectedConnection): Promise<void> {
   const taught = rejected.connection.taught as ConnectionTaught | undefined;
-  const partnerId = taught ? taught.partnerId : rejected.transactionPartnerId;
+  if (taught?.pending) return;
+  const taughtPartnerId = taught ? taught.partnerId : rejected.transactionPartnerId;
+  if (!taughtPartnerId) return;
+  const partnerId = await activePartnerId(db, userId, taughtPartnerId);
   if (!partnerId) return;
-  const domain = taught ? taught.emailDomain : normalizeEmailDomain(rejected.fileData.gmailSenderDomain) || null;
+  const domain = taught
+    ? normalizeEmailDomain(taught.emailDomain) || null
+    : normalizeEmailDomain(rejected.fileData.gmailSenderDomain) || null;
 
   if (domain && !(await domainStillSupported(db, userId, partnerId, domain, rejected))) {
     await removePartnerEmailDomain(db, userId, partnerId, domain);
   }
 
-  const recordPattern = String(rejected.connection.searchPattern ?? "").toLowerCase();
-  const recordSourceType = rejected.connection.sourceType as string | undefined;
+  const recordPattern = { sourceType: rejected.connection.sourceType as string | undefined, pattern: rejected.connection.searchPattern as string | undefined };
   for (const pattern of taught?.patterns ?? []) {
     // The record's own search pattern lost its use with the Unlink already.
-    if (pattern.sourceType === recordSourceType && pattern.pattern.toLowerCase() === recordPattern) continue;
-    await lowerPatternUse(db, userId, partnerId, rejected.transactionId, pattern);
+    if (samePattern(pattern, recordPattern)) continue;
+    await lowerPatternUse(db, userId, partnerId, rejected.transactionId, rejected.fileId, pattern);
   }
 }
 
 /**
  * Whether another File Connection of the Partner has a File from the sender
- * domain: a File from that sender, still connected to a Transaction, where the
- * Transaction's or the File's Partner is that Partner. The rejected pair is
- * gone from both id lists by now.
+ * domain. The Partner's File Connections are the pairs whose Transaction or
+ * whose File has that Partner; the rejected pair is gone from both id lists
+ * by now. A File is from the sender when its own sender domain or the sender
+ * its File Connection was found under (`gmailMessageFrom` on the record) is
+ * that domain, both read the way a connect reads them.
  */
 async function domainStillSupported(
   db: Db,
@@ -318,23 +400,34 @@ async function domainStillSupported(
   domain: string,
   rejected: RejectedConnection
 ): Promise<boolean> {
-  const fromSender = await db.collection("files").where("userId", "==", userId).where("gmailSenderDomain", "==", domain).get();
-  const files = new Map<string, Data>(fromSender.docs.map((d) => [d.id, d.data()]));
-  // The rejected File itself may be connected elsewhere; its stored domain may differ in case.
-  const own = await db.collection("files").doc(rejected.fileId).get();
-  if (own.exists && normalizeEmailDomain(own.data()?.gmailSenderDomain) === domain) files.set(own.id, own.data()!);
+  const [transactions, partnerFiles] = await Promise.all([
+    db.collection("transactions").where("userId", "==", userId).where("partnerId", "==", partnerId).get(),
+    db.collection("files").where("userId", "==", userId).where("partnerId", "==", partnerId).get(),
+  ]);
+  const pairs = new Map<string, { fileId: string; transactionId: string }>();
+  const add = (fileId: unknown, transactionId: unknown) => {
+    if (typeof fileId !== "string" || !fileId || typeof transactionId !== "string" || !transactionId) return;
+    if (fileId === rejected.fileId && transactionId === rejected.transactionId) return;
+    pairs.set(`${fileId}|${transactionId}`, { fileId, transactionId });
+  };
+  const files = new Map<string, Data>(partnerFiles.docs.map((d) => [d.id, d.data()]));
+  for (const t of transactions.docs) for (const fileId of t.data().fileIds ?? []) add(fileId, t.id);
+  for (const f of partnerFiles.docs) for (const transactionId of f.data().transactionIds ?? []) add(f.id, transactionId);
 
-  for (const [fileId, file] of files) {
-    if (file.deletedAt || file.purgedAt) continue;
-    const transactionIds = (Array.isArray(file.transactionIds) ? (file.transactionIds as string[]) : []).filter(
-      (id) => !(fileId === rejected.fileId && id === rejected.transactionId)
-    );
-    if (transactionIds.length === 0) continue;
-    if (file.partnerId === partnerId) return true;
-    for (const transactionId of transactionIds) {
-      const tx = await db.collection("transactions").doc(transactionId).get();
-      if (tx.exists && tx.data()?.userId === userId && tx.data()?.partnerId === partnerId) return true;
+  for (const { fileId, transactionId } of pairs.values()) {
+    let file = files.get(fileId);
+    if (!file) {
+      const snap = await db.collection("files").doc(fileId).get();
+      if (!snap.exists || snap.data()?.userId !== userId) continue;
+      file = snap.data()!;
+      files.set(fileId, file);
     }
+    if (file.deletedAt || file.purgedAt) continue;
+    if (!(Array.isArray(file.transactionIds) && file.transactionIds.includes(transactionId))) continue;
+    if (normalizeEmailDomain(file.gmailSenderDomain) === domain) return true;
+    const record = await db.collection("fileConnections").doc(connectionDocId(fileId, transactionId)).get();
+    const from = record.exists && record.data()?.userId === userId ? record.data()?.gmailMessageFrom : null;
+    if (typeof from === "string" && extractEmailDomain(from) === domain) return true;
   }
   return false;
 }
@@ -371,8 +464,11 @@ function upsertPattern(
         : current.filenameExamples || [],
       createdAt: current.createdAt || now,
       lastUsedAt: now,
-      fromDomain: incoming.fromDomain || current.fromDomain,
     };
+    // Only a sender pattern has one; an undefined field fails the whole update.
+    const fromDomain = incoming.fromDomain || current.fromDomain;
+    if (fromDomain) patterns[index].fromDomain = fromDomain;
+    else delete patterns[index].fromDomain;
     return true;
   }
 
