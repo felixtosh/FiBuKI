@@ -117,7 +117,7 @@ All headers configured in `next.config.ts` (commit pending verification in stagi
 | X-Content-Type-Options | `nosniff` | SET |
 | Referrer-Policy | `strict-origin-when-cross-origin` | SET |
 | Permissions-Policy | `camera=(), microphone=(), geolocation=(), payment=(self), interest-cohort=()` | SET |
-| Cross-Origin-Opener-Policy | `same-origin-allow-popups` | SET |
+| Cross-Origin-Opener-Policy | `same-origin` on the self-host build (fibuki.com); `same-origin-allow-popups` on the Firebase build, whose `signInWithPopup` needs the opener | SET |
 
 ## 6. TLS configuration
 
@@ -144,6 +144,10 @@ From [the orbis CASA Tier 2 retrospective](https://meetorbis.com/blog/how-we-pas
 
 | Finding | Reason | Compensating control | Re-review date |
 | --- | --- | --- | --- |
+| CSP: `script-src` / `style-src` `'unsafe-inline'` [10055] | Next.js and Tailwind emit inline scripts and styles. Removing it needs per-request nonces, which is separate work and not planned now. | `'unsafe-eval'` is gone from production (`'wasm-unsafe-eval'` only, for pdf.js's decoders); scripts load from an allow-list; `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`. Rule 10055 also covers `'unsafe-eval'`, so `tests/security-headers.test.mjs` fails if production sends it again. | When nonces are introduced |
+| Cross-Origin-Embedder-Policy header missing [90004] | Declined on purpose (#255). `require-corp` would break Google avatars, brandfetch images, PDF and blob iframes and the API-origin iframes, and cross-origin isolation buys nothing FiBuKI uses. | `Cross-Origin-Opener-Policy: same-origin` on fibuki.com (the self-host build), `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options: DENY`. Rule 90004 also covers COOP and CORP, so `tests/security-headers.test.mjs` asserts both. | Next CASA revalidation |
+| Modern Web Application [10109] | Informational. FiBuKI is a JavaScript application; the alert only says a crawler without JavaScript sees little. | None needed | Next CASA revalidation |
+| Storable / Non-Storable / Storable but Non-Cacheable Content [10049] | Informational. It describes how responses may be cached and reports no weakness: static assets are cacheable, pages are not stored. | None needed | Next CASA revalidation |
 
 ## 9. Re-scan evidence
 

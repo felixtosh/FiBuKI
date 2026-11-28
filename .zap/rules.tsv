@@ -8,3 +8,9 @@
 # Examples (uncomment + adjust as needed):
 # 10063	IGNORE	Permissions-Policy intentionally restrictive — header IS set, false positive from old ZAP rules
 # 10202	IGNORE	Absence of Anti-CSRF Tokens — Firebase ID token + App Check provides equivalent protection on every callable
+#
+# Accepted in §8 (#684):
+10055	IGNORE	CSP 'unsafe-inline' in script-src and style-src: Next.js and Tailwind emit inline scripts and styles until nonces are introduced. One rule id also covers 'unsafe-eval', which production no longer sends; tests/security-headers.test.mjs holds that (#684)
+90004	IGNORE	Cross-Origin-Embedder-Policy declined on purpose (#255): require-corp breaks Google avatars, brandfetch images, PDF and blob iframes and the API-origin iframes. One rule id also covers COOP and CORP; tests/security-headers.test.mjs holds both (#684)
+10109	IGNORE	Modern Web Application: informational, FiBuKI is a JavaScript application (#684)
+10049	IGNORE	Storable, Non-Storable and Storable but Non-Cacheable Content: informational, describes the cache headers and reports no weakness (#684)

@@ -194,7 +194,7 @@ Yes. Configured in `next.config.ts`:
 - `X-Content-Type-Options: nosniff`
 - `Referrer-Policy: strict-origin-when-cross-origin`
 - `Permissions-Policy` (camera/microphone/geolocation denied)
-- `Cross-Origin-Opener-Policy: same-origin-allow-popups`
+- `Cross-Origin-Opener-Policy: same-origin` (the self-host build; the Firebase build sends `same-origin-allow-popups`)
 
 **J3. Is there CDN or edge caching?**
 Yes — Firebase App Hosting CDN. Static-asset CORS to be re-audited (orbis Vercel-equivalent gotcha).
