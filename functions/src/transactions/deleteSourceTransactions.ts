@@ -25,6 +25,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { detachTransactions, type DetachTransactionsOptions } from "../fileConnections/writer";
 import { assertNotClosed } from "../fiscalYears/fiscalYears";
 import { toDateSafe } from "../utils/toDateSafe";
+import { deleteTransactionLeftovers } from "./deleteTransactionLeftovers";
 
 type Db = FirebaseFirestore.Firestore;
 type Data = FirebaseFirestore.DocumentData;
@@ -169,6 +170,8 @@ export async function deleteSourceTransactions(
     await batch.commit();
     deleted += chunk.length;
     countedTowardQuota += await lowerTransactionCount(db, userId, rows);
+    // Last, so a failure here leaves the counts of this batch right (#809).
+    await deleteTransactionLeftovers(db, chunk.map((d) => d.id));
   }
 
   return { deleted, countedTowardQuota };

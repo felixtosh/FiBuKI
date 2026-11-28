@@ -19,6 +19,7 @@ import { handleTool } from "../tools/handlers";
 import { bulkCreateTransactionsCallable } from "../imports/bulkCreateTransactions";
 import { createTransactions, transactionIdForExternalRowId } from "../imports/dedupe";
 import { deleteImportRecordCallable } from "../imports/deleteImportRecord";
+import { deleteTransactionsBySourceCallable } from "../transactions/deleteTransactionsBySource";
 import { deleteTransactionLeftovers } from "../transactions/deleteTransactionLeftovers";
 import { TOOL_DEFINITIONS } from "../tools/definitions";
 
@@ -415,6 +416,27 @@ describe("a deleted Transaction's document id can be taken again (#809)", () => 
     expect(again.transactionIds).toEqual([id]);
     expect(await leftovers(id)).toEqual({ history: 0, searches: 0 });
     expect(await leftovers(other)).toEqual({ history: 0, searches: 0 });
+    expect(await leftovers(kept)).toEqual({ history: 1, searches: 0 });
+  });
+
+  it("a Bank Account's Transactions deleted and its lines imported again: no history and no searches", async () => {
+    const first = await importRows([line("bank-1"), line("bank-2", { amount: -460 })]);
+    for (const tx of first.transactionIds) {
+      const ref = db.collection("transactions").doc(tx);
+      await ref.collection("history").doc("h1").set({ previousValues: { name: "Edited" }, changedFields: ["name"] });
+      await ref.collection("searches").doc("s1").set({ precisionSearchQueueId: "q1", status: "completed" });
+    }
+    // Another Bank Account's Transaction keeps its own.
+    const kept = (await importRows([line("bank-1")], {}, "src-2")).transactionIds[0];
+    await db.collection("transactions").doc(kept).collection("history").doc("h1").set({ changedFields: ["name"] });
+
+    await deleteTransactionsBySourceCallable.run({ data: { sourceId: "src-1" }, auth: { uid: USER, token: {} } } as never);
+    expect(await storedIds()).toEqual([]);
+
+    const again = await importRows([line("bank-1"), line("bank-2", { amount: -460 })]);
+
+    expect([...again.transactionIds].sort()).toEqual([...first.transactionIds].sort());
+    for (const tx of again.transactionIds) expect(await leftovers(tx)).toEqual({ history: 0, searches: 0 });
     expect(await leftovers(kept)).toEqual({ history: 1, searches: 0 });
   });
 

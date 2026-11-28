@@ -145,7 +145,10 @@ the rule too: a Transaction with an id is created under a document id derived fr
 Account and id, so of two Imports running at once only one writes the line and the other
 counts it as a duplicate. One case is left to the check before writing: when that document
 is held by a row that lost the id in an import remap or was moved to another Bank Account,
-the new row gets a random id, and two Imports at once can both write it.
+the new row gets a random id, and two Imports at once can both write it. A line deleted
+and imported again is the same Transaction document as before: its edit history and receipt
+searches go with the delete, but what the User recorded against it on other documents (a
+File's Rejection, a Partner's or No-document Category's manual removal) still applies.
 Trimmed and case-sensitive; an empty one is none. FiBuKI never derives one and never
 backfills stored rows. The finAPI and TrueLayer syncs fill it from the provider's
 transaction id. The CSV Import fills it from the column mapped as Reference / Transaction
