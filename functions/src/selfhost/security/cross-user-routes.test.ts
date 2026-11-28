@@ -344,6 +344,30 @@ describe("worker trigger context", () => {
   });
 });
 
+// The extension's debug log, on the Admin SDK since #635: it takes no id, so
+// it must store under the caller and list the caller's own entries only.
+describe("the browser debug log is the caller's own", () => {
+  it("stores under the caller and lists none of another user's entries", async () => {
+    await getFirestore().doc("browser_debug_logs/v-log-1").set({ userId: VICTIM, url: `https://${CANARY}.test`, type: "debug", createdAt: Timestamp.now() });
+    const mine = await victimRows();
+    const { POST, GET } = await import("@/app/api/browser/log/route");
+
+    const stored = await POST(asUser(ATTACKER, "/api/browser/log", { body: { url: "https://mine.test", userId: VICTIM } }));
+    expect(stored.status, await stored.clone().text()).toBe(200);
+    const { logId } = (await stored.json()) as { logId: string };
+    expect((await getFirestore().doc(`browser_debug_logs/${logId}`).get()).data()?.userId).toBe(ATTACKER);
+
+    const listed = await GET(asUser(ATTACKER, "/api/browser/log?limit=50"));
+    const text = await listed.text();
+    assertNoLeak(text, "browser/log");
+    expect((JSON.parse(text) as { logs: Array<{ id: string }> }).logs.map((l) => l.id)).toEqual([logId]);
+    await assertVictimUntouched(mine, "browser/log");
+
+    const nobody = await POST(anonymous("/api/browser/log", { url: "https://x.test" }));
+    expect(nobody.status).toBe(401);
+  });
+});
+
 describe("TrueLayer routes check source and connection ownership", () => {
   let snapshot: Map<string, string>;
   const future = () => Timestamp.fromMillis(Date.now() + 3_600_000);

@@ -1,19 +1,11 @@
 export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
-import {
-  addDoc,
-  collection,
-  Timestamp,
-  query,
-  orderBy,
-  limit as limitQuery,
-  getDocs,
-  where,
-} from "firebase/firestore";
-import { getServerDb } from "@/lib/firebase/config-server";
+import { Timestamp } from "firebase-admin/firestore";
+import { getAdminDb } from "@/lib/firebase/admin";
 import { getServerUserIdWithFallback, unauthorizedResponse } from "@/lib/auth/get-server-user";
 
-const db = getServerDb();
+// Read and written through the server's Admin SDK (#813, #635): a route has no
+// signed-in User for the client SDK, and this table is in no client policy.
 const DEBUG_LOGS_COLLECTION = "browser_debug_logs";
 
 const corsHeaders = {
@@ -85,7 +77,7 @@ export async function POST(request: NextRequest) {
       extractorLogs: data.extractorLogs || null,
     };
 
-    const docRef = await addDoc(collection(db, DEBUG_LOGS_COLLECTION), logDoc);
+    const docRef = await getAdminDb().collection(DEBUG_LOGS_COLLECTION).add(logDoc);
 
     return NextResponse.json(
       { ok: true, logId: docRef.id },
@@ -118,14 +110,12 @@ export async function GET(request: NextRequest) {
 
     const maxLimit = Math.min(Math.max(1, limitParam), 50);
 
-    const constraints: Parameters<typeof query>[1][] = [
-      where("userId", "==", userId),
-      orderBy("createdAt", "desc"),
-      limitQuery(maxLimit),
-    ];
-
-    const q = query(collection(db, DEBUG_LOGS_COLLECTION), ...constraints);
-    const snapshot = await getDocs(q);
+    const snapshot = await getAdminDb()
+      .collection(DEBUG_LOGS_COLLECTION)
+      .where("userId", "==", userId)
+      .orderBy("createdAt", "desc")
+      .limit(maxLimit)
+      .get();
 
     let logs = snapshot.docs.map((doc) => ({
       id: doc.id,

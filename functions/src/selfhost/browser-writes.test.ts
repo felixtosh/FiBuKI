@@ -57,9 +57,7 @@ const BROWSER_ALLOWED: Allowances = {
 };
 
 /** Server routes: path -> client write calls plus operations-layer writers imported. */
-const ROUTE_ALLOWED: Allowances = {
-  "app/api/browser/log/route.ts": { count: 1, why: "browser debug log, not a domain table" },
-};
+const ROUTE_ALLOWED: Allowances = {};
 
 /** Not browser writers, never counted. */
 const SKIPPED: Record<string, string> = {

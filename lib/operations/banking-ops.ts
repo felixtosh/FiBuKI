@@ -26,12 +26,10 @@ import {
   BankingAccount,
   BankingConfig,
   ConnectionStatus,
-  ReauthRequiredError,
 } from "@/lib/banking";
 import { toDateSafe } from "@/lib/utils";
 
 const CONNECTIONS_COLLECTION = "bankingConnections";
-const TRANSACTIONS_COLLECTION = "transactions";
 
 // =========================================
 // PROVIDER INFO
