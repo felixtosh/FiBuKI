@@ -22,13 +22,13 @@
  * observers never fire, scrolling does nothing. None of them feeds geometry.
  *
  * There is no geometry stub here, so a virtualizer (@tanstack/react-virtual)
- * renders no rows: it sizes its scroll container from offsetWidth and
- * offsetHeight, which jsdom reports as 0. VirtualRow's tests do not need one
+ * renders no rows: it sizes its scroll container from clientWidth and
+ * clientHeight, which jsdom reports as 0. VirtualRow's tests do not need one
  * because VirtualRow takes its geometry (virtualStart, virtualSize,
  * columnSizes) as plain props, which is exactly what makes it testable in
  * isolation.
  *
- * A test that needs real table rows stubs offsetWidth/offsetHeight for its own
+ * A test that needs real table rows stubs the offset and client sizes for its own
  * file and restores them afterwards (files-checkbox-accumulate.test.tsx), so
  * the suites that never asked for rows keep rendering none. Be honest in such a
  * test about what the stub means: it makes a virtualizer render, but the
