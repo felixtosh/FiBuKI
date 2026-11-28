@@ -17,7 +17,8 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { getFirestore, Timestamp, __resetFirestoreShim } from "./firestore-shim";
 import { connectFile } from "../fileConnections/writer";
 import {
-  autoConnectHolds,
+  autoConnectJudgements,
+  isHeldBack,
   selectAutoConnects,
   storedSuggestionsOf,
   transactionsForFile,
@@ -274,7 +275,7 @@ describe("a Receipt whose invoice is already on the charge of this month (#667, 
 
     expect(picks.map((p) => [p.match.transactionId, p.autoConnectReason])).toEqual([["t-apr", "paired"]]);
     expect(refusals).toEqual([expect.objectContaining({ transactionId: "t-may", tie: true })]);
-    expect((await autoConnectHolds(db, ME, [f])).get("f-rec")).toEqual(new Set(["t-may"]));
+    expect((await autoConnectJudgements(db, ME, [f])).get("f-rec")?.held).toEqual(new Set(["t-may"]));
 
     await refresh("f-rec");
     expect((await connectionsOf("f-rec")).map((c) => c.transactionId)).toEqual(["t-apr"]);
@@ -379,11 +380,62 @@ describe("a File already on last month's same-amount charge (#669)", () => {
   });
 
   it("the matcher holds every other Transaction back for a surface that starts from one", async () => {
+    // The evidence for Partner matching too: it asks the same judgement.
     await seedInvoiceOnAprilThenMay();
-    expect((await autoConnectHolds(db, ME, [await file("f")])).get("f")).toEqual(new Set(["t-may"]));
+    const judgement = (await autoConnectJudgements(db, ME, [await file("f")])).get("f");
+    expect(judgement?.connected).toBe(true);
+    expect(isHeldBack(judgement, "t-may")).toBe(true);
+  });
+
+  it("holds a Transaction the File's own window never scored", async () => {
+    // The hold is read from the File, not from its matches: a charge a year
+    // on is outside the File-side pool (as one cut off by the window's row
+    // cap would be) and is held all the same.
+    await seedInvoiceOnAprilThenMay();
+    await seedCharge("t-far", "2027-05-01");
+    const f = await file("f");
+    expect((await transactionsForFile(db, ME, f)).matches.map((m) => m.transactionId)).not.toContain("t-far");
+    expect(isHeldBack((await autoConnectJudgements(db, ME, [f])).get("f"), "t-far")).toBe(true);
+  });
+
+  it("holds nothing for a File without a File Connection", async () => {
+    await seedInvoice("f");
+    await seedCharge("t-may", "2026-05-01");
+    const judgement = (await autoConnectJudgements(db, ME, [await file("f")])).get("f");
+    expect(judgement?.connected).toBe(false);
+    expect(isHeldBack(judgement, "t-may")).toBe(false);
+  });
+
+  it("a paired connect (#571) still goes through for a Receipt that already holds a File Connection", async () => {
+    // The paired connect is the upload trigger's (`selectAutoConnects`),
+    // which never reads the judgement's `connected`: only surfaces that
+    // start from a Transaction do.
+    await seedInvoice("f-inv", { extractedInvoiceNumber: "INV-1" });
+    await seedCharge("t-apr", "2026-04-01");
+    await connectFile(db as never, ME, { fileId: "f-inv", transactionId: "t-apr" }, { origin: "manual" });
+    await seedInvoice("f-rec", {
+      extractedSelfDesignation: "Receipt",
+      extractedInvoiceNumber: "INV-1",
+      extractedPaidInvoiceNumber: "INV-1",
+      receiptLink: { fileId: "f-inv", setBy: "manual" },
+    });
+    await seedCharge("t-other", "2026-04-02", { amount: -100 });
+    await connectFile(db as never, ME, { fileId: "f-rec", transactionId: "t-other" }, { origin: "manual" });
+
+    await (refreshTransactionMatchesCallable as unknown as { run: (req: unknown) => Promise<unknown> }).run({
+      data: { fileId: "f-rec" },
+      auth: { uid: ME, token: {} },
+    });
+
+    expect(await connectionsOf("f-rec")).toEqual(
+      expect.arrayContaining([expect.objectContaining({ transactionId: "t-apr", autoConnectReason: "paired" })])
+    );
   });
 
   it("Partner matching started from the new charge connects nothing", async () => {
+    // A regression guard only: this passes without #669 too, because Partner
+    // matching already leaves a connected File out of its candidates. The
+    // rule itself is held by the matcher-level cases above.
     await seedInvoiceOnAprilThenMay();
     const result = await matchFilesForPartnerInternal(ME, "p", ["t-may"]);
     expect(result.autoMatched).toBe(0);
