@@ -57,7 +57,7 @@ async function seedTx(id: string, date: string, extra: Record<string, unknown> =
   await db.collection("transactions").doc(id).set({
     userId: USER,
     sourceId: SOURCE,
-    importJobId: "imp-old",
+    importJobId: "sync_api-1_1759651200000",
     amount: -4990,
     currency: "EUR",
     date: day(date),
@@ -109,7 +109,7 @@ async function connectedAccount() {
     apiConfig: { provider: "finapi", accountId: "7", userAccessToken: "token", syncFromYear: 2025 },
   });
   await db.collection("sources").doc("other-1").set({ userId: USER, name: "Savings", type: "manual", isActive: true });
-  await db.collection("imports").doc("imp-old").set({ userId: USER, sourceId: SOURCE, fileName: "Bank sync" });
+  await db.collection("imports").doc("sync_api-1_1759651200000").set({ userId: USER, sourceId: SOURCE, fileName: "Bank sync" });
   await db.collection("imports").doc("imp-other").set({ userId: USER, sourceId: "other-1", fileName: "savings.csv" });
 
   await seedTx("t-1", "2025-03-03");
@@ -206,32 +206,87 @@ describe("a bank sync whose start year changed", () => {
     const res = await sync(2024);
 
     expect(res.imported).toBe(1);
-    expect((await db.collection("imports").doc("imp-old").get()).exists).toBe(false);
+    expect((await db.collection("imports").doc("sync_api-1_1759651200000").get()).exists).toBe(false);
     expect((await db.collection("imports").doc("imp-other").get()).exists).toBe(true);
     const rows = await db.collection("transactions").where("userId", "==", USER).where("sourceId", "==", SOURCE).get();
     expect(rows.docs.map((d) => d.data()!.name)).toEqual(["From the new start year"]);
     expect((await stored("sources", SOURCE)).apiConfig.syncFromYear).toBe(2024);
   });
 
-  it("lowers each No-document Category's count and the quota as deleting the Bank Account's Transactions does (#799)", async () => {
+  it("lowers each No-document Category's count as deleting the Bank Account's Transactions does (#799)", async () => {
     await connectedAccount();
     await db.collection("noReceiptCategories").doc("bank-fees").set({ userId: USER, name: "Bank fees", templateId: "bank-fees", transactionCount: 2 });
     await seedTx("t-fee", "2025-06-06", { noReceiptCategoryId: "bank-fees", isComplete: true });
     await seedTx("t-fee-kept", "2025-06-07", { sourceId: "other-1", noReceiptCategoryId: "bank-fees", isComplete: true });
-    // The counter tracks October 2026, the month t-1, t-2 and t-fee were imported in.
-    await seedTx("t-earlier", "2025-07-07", { createdAt: Timestamp.fromDate(new Date("2026-09-20T08:00:00Z")) });
-    await db.collection("subscriptions").doc(USER).set({ plan: "free", transactionCountCurrentMonth: 9, transactionCountMonth: "2026-10" });
     stubFinapi([]);
 
     await sync(2024);
 
     expect((await stored("noReceiptCategories", "bank-fees")).transactionCount).toBe(1);
+  });
+});
+
+describe("the quota's Transaction count after a start year change", () => {
+  /** The month the bank sync stores its rows in: now. */
+  const thisMonth = () => new Date().toISOString().slice(0, 7);
+
+  async function quota() {
     const sub = await stored("subscriptions", USER);
-    expect(sub.transactionCountMonth).toBe("2026-10");
-    expect(sub.transactionCountCurrentMonth).toBe(6);
+    return { count: sub.transactionCountCurrentMonth, month: sub.transactionCountMonth };
+  }
+
+  /** The Bank Account as the real sync fills it this month: three rows, none of them counted. */
+  async function syncedAccount() {
+    await db.collection("sources").doc(SOURCE).set({
+      userId: USER,
+      name: "Bank",
+      type: "api",
+      isActive: true,
+      apiConfig: { provider: "finapi", accountId: "7", userAccessToken: "token", syncFromYear: 2025 },
+    });
+    // Counted this month on other Bank Accounts.
+    await db.collection("subscriptions").doc(USER).set({ plan: "free", transactionCountCurrentMonth: 9, transactionCountMonth: thisMonth() });
+    stubFinapi([
+      { id: 1, bankBookingDate: "2025-03-03", amount: -10, purpose: "A" },
+      { id: 2, bankBookingDate: "2025-04-04", amount: -20, purpose: "B" },
+      { id: 3, bankBookingDate: "2025-05-05", amount: -30, purpose: "C" },
+    ]);
+    expect((await sync(2025)).imported).toBe(3);
+    // The bank sync counts nothing toward the quota.
+    expect(await quota()).toEqual({ count: 9, month: thisMonth() });
+  }
+
+  it("is unchanged by the bank-synced Transactions it deletes: the sync never counted them", async () => {
+    await syncedAccount();
+    stubFinapi([]);
+
+    await sync(2024);
+
+    expect((await storedIds()).size).toBe(0);
+    expect(await quota()).toEqual({ count: 9, month: thisMonth() });
   });
 
-  it("is refused whole while a Transaction of the Bank Account is in the Closed stretch (#794)", async () => {
+  it("is lowered only by the Bank Account's counted Transactions: a CSV Import's rows of this month", async () => {
+    await syncedAccount();
+    const now = Timestamp.now();
+    await seedTx("t-csv-1", "2025-06-06", { importJobId: "import_1764000000000_ab12cd3", createdAt: now });
+    await seedTx("t-csv-2", "2025-06-07", { importJobId: "import_1764000000000_ab12cd3", createdAt: now });
+    await seedTx("t-csv-over", "2025-06-08", { importJobId: "import_1764000000000_ab12cd3", createdAt: now, quotaExceeded: true });
+    await seedTx("t-csv-earlier", "2025-06-09", {
+      importJobId: "import_1700000000000_zz99yy8",
+      createdAt: Timestamp.fromDate(new Date("2024-02-02T08:00:00Z")),
+    });
+    stubFinapi([]);
+
+    await sync(2024);
+
+    expect((await storedIds()).size).toBe(0);
+    expect(await quota()).toEqual({ count: 7, month: thisMonth() });
+  });
+});
+
+describe("a bank sync that may not, or need not, replace the Bank Account's Transactions", () => {
+  it("a start year change is refused whole while a Transaction of the Bank Account is in the Closed stretch (#794)", async () => {
     await connectedAccount();
     await handleTool(USER, "set_fiscal_years", { closedThrough: "2025-03" });
     stubFinapi([{ id: 900, bankBookingDate: "2024-02-02", amount: -12, purpose: "From the new start year" }]);
@@ -243,7 +298,7 @@ describe("a bank sync whose start year changed", () => {
     expect((await file("f-1")).transactionIds).toEqual(["t-1"]);
     expect((await file("f-both")).transactionIds.slice().sort()).toEqual(["t-1", "t-2", "t-kept"]);
     expect(await connectionRecords()).toHaveLength(4);
-    expect((await db.collection("imports").doc("imp-old").get()).exists).toBe(true);
+    expect((await db.collection("imports").doc("sync_api-1_1759651200000").get()).exists).toBe(true);
     expect((await stored("sources", SOURCE)).apiConfig.syncFromYear).toBe(2025);
   });
 

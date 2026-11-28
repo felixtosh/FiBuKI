@@ -1,8 +1,11 @@
 /**
- * The one way a Bank Account's Transactions are deleted: by the
- * `deleteTransactionsBySource` callable, and by a bank sync whose start year
- * changed (#810). Individual Transactions are never deleted (accounting
- * integrity); these go together, with their Bank Account's contents.
+ * Deleting every Transaction of a Bank Account: what the
+ * `deleteTransactionsBySource` callable and a bank sync whose start year
+ * changed (#810) both run. Individual Transactions are never deleted
+ * (accounting integrity); these go together, with their Bank Account's
+ * contents. Deleting the Bank Account itself (sources/deleteSource.ts) and
+ * deleting one Import (imports/deleteImportRecord.ts) still run their own
+ * loops, which detach Files and adjust neither count.
  *
  * - Refused whole when one of them is dated in the Closed stretch (#794).
  * - Every File comes off them first, through the File Connection writer
@@ -11,7 +14,8 @@
  * - Each No-document Category's count goes down by the deleted Transactions
  *   that held it, in the batch that deletes them (#799).
  * - The quota's Transaction count goes down only by the Transactions it
- *   counted: the ones imported in the month it tracks (#799).
+ *   counted: stored by a writer that counts, within the limit, in the month
+ *   it tracks (#799). After each batch, so a later failure loses none of it.
  *
  * The two count helpers are shared with the API twin repair
  * (repairApiTwins.ts), which deletes one row at a time.
@@ -25,8 +29,34 @@ import { toDateSafe } from "../utils/toDateSafe";
 type Db = FirebaseFirestore.Firestore;
 type Data = FirebaseFirestore.DocumentData;
 
-/** Under Firestore's 500 writes per batch, with room for the Category counts. */
-const BATCH_SIZE = 400;
+/**
+ * Half of Firestore's 500 writes per batch: each deleted Transaction can
+ * bring at most one Category count with it.
+ */
+const BATCH_SIZE = 250;
+
+/**
+ * The import ids the two finAPI syncs give their rows:
+ * `sync_<Bank Account>_<ms>` (banking/syncBankTransactions.ts) and
+ * `finapi_sync_<Bank Account>_<ms>` (finapi/syncCallable.ts).
+ */
+const FINAPI_SYNC_IMPORT = /^(?:finapi_)?sync_.+_\d+$/;
+
+/**
+ * Whether the quota ever counted this Transaction. Every writer of
+ * Transactions counts the rows it stores within the limit (a CSV Import, the
+ * MCP import tool, a Cash Payment, the TrueLayer sync) and marks the rest
+ * `quotaExceeded`, except the two finAPI syncs, which count nothing. Their
+ * rows are known by the import id only they give, which stays on the row for
+ * its whole life (nothing rewrites `importJobId`), with or without an Import
+ * record: one of the two writes none, and a start year change deletes them.
+ * Should another writer ever store such an id, its rows keep their slots: the
+ * count stays too high for the rest of the month, never too low.
+ */
+export function wasCountedTowardQuota(row: Data): boolean {
+  if (row.quotaExceeded) return false;
+  return !(typeof row.importJobId === "string" && FINAPI_SYNC_IMPORT.test(row.importJobId));
+}
 
 /**
  * The month (`YYYY-MM`, UTC, as the quota counter names it) a Transaction was
@@ -39,11 +69,12 @@ export function importMonth(createdAt: unknown): string {
 /**
  * Take deleted Transactions off the quota's count. The count is per month of
  * import, so only the ones imported in the month it tracks come off; a
- * Transaction of an earlier month was never in it, and one imported over the
- * limit (`quotaExceeded`) was never counted at all. Returns how many came off.
+ * Transaction of an earlier month was never in it, and one the quota never
+ * counted (`wasCountedTowardQuota`) has nothing to give back. Returns how
+ * many came off.
  */
 export async function lowerTransactionCount(db: Db, userId: string, deleted: Data[]): Promise<number> {
-  const months = deleted.filter((row) => !row.quotaExceeded).map((row) => importMonth(row.createdAt));
+  const months = deleted.filter(wasCountedTowardQuota).map((row) => importMonth(row.createdAt));
   if (!months.some(Boolean)) return 0;
   const ref = db.collection("subscriptions").doc(userId);
   return db.runTransaction(async (t) => {
@@ -110,6 +141,7 @@ export async function deleteSourceTransactions(
   );
 
   let deleted = 0;
+  let countedTowardQuota = 0;
   for (let i = 0; i < snapshot.docs.length; i += BATCH_SIZE) {
     const chunk = snapshot.docs.slice(i, i + BATCH_SIZE);
     const rows = chunk.map((d) => d.data());
@@ -136,12 +168,8 @@ export async function deleteSourceTransactions(
     }
     await batch.commit();
     deleted += chunk.length;
+    countedTowardQuota += await lowerTransactionCount(db, userId, rows);
   }
 
-  const countedTowardQuota = await lowerTransactionCount(
-    db,
-    userId,
-    snapshot.docs.map((d) => d.data())
-  );
   return { deleted, countedTowardQuota };
 }

@@ -2,7 +2,7 @@
  * Deleting a Bank Account's Transactions keeps two counters right (#799):
  * each No-document Category's count, and the month's Transaction count of the
  * quota, which only ever counted the Transactions imported in the month it
- * tracks.
+ * tracks, and never a finAPI sync's.
  *
  * The `deleteTransactionsBySource` callable runs in-process as the User
  * against the self-host in-memory database.
@@ -10,12 +10,13 @@
 
 process.env.FIBUKI_STORAGE = "memory";
 
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { getFirestore, Timestamp, __resetFirestoreShim, __whenShimIdle } from "./firestore-shim";
 import { __resetTriggerShim } from "./trigger-shim";
 
 // REAL application code, unmodified:
 import { deleteTransactionsBySourceCallable } from "../transactions/deleteTransactionsBySource";
+import { syncFinapiTransactions } from "../finapi/syncCallable";
 
 const db = getFirestore();
 const ME = "counts-me";
@@ -152,4 +153,86 @@ describe("the month's Transaction count after a Bank Account's Transactions are 
     await deleteAccount();
     expect(await quota()).toEqual({ count: 6, month: "2026-10" });
   });
+});
+
+describe("Transactions the quota never counted", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("a finAPI sync's rows give nothing back: neither finAPI sync counts what it stores", async () => {
+    // What each of the two finAPI syncs stores as a row's import id.
+    await seedTx("t-sync-1", { importJobId: "sync_s-1_1762940000000" });
+    await seedTx("t-sync-2", { importJobId: "finapi_sync_s-1_1762940000000" });
+    await seedTx("t-csv", { importJobId: "import_1762940000000_ab12cd3" });
+    await seedTx("t-truelayer", { importJobId: null });
+    await seedQuota(10);
+
+    const res = await deleteAccount();
+
+    expect(res.deleted).toBe(4);
+    expect(await quota()).toEqual({ count: 8, month: COUNTED_MONTH });
+  });
+
+  it("rows the finAPI connection sync really stored leave the count where it was", async () => {
+    process.env.FINAPI_CLIENT_ID = "test-client";
+    process.env.FINAPI_CLIENT_SECRET = "test-secret";
+    const year = new Date().getUTCFullYear();
+    const month = new Date().toISOString().slice(0, 7);
+    await db.collection("sources").doc("fin-1").set({
+      userId: ME,
+      name: "Bank",
+      type: "api",
+      isActive: true,
+      apiConfig: {
+        provider: "finapi",
+        accountId: "7",
+        userAccessToken: "token",
+        tokenExpiresAt: Timestamp.fromDate(new Date(Date.now() + 3_600_000)),
+      },
+    });
+    const lines = [1, 2, 3].map((id) => ({
+      id,
+      accountId: 7,
+      valueDate: `${year}-01-0${id}`,
+      bankBookingDate: `${year}-01-0${id}`,
+      amount: -10 * id,
+      counterpartName: `Line ${id}`,
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => ({
+        ok: true,
+        json: async () =>
+          String(url).includes("/transactions")
+            ? { transactions: lines, paging: { page: 1, perPage: 500, totalPages: 1, totalCount: lines.length } }
+            : { balance: 100 },
+      }))
+    );
+    await seedQuota(10, month);
+
+    const synced = (await syncFinapiTransactions.run({ data: { sourceId: "fin-1" }, auth: AUTH } as never)) as { imported: number };
+    expect(synced.imported).toBe(3);
+    expect(await quota()).toEqual({ count: 10, month });
+
+    const res = await deleteAccount("fin-1");
+
+    expect(res.deleted).toBe(3);
+    expect(await quota()).toEqual({ count: 10, month });
+  });
+});
+
+describe("a Bank Account with more Transactions than one batch deletes", () => {
+  it("deletes them all and lowers both counts by every batch", async () => {
+    await seedCategory("bank-fees", 300);
+    await seedQuota(400);
+    for (let i = 0; i < 260; i++) await seedTx(`t-${i}`, { noReceiptCategoryId: "bank-fees" });
+
+    const res = await deleteAccount();
+
+    expect(res.deleted).toBe(260);
+    expect((await db.collection("transactions").where("userId", "==", ME).get()).size).toBe(0);
+    expect(await categoryCount("bank-fees")).toBe(40);
+    expect(await quota()).toEqual({ count: 140, month: COUNTED_MONTH });
+  }, 120_000);
 });
