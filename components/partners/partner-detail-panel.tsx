@@ -196,7 +196,7 @@ export function PartnerDetailPanel({
 
   // Check if this partner is linked to identity settings
   const isIdentityLinked = !!partner.identitySourceField;
-  const [receiptHints, setReceiptHints] = useState<ReceiptHintsData>(EMPTY_RECEIPT_HINTS);
+  const [receiptHints, setReceiptHints] = useState(EMPTY_RECEIPT_HINTS);
   const [isLoadingReceiptHints, setIsLoadingReceiptHints] = useState(true);
   const gmailFilePatterns = useMemo(
     () => receiptHints.workingQueries.filter((pattern) => pattern.sourceType === "gmail"),
