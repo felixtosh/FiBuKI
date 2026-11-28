@@ -289,6 +289,18 @@ describe("deleting the Bank Account itself (#825)", () => {
     expect(await quota()).toEqual({ count: 8, month: COUNTED_MONTH });
   });
 
+  it("removes the Transactions' edit history and receipt searches, after the Bank Account", async () => {
+    await seedTx("t-1");
+    await db.collection("transactions").doc("t-1").collection("history").doc("h-1").set({ userId: ME });
+    await db.collection("transactions").doc("t-1").collection("searches").doc("q-1").set({ userId: ME });
+
+    await deleteBankAccount();
+
+    expect((await db.collection("sources").doc("s-1").get()).exists).toBe(false);
+    expect((await db.collection("transactions").doc("t-1").collection("history").get()).size).toBe(0);
+    expect((await db.collection("transactions").doc("t-1").collection("searches").get()).size).toBe(0);
+  });
+
   it("is refused whole in the Closed stretch: no row, count or Import goes", async () => {
     await closeThrough2024();
     await seedCategory("bank-fees", 2);

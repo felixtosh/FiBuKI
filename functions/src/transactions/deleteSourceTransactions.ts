@@ -123,14 +123,25 @@ export async function deleteSourceTransactions(
   db: Db,
   userId: string,
   sourceId: string,
-  detach: DetachTransactionsOptions = {}
+  detach: DetachTransactionsOptions = {},
+  options: DeleteTransactionDocsOptions = {}
 ): Promise<DeletedSourceTransactions> {
   const snapshot = await db
     .collection("transactions")
     .where("userId", "==", userId)
     .where("sourceId", "==", sourceId)
     .get();
-  return deleteTransactionDocs(db, userId, snapshot.docs, "A Transaction of this Bank Account", detach);
+  return deleteTransactionDocs(db, userId, snapshot.docs, "A Transaction of this Bank Account", detach, options);
+}
+
+export interface DeleteTransactionDocsOptions {
+  /**
+   * False leaves what the Transactions keep under their own documents
+   * (deleteTransactionLeftovers) to the caller. Only for a caller deleting
+   * the Bank Account too: no document id of its rows is ever taken again, so
+   * the cleanup can wait until the Bank Account is gone.
+   */
+  leftovers?: boolean;
 }
 
 /**
@@ -145,7 +156,8 @@ export async function deleteTransactionDocs(
   userId: string,
   docs: FirebaseFirestore.QueryDocumentSnapshot[],
   closedSubject: string,
-  detach: DetachTransactionsOptions = {}
+  detach: DetachTransactionsOptions = {},
+  { leftovers = true }: DeleteTransactionDocsOptions = {}
 ): Promise<DeletedSourceTransactions> {
   if (docs.length === 0) return { deleted: 0, countedTowardQuota: 0 };
 
@@ -187,7 +199,7 @@ export async function deleteTransactionDocs(
     deleted += chunk.length;
     countedTowardQuota += await lowerTransactionCount(db, userId, rows);
     // Last, so a failure here leaves the counts of this batch right (#809).
-    await deleteTransactionLeftovers(db, chunk.map((d) => d.id));
+    if (leftovers) await deleteTransactionLeftovers(db, chunk.map((d) => d.id));
   }
 
   return { deleted, countedTowardQuota };
