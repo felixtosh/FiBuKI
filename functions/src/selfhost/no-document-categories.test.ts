@@ -24,6 +24,7 @@ vi.mock("../matching/learnPartnerCategoryPatterns", () => ({ learnPartnerCategor
 import {
   assignNoReceiptCategoryToTransaction,
   assignReceiptLost,
+  categoryMatchWriter,
   recountCategories,
   removeNoReceiptCategoryFromTransaction,
   removePartnerFromCategory,
@@ -386,7 +387,7 @@ describe("remove", () => {
 
   it("of a row that is going away teaches nothing", async () => {
     await assigned("auto");
-    await removeNoReceiptCategoryFromTransaction(db, USER, "t1", "ai", { teach: false });
+    await removeNoReceiptCategoryFromTransaction(db, USER, "t1", "ai", { lessons: false });
     await whenCategoryTeachingSettles();
 
     const stored = await category("c-fees");
@@ -484,7 +485,7 @@ describe("every other origin goes through the module (#630)", () => {
     await seedTransaction("t2");
     await seedTransaction("t-other", {}, OTHER);
 
-    const assignedRows = await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["t1", "t2", "t-other", "t-none"], categoryId: "c-fees", actor: "ai" });
+    const assignedRows = await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["t1", "t2", "t-other", "t-none"], categoryId: "c-fees" });
     await whenCategoryTeachingSettles();
 
     expect(assignedRows).toEqual({
@@ -498,7 +499,7 @@ describe("every other origin goes through the module (#630)", () => {
     expect(await category("c-fees")).toMatchObject({ transactionCount: 2, matchedPartnerIds: ["p-1"] });
     expect(learn).toHaveBeenCalledTimes(1);
 
-    const removedRows = await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["t1", "t2"], categoryId: null, actor: "ai" });
+    const removedRows = await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["t1", "t2"], categoryId: null });
     await whenCategoryTeachingSettles();
     expect(removedRows).toMatchObject({ success: 2, failed: 0 });
     expect(await tx("t2")).toMatchObject({ noReceiptCategoryId: null, isComplete: false });
@@ -590,13 +591,13 @@ describe("every other origin goes through the module (#630)", () => {
     await handleTool(USER, "assign_no_receipt_category", { transactionId: "m1", categoryId: "c-private" });
     await handleTool(USER, "assign_no_receipt_category", { transactionId: "m2", categoryId: "c-fees" });
     // The chat agent.
-    await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["a1", "a2", "a3"], categoryId: "c-private", actor: "ai" });
+    await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["a1", "a2", "a3"], categoryId: "c-private" });
     // Automatic matching.
     await matchCategoriesForUser(USER, ["x1", "x2"], false);
     // And changes of mind, from each surface.
     await call(removeNoReceiptCategoryCallable, { transactionId: "u1" });
     await handleTool(USER, "remove_no_receipt_category", { transactionId: "m1" });
-    await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["a1"], categoryId: null, actor: "ai" });
+    await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["a1"], categoryId: null });
     await call(assignNoReceiptCategoryCallable, { transactionId: "a2", categoryId: "c-fees" });
     await call(assignReceiptLostCategoryCallable, { transactionId: "m2", reason: "lost too" });
     await call(removeNoReceiptCategoryCallable, { transactionId: "x1" });
@@ -605,5 +606,199 @@ describe("every other origin goes through the module (#630)", () => {
     const now = await counts();
     for (const c of now) expect(c.stored, c.id).toBe(c.actual);
     expect(Object.fromEntries(now.map((c) => [c.id, c.actual]))).toEqual({ "c-fees": 2, "c-private": 2, "c-lost": 2 });
+  });
+});
+
+describe("many rows in one request teach once (review B1)", () => {
+  const ROWS = Array.from({ length: 30 }, (_, i) => `r${String(i).padStart(2, "0")}`);
+
+  beforeEach(async () => {
+    await seedCategory("c-fees");
+    await db.collection("partners").doc("p-1").set({ userId: USER, name: "Erste Bank" });
+    await db.collection("partners").doc("p-2").set({ userId: USER, name: "Bawag" });
+  });
+
+  it("a bulk assign of one Partner's rows runs that Partner's learning once", async () => {
+    for (const id of ROWS) await seedTransaction(id, { partnerId: "p-1" });
+    await seedTransaction("other-partner", { partnerId: "p-2" });
+    await seedTransaction("no-partner");
+
+    const result = await call(setNoReceiptCategoryForTransactionsCallable, { ids: [...ROWS, "other-partner", "no-partner"], categoryId: "c-fees" });
+    await whenCategoryTeachingSettles();
+
+    expect(result).toMatchObject({ success: 32, failed: 0 });
+    expect(learn.mock.calls.map(([, pair]) => (pair as { partnerId: string }).partnerId).sort()).toEqual(["p-1", "p-2"]);
+    expect((await category("c-fees")).transactionCount).toBe(32);
+  });
+
+  it("a bulk remove stores every row's removal on the Partner, learns once and re-matches once", async () => {
+    for (const id of ROWS) {
+      await seedTransaction(id, { partnerId: "p-1", noReceiptCategoryId: "c-fees", noReceiptCategoryTemplateId: "bank-fees", noReceiptCategoryMatchedBy: "auto", isComplete: true });
+    }
+    await db.collection("noReceiptCategories").doc("c-fees").update({ transactionCount: 30, matchedPartnerIds: ["p-1"] });
+
+    const result = await call(setNoReceiptCategoryForTransactionsCallable, { ids: ROWS, categoryId: null });
+    await whenCategoryTeachingSettles();
+
+    expect(result).toMatchObject({ success: 30, failed: 0 });
+    expect(learn).toHaveBeenCalledTimes(1);
+    const stored = (await partner("p-1")).categoryManualRemovals as Array<{ transactionId: string }>;
+    expect(stored.map((r) => r.transactionId).sort()).toEqual(ROWS);
+    expect(((await category("c-fees")).manualRemovals as Array<{ transactionId: string }>).map((r) => r.transactionId).sort()).toEqual(ROWS);
+    // The recorded removals keep matching from putting any of them back.
+    for (const c of await counts()) expect(c.stored, c.id).toBe(c.actual);
+    expect((await category("c-fees")).transactionCount).toBe(0);
+  });
+
+  it("removals of one Partner's rows made at once all land on the Partner", async () => {
+    const some = ROWS.slice(0, 12);
+    for (const id of some) {
+      await seedTransaction(id, { partnerId: "p-1", noReceiptCategoryId: "c-fees", noReceiptCategoryMatchedBy: "manual", isComplete: true });
+    }
+    await db.collection("noReceiptCategories").doc("c-fees").update({ transactionCount: 12 });
+
+    await Promise.all(some.map((id) => call(removeNoReceiptCategoryCallable, { transactionId: id })));
+    await whenCategoryTeachingSettles();
+
+    const stored = (await partner("p-1")).categoryManualRemovals as Array<{ transactionId: string }>;
+    expect(stored.map((r) => r.transactionId).sort()).toEqual(some);
+    expect((await category("c-fees")).transactionCount).toBe(0);
+  });
+
+  it("a write told not to teach teaches nothing, assign or remove", async () => {
+    await seedTransaction("t1", { partnerId: "p-1" });
+    await db.collection("partners").doc("p-1").update({ categoryManualRemovals: [{ transactionId: "t1", categoryId: "c-fees", name: "x" }] });
+
+    await assignNoReceiptCategoryToTransaction(db, USER, { transactionId: "t1", categoryId: "c-fees", matchedBy: "manual" }, { lessons: false });
+    await whenCategoryTeachingSettles();
+
+    expect(learn).not.toHaveBeenCalled();
+    expect((await partner("p-1")).categoryManualRemovals).toHaveLength(1);
+    expect((await category("c-fees")).transactionCount).toBe(1);
+  });
+});
+
+describe("a count moves only when the row's category changes (review B2, B3)", () => {
+  beforeEach(async () => {
+    await seedCategory("c-fees");
+    await seedCategory("c-lost", { name: "Receipt Lost", templateId: "receipt-lost" });
+    await db.collection("partners").doc("p-1").set({ userId: USER, name: "Erste Bank" });
+    await seedTransaction("t1", { partnerId: "p-1" });
+  });
+  const count = async (id: string) => (await category(id)).transactionCount;
+
+  it("assigning twice, one after the other or at once, counts once", async () => {
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t1", categoryId: "c-fees" });
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t1", categoryId: "c-fees" });
+    expect(await count("c-fees")).toBe(1);
+
+    await seedTransaction("t2");
+    await Promise.all(Array.from({ length: 6 }, () => call(assignNoReceiptCategoryCallable, { transactionId: "t2", categoryId: "c-fees" })));
+    expect(await count("c-fees")).toBe(2);
+  });
+
+  it("Receipt Lost and a removal, each made at once several times, count once", async () => {
+    await Promise.all(Array.from({ length: 5 }, () => call(assignReceiptLostCategoryCallable, { transactionId: "t1", reason: "lost" })));
+    expect(await count("c-lost")).toBe(1);
+
+    await Promise.all(Array.from({ length: 5 }, () => call(removeNoReceiptCategoryCallable, { transactionId: "t1" })));
+    await whenCategoryTeachingSettles();
+    expect(await count("c-lost")).toBe(0);
+  });
+
+  it("a row named several times is one row: the bulk edit, and automatic matching", async () => {
+    const bulk = await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["t1", "t1", "t1"], categoryId: "c-fees" });
+    expect(bulk).toMatchObject({ success: 1, failed: 0 });
+    expect(await count("c-fees")).toBe(1);
+
+    await db.collection("noReceiptCategories").doc("c-fees").update({ matchedPartnerIds: ["p-1"] });
+    await seedTransaction("t2", { partnerId: "p-1" });
+    const matched = await matchCategoriesForUser(USER, ["t2", "t2", "t2"], false);
+    expect(matched).toMatchObject({ processed: 1, autoMatched: 1 });
+    expect(await count("c-fees")).toBe(2);
+  });
+
+  it("automatic matching does not count a row that got a category since it was read", async () => {
+    const stale = await tx("t1");
+    await call(assignReceiptLostCategoryCallable, { transactionId: "t1", reason: "lost" });
+
+    const writer = categoryMatchWriter(db, [], "category matching");
+    const stored = await writer.write(db.collection("transactions").doc("t1"), stale, [
+      { categoryId: "c-fees", templateId: "bank-fees", confidence: 95, source: "partner" },
+    ]);
+    await writer.flush();
+
+    expect(stored).toBe("none");
+    expect((await tx("t1")).noReceiptCategoryId).toBe("c-lost");
+    expect(await count("c-fees")).toBe(0);
+    expect(await count("c-lost")).toBe(1);
+  });
+
+  it("automatic matching skips a category that is gone or another User's, and commits the rest", async () => {
+    await seedCategory("c-other", {}, OTHER);
+    await seedTransaction("t2");
+    await seedTransaction("t3");
+    const writer = categoryMatchWriter(db, [], "category matching");
+    const match = (categoryId: string) => [{ categoryId, templateId: "bank-fees" as const, confidence: 95, source: "partner" as const }];
+
+    expect(await writer.write(db.collection("transactions").doc("t1"), await tx("t1"), match("c-gone"))).toBe("none");
+    expect(await writer.write(db.collection("transactions").doc("t2"), await tx("t2"), match("c-other"))).toBe("none");
+    expect(await writer.write(db.collection("transactions").doc("t3"), await tx("t3"), match("c-fees"))).toBe("assigned");
+    await writer.flush();
+
+    expect((await tx("t1")).noReceiptCategoryId).toBeNull();
+    expect((await tx("t2")).noReceiptCategoryId).toBeNull();
+    expect((await tx("t3")).noReceiptCategoryId).toBe("c-fees");
+    expect(await count("c-other")).toBe(0);
+    expect(await count("c-fees")).toBe(1);
+  });
+
+  it("the automatic unassign survives a deleted category, and leaves a row the User confirmed since", async () => {
+    const auto = { noReceiptCategoryTemplateId: "bank-fees", noReceiptCategoryMatchedBy: "auto", isComplete: true };
+    await seedTransaction("a1", { ...auto, noReceiptCategoryId: "c-gone" });
+    await seedTransaction("a2", { ...auto, noReceiptCategoryId: "c-fees" });
+    await seedTransaction("a3", { ...auto, noReceiptCategoryId: "c-fees" });
+    await db.collection("noReceiptCategories").doc("c-fees").update({ transactionCount: 2 });
+    const rows = await db.collection("transactions").where("userId", "==", USER).where("noReceiptCategoryMatchedBy", "==", "auto").get();
+    // The User confirms a3 after the rows were read.
+    await call(assignNoReceiptCategoryCallable, { transactionId: "a3", categoryId: "c-fees", matchedBy: "manual" });
+
+    expect(await unassignAutomaticCategory(db, rows.docs, "the learned rule no longer matches")).toBe(2);
+
+    expect((await tx("a1")).noReceiptCategoryId).toBeNull();
+    expect((await tx("a2")).noReceiptCategoryId).toBeNull();
+    expect(await tx("a3")).toMatchObject({ noReceiptCategoryId: "c-fees", noReceiptCategoryMatchedBy: "manual" });
+    expect(await count("c-fees")).toBe(1);
+  });
+
+  it("assigning over a category that is gone moves the row and lowers nothing", async () => {
+    await db.collection("transactions").doc("t1").update({ noReceiptCategoryId: "c-gone", noReceiptCategoryMatchedBy: "manual" });
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t1", categoryId: "c-fees" });
+    expect((await tx("t1")).noReceiptCategoryId).toBe("c-fees");
+    expect(await count("c-fees")).toBe(1);
+  });
+});
+
+describe("seeding only ever creates (review B4)", () => {
+  it("a seeded id that is taken by a live category is left exactly as it is", async () => {
+    // The row a concurrent seed, or the User since, made: live, counted, renamed.
+    const taken = { userId: USER, templateId: "bank-fees-as-renamed", name: "Spesen", transactionCount: 5, isActive: true, matchedPartnerIds: ["p-1"] };
+    await db.collection("noReceiptCategories").doc(`${USER}_bank-fees`).set(taken);
+
+    await seedCategories(db, USER);
+
+    expect(await category(`${USER}_bank-fees`)).toEqual(taken);
+  });
+
+  it("a seeded id taken by a category that is no longer active keeps that row, and the template gets a new one", async () => {
+    const retired = { userId: USER, templateId: "bank-fees", name: "Old fees", transactionCount: 9, isActive: false };
+    await db.collection("noReceiptCategories").doc(`${USER}_bank-fees`).set(retired);
+
+    expect(await seedCategories(db, USER)).toMatchObject({ created: NO_RECEIPT_CATEGORY_TEMPLATES.length });
+
+    expect(await category(`${USER}_bank-fees`)).toEqual(retired);
+    const live = await db.collection("noReceiptCategories").where("userId", "==", USER).where("isActive", "==", true).get();
+    expect(live.docs.filter((d) => d.data().templateId === "bank-fees")).toHaveLength(1);
+    expect(live.size).toBe(NO_RECEIPT_CATEGORY_TEMPLATES.length);
   });
 });

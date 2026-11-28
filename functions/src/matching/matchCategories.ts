@@ -143,9 +143,9 @@ export async function matchCategoriesForUser(
   let transactionsSnapshot;
 
   if (!matchAll && transactionIds && transactionIds.length > 0) {
-    // Fetch specific transactions
+    // Fetch specific transactions, each once however often it is named
     const docs = await Promise.all(
-      transactionIds.map((id) => db.collection("transactions").doc(id).get())
+      [...new Set(transactionIds)].map((id) => db.collection("transactions").doc(id).get())
     );
     transactionsSnapshot = docs.filter(
       (doc) => doc.exists && doc.data()?.userId === userId

@@ -182,7 +182,7 @@ describe("Transactions: categories, the agent, bulk edits (#752 part 2)", () => 
 
   it("the agent's bulk category edit logs each row as AI", async () => {
     await (setNoReceiptCategoryForTransactionsCallable as unknown as { run: (r: unknown) => Promise<unknown> }).run({
-      data: { ids: ["t1"], categoryId: "c1", actor: "ai" },
+      data: { ids: ["t1"], categoryId: "c1" },
       auth: { uid: ME, token: {} },
     });
     expect((await log("transactions", "t1"))[0]).toMatchObject({ type: "category_assigned", actor: "ai" });

@@ -9,10 +9,12 @@ import {
   assignNoReceiptCategoryToTransaction,
   assignReceiptLost,
   migrateNoReceiptCategoryRefs,
+  newCategoryLessons,
   removeNoReceiptCategoryFromTransaction,
   removePartnerFromCategory,
   retriggerCategories,
   seedCategories,
+  teachCategoryLessons,
   type AssignNoReceiptCategoryResult,
   type NoReceiptCategoryMatchedBy,
   type RemovedNoReceiptCategory,
@@ -124,8 +126,6 @@ interface SetCategoryForTransactionsRequest {
   ids: string[];
   /** The category to assign to every row, or null to remove each row's category. */
   categoryId: string | null;
-  /** Who edits, for the activity log (#752): the chat agent sends `ai`. Anything else is the User. */
-  actor?: "manual" | "ai";
 }
 
 interface SetCategoryForTransactionsResponse {
@@ -136,24 +136,27 @@ interface SetCategoryForTransactionsResponse {
 
 /**
  * Assign or remove a category on many Transactions: the chat agent's bulk edit
- * (#630). Each row goes through the module's assign or remove, so it counts
- * and teaches as a single one does, and a row that fails says why.
+ * (#630), its only caller, so every row is logged as the assistant's. Each row
+ * goes through the module's assign or remove, so it counts as a single one
+ * does, and a row that fails says why.
+ *
+ * What the rows teach is collected and taught once after all of them are
+ * written: one learning run per Partner and category, not one per row.
  */
 export const setNoReceiptCategoryForTransactionsCallable = createCallable<
   SetCategoryForTransactionsRequest,
   SetCategoryForTransactionsResponse
 >({ name: "setNoReceiptCategoryForTransactions", timeoutSeconds: 120, memory: "512MiB" }, async (ctx, request) => {
-  const { ids, categoryId } = request;
-  if (!Array.isArray(ids) || ids.length === 0) {
+  const { categoryId } = request;
+  if (!Array.isArray(request.ids) || request.ids.length === 0) {
     throw new HttpsError("invalid-argument", "Transaction IDs array is required");
   }
-  if (ids.length > 1000) {
+  if (request.ids.length > 1000) {
     throw new HttpsError("invalid-argument", "Cannot update more than 1000 transactions at once");
   }
   if (categoryId !== null && (typeof categoryId !== "string" || !categoryId || categoryId.includes("/"))) {
     throw new HttpsError("invalid-argument", "categoryId must be a category id, or null to remove");
   }
-  const actor = request.actor === "ai" ? "ai" : "manual";
   if (categoryId !== null) {
     // Every row gets the same category: checked once, and not usable answers like not found.
     const category = await ctx.db.collection("noReceiptCategories").doc(categoryId).get();
@@ -161,20 +164,23 @@ export const setNoReceiptCategoryForTransactionsCallable = createCallable<
       throw new HttpsError("not-found", "No-receipt category not found");
     }
   }
+  // A row named twice is one row.
+  const ids = [...new Set(request.ids)];
 
+  const lessons = newCategoryLessons();
   const result: SetCategoryForTransactionsResponse = { success: 0, failed: 0, errors: [] };
   for (const id of ids) {
     try {
       if (typeof id !== "string" || !id || id.includes("/")) throw new Error("Not found");
       if (categoryId === null) {
-        await removeNoReceiptCategoryFromTransaction(ctx.db, ctx.userId, id, actor);
+        await removeNoReceiptCategoryFromTransaction(ctx.db, ctx.userId, id, "ai", { lessons });
       } else {
-        await assignNoReceiptCategoryToTransaction(ctx.db, ctx.userId, {
-          transactionId: id,
-          categoryId,
-          matchedBy: "manual",
-          actor,
-        });
+        await assignNoReceiptCategoryToTransaction(
+          ctx.db,
+          ctx.userId,
+          { transactionId: id, categoryId, matchedBy: "manual", actor: "ai" },
+          { lessons }
+        );
       }
       result.success++;
     } catch (error) {
@@ -185,5 +191,6 @@ export const setNoReceiptCategoryForTransactionsCallable = createCallable<
       result.errors.push({ id: String(id), error: notTheirs ? "Not found" : message });
     }
   }
+  teachCategoryLessons(ctx.db, ctx.userId, lessons);
   return result;
 });

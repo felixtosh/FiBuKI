@@ -364,7 +364,10 @@ export async function applyTwinMerge(
     }
     if (plan.category) {
       const category = plan.category;
-      await step("category", () => assignNoReceiptCategoryToTransaction(db, userId, { transactionId: csvId, ...category }));
+      // The category moves with the bank line; nobody chose it anew, so it teaches nothing.
+      await step("category", () =>
+        assignNoReceiptCategoryToTransaction(db, userId, { transactionId: csvId, ...category }, { lessons: false })
+      );
     }
 
     for (const move of plan.moves) {
@@ -395,7 +398,7 @@ export async function applyTwinMerge(
       // Its Category counted this row; the CSV row counts the line now. The row
       // goes away, it is not corrected: the removal teaches nothing.
       await step("category removal", () =>
-        removeNoReceiptCategoryFromTransaction(db, userId, apiId, "ai", { teach: false })
+        removeNoReceiptCategoryFromTransaction(db, userId, apiId, "ai", { lessons: false })
       );
     }
     // Takes the deleted row out of every File's suggestions.

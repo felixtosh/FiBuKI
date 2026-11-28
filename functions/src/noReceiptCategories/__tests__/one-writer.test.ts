@@ -10,6 +10,16 @@
  * ALLOWED may name only a file that sets no category (a fixture, a row-shape
  * migration). No writer that assigns, removes or counts is ever added to it.
  *
+ * What the walk cannot see, so a review still has to: an update object built
+ * first and passed by name (`const row = { noReceiptCategoryId }; ref.update(row)`,
+ * unless the name ends in a field assignment the first rule reads), a spread
+ * of another row's fields, the path form `update("noReceiptCategoryId", v)`, a
+ * key nested more than one object deep, and writers that copy whole rows by a
+ * table of field names: the API-twin merge (transactions/apiTwins.ts carries
+ * `receiptLostEntry`), the import remap, the data import's restore and the
+ * account delete. It also reads `transactionCount` on any document, not only
+ * a category's.
+ *
  * A static walk, as fileFacts/__tests__/one-writer.test.ts: it reads shapes,
  * not intent. A line it flags that writes no category goes in ALLOWED with
  * the reason, never a looser pattern.

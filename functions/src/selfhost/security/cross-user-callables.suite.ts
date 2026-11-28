@@ -104,7 +104,7 @@ function ownPayloads(): Array<Record<string, unknown>> {
     // category edit names rows and one category (null removes); a category
     // can lose one of its Partners.
     { ids: [A.transaction], categoryId: A.category },
-    { ids: [A.transaction], categoryId: A.category, actor: "ai" },
+    { ids: [A.transaction, A.transaction], categoryId: A.category },
     { ids: [A.transaction], categoryId: null },
     { categoryId: A.category, partnerId: A.partner },
     { transactionId: A.transaction, reason: "probe", description: "probe" },
@@ -204,7 +204,7 @@ function payloads(): Array<Record<string, unknown>> {
     // #629, #630: the bulk category edit with one side theirs, a removal from
     // their row, their category losing a Partner, and Receipt Lost on their row.
     { ids: [V.transaction], categoryId: A.category },
-    { ids: [A.transaction, V.transaction], categoryId: A.category, actor: "ai" },
+    { ids: [A.transaction, V.transaction], categoryId: A.category },
     { ids: [A.transaction], categoryId: V.category },
     { ids: [V.transaction], categoryId: null },
     { categoryId: V.category, partnerId: A.partner },

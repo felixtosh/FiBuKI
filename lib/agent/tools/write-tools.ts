@@ -293,10 +293,11 @@ export const bulkUpdateTransactionsTool = tool(
     }
     if (categoryId !== undefined) {
       collect(
-        await callFirebaseFunction<
-          { ids: string[]; categoryId: string | null; actor: "ai" },
-          BulkUpdateTransactionsResponse
-        >("setNoReceiptCategoryForTransactions", { ids: transactionIds, categoryId, actor: "ai" }, authHeader)
+        await callFirebaseFunction<{ ids: string[]; categoryId: string | null }, BulkUpdateTransactionsResponse>(
+          "setNoReceiptCategoryForTransactions",
+          { ids: transactionIds, categoryId },
+          authHeader
+        )
       );
     }
     const result: BulkUpdateTransactionsResponse = {
