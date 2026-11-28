@@ -79,6 +79,16 @@ function imapDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
+/**
+ * imapflow hands a date back as the raw header string when it cannot parse it
+ * (INTERNALDATE and the envelope's Date alike). Such a value is no date.
+ */
+function validDate(value: Date | string | undefined): Date | undefined {
+  if (value === undefined) return undefined;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
 function streamToBuffer(stream: Readable): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -497,11 +507,7 @@ export class ImapProvider implements MailProvider {
 
     const envelope = msg.envelope;
     const internal =
-      msg.internalDate instanceof Date
-        ? msg.internalDate
-        : msg.internalDate
-          ? new Date(msg.internalDate)
-          : envelope?.date || new Date(0);
+      validDate(msg.internalDate) ?? validDate(envelope?.date) ?? new Date(0);
 
     return {
       id: String(msg.uid ?? uid),
@@ -523,6 +529,12 @@ export class ImapProvider implements MailProvider {
       attachment.attachmentId,
       { uid: true }
     );
+    // download() resolves without content when the message or the part is gone.
+    if (!content) {
+      throw new Error(
+        `IMAP attachment not found for UID ${message.id}, part ${attachment.attachmentId}`
+      );
+    }
     // imapflow already decodes the transfer-encoding on the stream.
     return streamToBuffer(content);
   }
@@ -545,6 +557,11 @@ export class ImapProvider implements MailProvider {
     const read = async (part: string | undefined): Promise<string | null> => {
       if (!part) return null;
       const { content } = await client.download(String(uid), part, { uid: true });
+      // The structure just listed this part: no content means the message went
+      // away in between, the same failure as not finding it above.
+      if (!content) {
+        throw new Error(`IMAP message not found for UID ${uid}, part ${part}`);
+      }
       return (await streamToBuffer(content)).toString("utf-8");
     };
 

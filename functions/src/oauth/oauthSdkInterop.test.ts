@@ -68,7 +68,8 @@ function buildApp() {
   const app = express();
   const run = (fn: unknown, extra: Record<string, string> = {}) => (req: never, res: never) => {
     const r = req as { query: Record<string, unknown> };
-    r.query = { ...r.query, ...extra };
+    // Express 5 makes req.query a getter with no setter: assigning to it throws.
+    Object.defineProperty(r, "query", { value: { ...r.query, ...extra }, configurable: true });
     return (fn as (a: unknown, b: unknown) => unknown)(req, res);
   };
   app.get("/.well-known/oauth-protected-resource/api/mcp/sse", run(oauthMetadata, { doc: "protected-resource" }));

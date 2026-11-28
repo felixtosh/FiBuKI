@@ -64,9 +64,15 @@ function assertSafePath(path: string): void {
   }
 }
 
-/** Express decodes the wildcard capture group itself; no extra decodeURIComponent needed. */
+/**
+ * The object path behind a `{/*path}` route. Express 5 hands a named wildcard
+ * over as its decoded segments (no extra decodeURIComponent needed) and leaves
+ * it out when nothing follows the prefix; joined, that is the string Express 4
+ * captured, empty segments included, so assertSafePath sees what it always saw.
+ */
 function wildcardPath(req: Request): string {
-  const raw = (req.params as Record<string, string>)[0];
+  const raw = req.params.path;
+  if (Array.isArray(raw)) return raw.join("/");
   return typeof raw === "string" ? raw : "";
 }
 
@@ -179,7 +185,7 @@ export function createStorageRoutes(verifyToken: TokenVerifier, options?: { json
     },
   );
 
-  router.get("/download/*", async (req: Request, res: Response, next: NextFunction) => {
+  router.get("/download{/*path}", async (req: Request, res: Response, next: NextFunction) => {
     try {
       const path = wildcardPath(req);
       assertSafePath(path);
@@ -193,7 +199,7 @@ export function createStorageRoutes(verifyToken: TokenVerifier, options?: { json
     }
   });
 
-  router.delete("/object/*", async (req: Request, res: Response, next: NextFunction) => {
+  router.delete("/object{/*path}", async (req: Request, res: Response, next: NextFunction) => {
     try {
       const path = wildcardPath(req);
       assertSafePath(path);

@@ -155,7 +155,14 @@ async function main() {
   });
 
   const port = Number(process.env.PORT ?? 8788);
-  app.listen(port, () => {
+  app.listen(port, (err?: Error) => {
+    // Express 5 calls this with the error when the port cannot be bound (in
+    // use, not permitted), where Express 4 left it to crash the process. A
+    // host that is not listening must not say it is, nor stay up.
+    if (err) {
+      console.error(`fibuki-api: fatal startup error — cannot listen on :${port}: ${err.message}`);
+      process.exit(1);
+    }
     console.log(
       `fibuki-api listening on :${port} — ${inventory.callables.length} callables, ` +
         `${inventory.requests.length} request functions, ${cron.jobs.length} scheduled jobs, ` +

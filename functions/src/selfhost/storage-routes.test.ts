@@ -223,6 +223,31 @@ describe("storage-routes + storage-client", () => {
     await expect(deleteObject(r)).resolves.toBeUndefined();
   });
 
+  // The wildcard is the whole object path. Express 5 hands it over as decoded
+  // segments; these pin that the route still sees the path Express 4 gave it.
+  describe("the object path behind /download and /object", () => {
+    const auth = { authorization: `Bearer ${GOOD_TOKEN}` };
+
+    it("reads a nested path with an encoded space and an encoded slash", async () => {
+      await adminStorage().bucket().file("receipts/u1/my file.txt").save(Buffer.from("spaced"));
+      const spaced = await fetch(`${base}/__storage/download/receipts/u1/my%20file.txt`, { headers: auth });
+      expect(spaced.status).toBe(200);
+      expect(await spaced.text()).toBe("spaced");
+      const slash = await fetch(`${base}/__storage/download/receipts%2Fu1%2Fmy%20file.txt`, { headers: auth });
+      expect(slash.status).toBe(200);
+      expect(await slash.text()).toBe("spaced");
+    });
+
+    it("refuses an empty, a malformed and a traversing path with 400, on both routes", async () => {
+      for (const path of ["", "receipts//x.txt", "receipts/..%2Fx.txt","%2Fetc/passwd"]) {
+        const get = await fetch(`${base}/__storage/download/${path}`, { headers: auth });
+        expect([path, get.status]).toEqual([path, 400]);
+        const del = await fetch(`${base}/__storage/object/${path}`, { method: "DELETE", headers: auth });
+        expect([path, del.status]).toEqual([path, 400]);
+      }
+    });
+  });
+
   it("a bad token maps to storage/unauthorized", async () => {
     __configureStorageClient({ apiUrl: base, getToken: () => "bogus-token" });
     const storage = getStorage();

@@ -220,4 +220,42 @@ describe("selfhost HTTP host: raw onRequest functions", () => {
     const body = (await res.json()) as { tools?: Array<{ name: string }> };
     expect(body.tools?.map((t) => t.name)).toContain("list_transactions");
   });
+
+  // Express 5 leaves req.body undefined when no parser took the request; the
+  // handlers were written against Cloud Functions and Express 4, which hand over {}.
+  // The raw bytes are what the Stripe webhook checks its signature against.
+  it("hands a request function {} when nothing was parsed, and the raw bytes of what was", async () => {
+    const seen: unknown[] = [];
+    const echo = Object.assign(
+      (req: { body: unknown; rawBody?: Buffer }, res: { status(code: number): { json(body: unknown): void } }) => {
+        seen.push([req.body, req.rawBody?.toString("utf8")]);
+        res.status(200).json({ ok: true });
+      },
+      { __selfhostRequest: true },
+    );
+    const host = createHost({ echo }, { verifyToken: async () => null });
+    const own = http.createServer(host.app);
+    await new Promise<void>((resolve) => own.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(own.address() as AddressInfo).port}/echo`;
+      await fetch(url);
+      await fetch(url, { method: "POST" });
+      await fetch(url, { method: "POST", headers: { "content-type": "text/plain" }, body: "hello" });
+      await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: '{ "a": 1 }' });
+      await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "a=1&b[c]=2",
+      });
+      expect(seen).toEqual([
+        [{}, undefined],
+        [{}, undefined],
+        [{}, undefined],
+        [{ a: 1 }, '{ "a": 1 }'],
+        [{ a: "1", b: { c: "2" } }, "a=1&b[c]=2"],
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => own.close(() => resolve()));
+    }
+  });
 });

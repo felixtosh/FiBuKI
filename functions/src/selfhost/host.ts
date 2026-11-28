@@ -179,6 +179,13 @@ export function createHost(
   };
   const jsonParser = express.json({ limit: options.jsonLimit ?? "32mb", verify: captureRaw });
   const urlencodedParser = express.urlencoded({ extended: true, verify: captureRaw });
+  // Express 5 leaves req.body undefined when no parser took the request (a GET,
+  // a POST without a JSON or form content type); Express 4 and Cloud Functions
+  // hand an onRequest handler {} there, and the handlers read fields off it.
+  const emptyBody = (req: Request, _res: Response, next: NextFunction) => {
+    if (req.body === undefined) req.body = {};
+    next();
+  };
 
   const inventory: HostInventory = { callables: [], requests: [], scheduled: [], excluded: [] };
 
@@ -259,6 +266,7 @@ export function createHost(
         limiter,
         jsonParser,
         urlencodedParser,
+        emptyBody,
         (req: Request, res: Response, next: NextFunction) => {
           Promise.resolve(value(req, res)).catch(next);
         },
@@ -280,7 +288,7 @@ export function createHost(
   // would hang it. "__auth" can't collide with barrel exports for the same
   // reason "__data" can't (see below).
   if (options.authHandler) {
-    app.all(["/__auth", "/__auth/*"], limiter, toNodeHandler(options.authHandler));
+    app.all("/__auth{/*rest}", limiter, toNodeHandler(options.authHandler));
   }
 
   // Client data plane (work item 6): query/get/write for the frontend
