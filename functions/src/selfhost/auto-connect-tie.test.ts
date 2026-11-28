@@ -340,3 +340,70 @@ describe("Felix's case on #662: a net-30 invoice paid on issue, the same amount 
     expect(stored.map((s) => s.transactionId).sort()).toEqual(expect.arrayContaining(["t-apr", "t-mar"]));
   });
 });
+
+describe("a File already on last month's same-amount charge (#669)", () => {
+  // Stefan, 2026-10-05: a surface that starts from a Transaction never
+  // auto-connects a File that already holds a File Connection to another
+  // Transaction. The usual monthly sequence: the invoice is connected to
+  // April's charge, May's same-amount charge of the same Partner is imported
+  // later. The tie rule never sees it, since April's charge is no candidate
+  // of the File any more.
+  async function seedInvoiceOnAprilThenMay() {
+    await seedInvoice("f");
+    await seedCharge("t-apr", "2026-04-01");
+    await connectFile(db as never, ME, { fileId: "f", transactionId: "t-apr" }, { origin: "manual" });
+    await seedCharge("t-may", "2026-05-01");
+  }
+
+  const findReceipt = (transactionId: string) =>
+    (
+      findReceiptForTransactionCallable as unknown as { run: (req: unknown) => Promise<FindReceiptResult> }
+    ).run({ data: { transactionId }, auth: { uid: ME, token: {} } });
+
+  it("find-receipt from the new charge keeps the File a suggestion, score unchanged, and connects nothing", async () => {
+    await seedInvoiceOnAprilThenMay();
+    const f = await file("f");
+    const [scored] = (await transactionsForFile(db, ME, f)).matches.filter((m) => m.transactionId === "t-may");
+    expect(scored.confidence).toBeGreaterThanOrEqual(THRESHOLD);
+
+    const result = await findReceipt("t-may");
+
+    expect(result.status).toBe("needs_review");
+    expect(result.candidates).toEqual([
+      expect.objectContaining({ source: "local_file", fileId: "f", score: scored.confidence }),
+    ]);
+    expect((await connectionsOf("f")).map((c) => c.transactionId)).toEqual(["t-apr"]);
+    const may = (await db.collection("transactions").doc("t-may").get()).data()!;
+    expect(may.fileIds).toEqual([]);
+    expect(may.automationHistory ?? []).toEqual([]);
+  });
+
+  it("the matcher holds every other Transaction back for a surface that starts from one", async () => {
+    await seedInvoiceOnAprilThenMay();
+    expect((await autoConnectHolds(db, ME, [await file("f")])).get("f")).toEqual(new Set(["t-may"]));
+  });
+
+  it("Partner matching started from the new charge connects nothing", async () => {
+    await seedInvoiceOnAprilThenMay();
+    const result = await matchFilesForPartnerInternal(ME, "p", ["t-may"]);
+    expect(result.autoMatched).toBe(0);
+    expect((await connectionsOf("f")).map((c) => c.transactionId)).toEqual(["t-apr"]);
+  });
+
+  it("find-receipt still connects a File that holds no File Connection", async () => {
+    await seedInvoice("f");
+    await seedCharge("t-may", "2026-05-01");
+
+    const result = await findReceipt("t-may");
+
+    expect(result).toMatchObject({ status: "connected", fileId: "f" });
+    expect((await connectionsOf("f")).map((c) => c.transactionId)).toEqual(["t-may"]);
+  });
+
+  it("the upload trigger's own selection is unchanged: it still picks the new charge for the File", async () => {
+    await seedInvoiceOnAprilThenMay();
+    const f = await file("f");
+    const { picks } = await selectAutoConnects(db, ME, f, await transactionsForFile(db, ME, f));
+    expect(picked(picks)).toEqual(["t-may"]);
+  });
+});

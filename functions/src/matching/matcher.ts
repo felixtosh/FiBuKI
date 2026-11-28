@@ -1399,6 +1399,8 @@ export interface AutoConnectJudgement {
   /**
    * Transactions it may not connect itself to: a tie (#667), an instalment
    * refusal (#615, #716), or a File or Transaction outside the open stretch (#803).
+   * Every Transaction it matches, when it already holds a File Connection
+   * (#669), except a further instalment on printed evidence (#615).
    */
   held: Set<string>;
   /**
@@ -1412,7 +1414,10 @@ export interface AutoConnectJudgement {
  * For a surface that auto-connects a File from elsewhere (Partner matching,
  * find-receipt): each File's matches judged by `selectAutoConnects`, exactly
  * as the upload trigger judges them, so every surface refuses and takes the
- * same pairs. Keyed by File id.
+ * same pairs. On top of that, a File that already holds a File Connection is
+ * held back from every other Transaction (#669): a surface that starts from
+ * a Transaction never puts one File on a second charge, unless it is a
+ * further instalment on printed evidence (#615). Keyed by File id.
  */
 export async function autoConnectJudgements(
   db: Db,
@@ -1425,11 +1430,26 @@ export async function autoConnectJudgements(
     const id = files[i].id;
     if (!id) continue;
     const { picks, refusals } = await selectAutoConnects(db, userId, files[i], results[i]);
+    // #669: a File that already holds a File Connection takes no further
+    // Transaction from a surface that starts from one. Its matches are the
+    // Transactions it is not on yet, so all of them are held; each stays a
+    // suggestion with its score. The tie rule cannot see this case: the
+    // charge the File is on is no candidate of it any more. A further
+    // payment of the File on printed evidence is #615's (ADR-0013) and still
+    // connects.
+    const connectedElsewhere =
+      Array.isArray(files[i].data.transactionIds) && files[i].data.transactionIds.length > 0;
+    const instalments = new Set(
+      picks.filter((p) => p.autoConnectReason === "instalment").map((p) => p.match.transactionId)
+    );
     judgements.set(id, {
-      held: new Set(refusals.filter((r) => r.tie || r.instalment || r.outsideOpen).map((r) => r.transactionId)),
-      instalments: new Set(
-        picks.filter((p) => p.autoConnectReason === "instalment").map((p) => p.match.transactionId)
-      ),
+      held: new Set([
+        ...refusals.filter((r) => r.tie || r.instalment || r.outsideOpen).map((r) => r.transactionId),
+        ...(connectedElsewhere
+          ? results[i].matches.map((m) => m.transactionId).filter((t) => !instalments.has(t))
+          : []),
+      ]),
+      instalments,
     });
   }
   return judgements;
@@ -1440,7 +1460,8 @@ export async function autoConnectJudgements(
  * find-receipt): the Transactions each File may not connect itself to at the
  * threshold, a tie (#667) or an instalment without printed evidence (#615,
  * ADR-0013), judged on the File's own matches exactly as the upload trigger
- * judges them, so every surface refuses the same pairs. Keyed by File id; a
+ * judges them, so every surface refuses the same pairs, and every other
+ * Transaction of a File that already holds a File Connection (#669). Keyed by File id; a
  * File with none is absent.
  */
 export async function autoConnectHolds(
