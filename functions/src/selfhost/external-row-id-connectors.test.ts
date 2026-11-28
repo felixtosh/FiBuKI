@@ -212,6 +212,44 @@ describe("the finAPI sync stores finAPI's transaction id as the External Row Id"
     expect(await sync()).toMatchObject({ imported: 0, skipped: 45 });
     expect(await stored("fin-1")).toHaveLength(45);
   });
+
+  // #824: the sync used to stop after 500 rows and still move its last-sync
+  // time to now, so the next sync never fetched the rest.
+  const lastSyncAt = async () =>
+    (await db.collection("sources").doc("fin-1").get()).data()!.apiConfig.lastSyncAt as unknown;
+
+  it("a sync returning 620 new Transactions stores all 620 in one run", async () => {
+    const lines: FinapiLine[] = Array.from({ length: 620 }, (_, i) => ({
+      id: 5000 + i,
+      bankBookingDate: `2024-${String((i % 12) + 1).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}`,
+      amount: -(i + 1),
+      counterpartName: `Shop ${i}`,
+    }));
+    stubFinapi(lines);
+
+    expect(await sync()).toMatchObject({ imported: 620, skipped: 0, total: 620 });
+
+    const rows = await db.collection("transactions").where("sourceId", "==", "fin-1").get();
+    expect(rows.size).toBe(620);
+    expect(new Set(rows.docs.map((d) => d.data().externalRowId))).toEqual(new Set(lines.map((l) => String(l.id))));
+    expect(await lastSyncAt()).toBeDefined();
+  }, 120_000);
+
+  it("a sync that fails before every row is stored leaves its last-sync time where it was", async () => {
+    stubFinapi([{ id: 101, bankBookingDate: "2024-03-01", amount: -10, counterpartName: "A" }]);
+    // The store refuses the write: nothing of this sync is kept.
+    const batch = vi.spyOn(db, "batch").mockImplementation(() => {
+      throw new Error("store unavailable");
+    });
+    try {
+      await expect(sync()).rejects.toThrow("store unavailable");
+    } finally {
+      batch.mockRestore();
+    }
+
+    expect(await stored("fin-1")).toHaveLength(0);
+    expect(await lastSyncAt()).toBeUndefined();
+  });
 });
 
 describe("the bank sync (finAPI) stores finAPI's transaction id too", () => {
