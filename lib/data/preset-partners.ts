@@ -7,6 +7,8 @@ export interface PresetPattern {
   pattern: string;
   field: "partner" | "name";
   confidence: number;
+  /** The pattern is ignored when any of these matches: another preset's name (#551). */
+  exclude?: string[];
 }
 
 export interface PresetPartner {
@@ -21,6 +23,16 @@ export interface PresetPartner {
 
 /**
  * ~275 preset partners organized by category
+ *
+ * A preset is the business named on the invoice as its issuer (#551). Each
+ * name or alias belongs to at most one preset; a name that could mean two
+ * businesses belongs to none. A pattern never matches another preset's name
+ * or alias: carve it out with `exclude`. Patterns and exclusions put `*`
+ * between words, so a card descriptor (`GOOGLE*CLOUD`, `GOOGLECLOUD`) is
+ * covered like the spaced form. `preset-partner-names.test.ts` fails on a
+ * collision. Of a country pair, the Austrian entity keeps the
+ * short name, the aliases and the broad pattern; the foreign one keeps only
+ * its full legal name.
  */
 export const PRESET_PARTNERS: PresetPartner[] = [
   // ============ FAANG / Big Tech (15) ============
@@ -29,13 +41,13 @@ export const PRESET_PARTNERS: PresetPartner[] = [
     { pattern: "*itunes*", field: "name", confidence: 92 },
     { pattern: "*icloud*", field: "name", confidence: 92 },
   ]},
-  { name: "Amazon.com, Inc.", aliases: ["Amazon", "Amazon.de", "Amazon Prime", "AWS", "Amazon EU S.à r.l."], country: "US", website: "amazon.com", vatId: "LU20260743", patterns: [
-    { pattern: "*amazon*", field: "name", confidence: 92 },
+  { name: "Amazon.com, Inc.", aliases: ["Amazon", "Amazon.de", "Amazon Prime", "Amazon EU S.à r.l."], country: "US", website: "amazon.com", vatId: "LU20260743", patterns: [
+    { pattern: "*amazon*", field: "name", confidence: 92, exclude: ["*amazon*web*services*", "*aws*emea*"] },
     { pattern: "*amzn*", field: "name", confidence: 92 },
     { pattern: "*prime video*", field: "name", confidence: 90 },
   ]},
-  { name: "Alphabet Inc.", aliases: ["Google", "Google Cloud", "YouTube", "Google Ads", "Google Ireland Limited"], country: "US", website: "google.com", vatId: "IE6388047V", patterns: [
-    { pattern: "*google*", field: "name", confidence: 92 },
+  { name: "Alphabet Inc.", aliases: ["Google", "YouTube", "Google Ads", "Google Ireland Limited"], country: "US", website: "google.com", vatId: "IE6388047V", patterns: [
+    { pattern: "*google*", field: "name", confidence: 92, exclude: ["*google*cloud*"] },
     { pattern: "*youtube*", field: "name", confidence: 92 },
   ]},
   { name: "Meta Platforms, Inc.", aliases: ["Facebook", "Instagram", "WhatsApp", "Meta", "Meta Platforms Ireland Limited"], country: "US", website: "meta.com", vatId: "IE9692928F", patterns: [
@@ -117,7 +129,7 @@ export const PRESET_PARTNERS: PresetPartner[] = [
   { name: "Generali Versicherung AG", aliases: ["Generali"], country: "AT", website: "generali.at" },
   { name: "Allianz Elementar Versicherungs-AG", aliases: ["Allianz"], country: "AT", website: "allianz.at" },
   { name: "Helvetia Versicherungen AG", aliases: ["Helvetia"], country: "AT", website: "helvetia.at" },
-  { name: "Merkur Versicherung AG", aliases: ["Merkur"], country: "AT", website: "merkur.at" },
+  { name: "Merkur Versicherung AG", aliases: [], country: "AT", website: "merkur.at" },
   { name: "Grazer Wechselseitige Versicherung AG", aliases: ["GRAWE"], country: "AT", website: "grawe.at" },
 
   // Industrial & Manufacturing
@@ -140,13 +152,15 @@ export const PRESET_PARTNERS: PresetPartner[] = [
 
   // Retail & Consumer
   { name: "SPAR Österreichische Warenhandels-AG", aliases: ["SPAR", "Interspar", "Eurospar"], country: "AT", website: "spar.at" },
-  { name: "REWE International AG", aliases: ["BILLA", "BIPA", "Merkur", "Penny", "REWE"], country: "AT", website: "rewe-group.at" },
+  { name: "REWE International AG", aliases: ["BILLA", "BIPA", "Penny", "REWE"], country: "AT", website: "rewe-group.at" },
   { name: "Hofer KG", aliases: ["Hofer", "ALDI Süd Austria"], country: "AT", website: "hofer.at" },
   { name: "Lidl Österreich GmbH", aliases: ["Lidl"], country: "AT", website: "lidl.at" },
   { name: "MediaMarkt Austria", aliases: ["MediaMarkt", "Saturn"], country: "AT", website: "mediamarkt.at" },
   { name: "XXXLutz KG", aliases: ["XXXLutz", "Möbelix", "Mömax"], country: "AT", website: "xxxlutz.at" },
   { name: "dm drogerie markt GmbH", aliases: ["dm", "dm Drogerie"], country: "AT", website: "dm.at" },
-  { name: "IKEA Austria GmbH", aliases: ["IKEA"], country: "AT", website: "ikea.at" },
+  { name: "IKEA Austria GmbH", aliases: ["IKEA"], country: "AT", website: "ikea.at", patterns: [
+    { pattern: "*ikea*", field: "name", confidence: 92, exclude: ["*ikea of sweden*"] },
+  ]},
   { name: "H&M Austria", aliases: ["H&M", "Hennes & Mauritz"], country: "AT", website: "hm.com" },
 
   // Transport & Logistics
@@ -255,7 +269,7 @@ export const PRESET_PARTNERS: PresetPartner[] = [
   { name: "BASF SE", aliases: ["BASF"], country: "DE", website: "basf.com" },
   { name: "Bayer AG", aliases: ["Bayer"], country: "DE", website: "bayer.com" },
   { name: "Deutsche Telekom AG", aliases: ["Telekom", "T-Mobile", "Deutsche Telekom"], country: "DE", website: "telekom.de", vatId: "DE123475223" },
-  { name: "Allianz SE", aliases: ["Allianz"], country: "DE", website: "allianz.com" },
+  { name: "Allianz SE", aliases: [], country: "DE", website: "allianz.com" },
   { name: "Munich Re", aliases: ["Münchener Rück", "Munich Reinsurance"], country: "DE", website: "munichre.com" },
   { name: "Deutsche Bank AG", aliases: ["Deutsche Bank"], country: "DE", website: "db.com", vatId: "DE114103379" },
   { name: "Commerzbank AG", aliases: ["Commerzbank"], country: "DE", website: "commerzbank.de" },
@@ -267,7 +281,7 @@ export const PRESET_PARTNERS: PresetPartner[] = [
   { name: "E.ON SE", aliases: ["E.ON", "EON"], country: "DE", website: "eon.com" },
   { name: "RWE AG", aliases: ["RWE"], country: "DE", website: "rwe.com" },
   { name: "Infineon Technologies AG", aliases: ["Infineon"], country: "DE", website: "infineon.com" },
-  { name: "Deutsche Lufthansa AG", aliases: ["Lufthansa", "Swiss", "Austrian Airlines"], country: "DE", website: "lufthansa.com" },
+  { name: "Deutsche Lufthansa AG", aliases: ["Lufthansa", "Swiss"], country: "DE", website: "lufthansa.com" },
   { name: "Fresenius SE & Co. KGaA", aliases: ["Fresenius", "Fresenius Kabi"], country: "DE", website: "fresenius.com" },
   { name: "Merck KGaA", aliases: ["Merck"], country: "DE", website: "merck.com" },
   { name: "HeidelbergCement AG", aliases: ["Heidelberg Materials"], country: "DE", website: "heidelbergmaterials.com" },
@@ -337,12 +351,10 @@ export const PRESET_PARTNERS: PresetPartner[] = [
   { name: "Spotify Technology S.A.", aliases: ["Spotify"], country: "SE", website: "spotify.com", vatId: "SE556703748501", patterns: [
     { pattern: "*spotify*", field: "name", confidence: 95 },
   ]},
-  { name: "IKEA of Sweden AB", aliases: ["IKEA"], country: "SE", website: "ikea.com", patterns: [
-    { pattern: "*ikea*", field: "name", confidence: 92 },
-  ]},
+  { name: "IKEA of Sweden AB", aliases: [], country: "SE", website: "ikea.com" },
   { name: "Volvo Group", aliases: ["Volvo", "Volvo AB"], country: "SE", website: "volvo.com", vatId: "SE556012579001" },
   { name: "Ericsson", aliases: ["Ericsson", "LM Ericsson", "Telefonaktiebolaget LM Ericsson"], country: "SE", website: "ericsson.com", vatId: "SE556016068001" },
-  { name: "H&M Hennes & Mauritz AB", aliases: ["H&M", "Hennes & Mauritz"], country: "SE", website: "hm.com" },
+  { name: "H&M Hennes & Mauritz AB", aliases: [], country: "SE", website: "hm.com" },
   { name: "Novo Nordisk A/S", aliases: ["Novo Nordisk"], country: "DK", website: "novonordisk.com" },
   { name: "Maersk", aliases: ["A.P. Moller - Maersk", "A.P. Møller - Mærsk"], country: "DK", website: "maersk.com", vatId: "DK22756214" },
   { name: "LEGO A/S", aliases: ["LEGO"], country: "DK", website: "lego.com", vatId: "DK47458714" },
@@ -464,8 +476,13 @@ export const PRESET_PARTNERS: PresetPartner[] = [
   { name: "Nexi S.p.A.", aliases: ["Nexi"], country: "IT", website: "nexi.it", vatId: "IT10542790968" },
 
   // ============ Cloud, SaaS & Dev Tools ============
-  { name: "Amazon Web Services, Inc.", aliases: ["AWS", "Amazon Web Services"], country: "US", website: "aws.amazon.com" },
-  { name: "Google Cloud", aliases: ["Google Cloud Platform", "GCP"], country: "US", website: "cloud.google.com" },
+  { name: "Amazon Web Services, Inc.", aliases: ["AWS", "Amazon Web Services", "Amazon Web Services EMEA SARL"], country: "US", website: "aws.amazon.com", patterns: [
+    { pattern: "*amazon*web*services*", field: "name", confidence: 92 },
+    { pattern: "*aws*emea*", field: "name", confidence: 92 },
+  ]},
+  { name: "Google Cloud", aliases: ["Google Cloud Platform", "GCP"], country: "US", website: "cloud.google.com", patterns: [
+    { pattern: "*google*cloud*", field: "name", confidence: 92 },
+  ]},
   { name: "Cloudflare, Inc.", aliases: ["Cloudflare"], country: "US", website: "cloudflare.com" },
   { name: "DigitalOcean, LLC", aliases: ["DigitalOcean"], country: "US", website: "digitalocean.com" },
   { name: "MongoDB, Inc.", aliases: ["MongoDB"], country: "US", website: "mongodb.com" },
