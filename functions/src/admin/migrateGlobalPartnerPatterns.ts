@@ -24,12 +24,12 @@ export const GLOBAL_PARTNER_PATTERNS: Record<string, Array<{ pattern: string; fi
     { pattern: "*icloud*", field: "name", confidence: 92 },
   ],
   "Amazon.com, Inc.": [
-    { pattern: "*amazon*", field: "name", confidence: 92, exclude: ["*amazon*web*services*", "*aws*emea*"] },
+    { pattern: "*amazon*", field: "name", confidence: 92, exclude: ["*amazon*web*services*", "*aws emea*"] },
     { pattern: "*amzn*", field: "name", confidence: 92 },
     { pattern: "*prime video*", field: "name", confidence: 90 },
   ],
   "Alphabet Inc.": [
-    { pattern: "*google*", field: "name", confidence: 92, exclude: ["*google*cloud*"] },
+    { pattern: "*google*", field: "name", confidence: 92, exclude: ["*google cloud*", "*googlecloud*"] },
     { pattern: "*youtube*", field: "name", confidence: 92 },
   ],
   "Meta Platforms, Inc.": [
@@ -145,10 +145,11 @@ export const GLOBAL_PARTNER_PATTERNS: Record<string, Array<{ pattern: string; fi
   // Cloud
   "Amazon Web Services, Inc.": [
     { pattern: "*amazon*web*services*", field: "name", confidence: 92 },
-    { pattern: "*aws*emea*", field: "name", confidence: 92 },
+    { pattern: "*aws emea*", field: "name", confidence: 92 },
   ],
   "Google Cloud": [
-    { pattern: "*google*cloud*", field: "name", confidence: 92 },
+    { pattern: "*google cloud*", field: "name", confidence: 92 },
+    { pattern: "*googlecloud*", field: "name", confidence: 92 },
   ],
   "Cloudflare, Inc.": [
     { pattern: "*cloudflare*", field: "name", confidence: 92 },

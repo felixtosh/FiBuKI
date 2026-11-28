@@ -26,11 +26,12 @@ export interface PresetPartner {
  *
  * A preset is the business named on the invoice as its issuer (#551). Each
  * name or alias belongs to at most one preset; a name that could mean two
- * businesses belongs to none. A pattern never matches another preset's name
- * or alias: carve it out with `exclude`. Patterns and exclusions put `*`
- * between words, so a card descriptor (`GOOGLE*CLOUD`, `GOOGLECLOUD`) is
- * covered like the spaced form. `preset-partner-names.test.ts` fails on a
- * collision. Of a country pair, the Austrian entity keeps the
+ * businesses belongs to none. A pattern does not match another preset's name
+ * or alias: carve it out with `exclude`, or, where no ruling says who the
+ * issuer is, list the pair with its reason on the allow-list in
+ * `preset-partner-names.test.ts`, which fails on any other collision. Keep
+ * a carve-out narrow: `*google*cloud*` would take `GOOGLE *SoundCloud` away
+ * from Alphabet. Of a country pair, the Austrian entity keeps the
  * short name, the aliases and the broad pattern; the foreign one keeps only
  * its full legal name.
  */
@@ -42,12 +43,12 @@ export const PRESET_PARTNERS: PresetPartner[] = [
     { pattern: "*icloud*", field: "name", confidence: 92 },
   ]},
   { name: "Amazon.com, Inc.", aliases: ["Amazon", "Amazon.de", "Amazon Prime", "Amazon EU S.à r.l."], country: "US", website: "amazon.com", vatId: "LU20260743", patterns: [
-    { pattern: "*amazon*", field: "name", confidence: 92, exclude: ["*amazon*web*services*", "*aws*emea*"] },
+    { pattern: "*amazon*", field: "name", confidence: 92, exclude: ["*amazon*web*services*", "*aws emea*"] },
     { pattern: "*amzn*", field: "name", confidence: 92 },
     { pattern: "*prime video*", field: "name", confidence: 90 },
   ]},
   { name: "Alphabet Inc.", aliases: ["Google", "YouTube", "Google Ads", "Google Ireland Limited"], country: "US", website: "google.com", vatId: "IE6388047V", patterns: [
-    { pattern: "*google*", field: "name", confidence: 92, exclude: ["*google*cloud*"] },
+    { pattern: "*google*", field: "name", confidence: 92, exclude: ["*google cloud*", "*googlecloud*"] },
     { pattern: "*youtube*", field: "name", confidence: 92 },
   ]},
   { name: "Meta Platforms, Inc.", aliases: ["Facebook", "Instagram", "WhatsApp", "Meta", "Meta Platforms Ireland Limited"], country: "US", website: "meta.com", vatId: "IE9692928F", patterns: [
@@ -478,10 +479,11 @@ export const PRESET_PARTNERS: PresetPartner[] = [
   // ============ Cloud, SaaS & Dev Tools ============
   { name: "Amazon Web Services, Inc.", aliases: ["AWS", "Amazon Web Services", "Amazon Web Services EMEA SARL"], country: "US", website: "aws.amazon.com", patterns: [
     { pattern: "*amazon*web*services*", field: "name", confidence: 92 },
-    { pattern: "*aws*emea*", field: "name", confidence: 92 },
+    { pattern: "*aws emea*", field: "name", confidence: 92 },
   ]},
   { name: "Google Cloud", aliases: ["Google Cloud Platform", "GCP"], country: "US", website: "cloud.google.com", patterns: [
-    { pattern: "*google*cloud*", field: "name", confidence: 92 },
+    { pattern: "*google cloud*", field: "name", confidence: 92 },
+    { pattern: "*googlecloud*", field: "name", confidence: 92 },
   ]},
   { name: "Cloudflare, Inc.", aliases: ["Cloudflare"], country: "US", website: "cloudflare.com" },
   { name: "DigitalOcean, LLC", aliases: ["DigitalOcean"], country: "US", website: "digitalocean.com" },

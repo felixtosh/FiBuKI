@@ -149,11 +149,9 @@ describe("a bank line lands on the preset that issued it (#551)", () => {
   const LINES: Array<[line: string, preset: string]> = [
     // The pairs #551 resolves.
     ["AWS EMEA aws.amazon.co", "Amazon Web Services, Inc."],
-    ["AWS*EMEA", "Amazon Web Services, Inc."],
     ["Amazon Web Services EMEA SARL", "Amazon Web Services, Inc."],
     ["AMAZON*WEB*SERVICES", "Amazon Web Services, Inc."],
     ["Google Cloud EMEA Limited", "Google Cloud"],
-    ["GOOGLE*CLOUD 01AB", "Google Cloud"],
     ["GOOGLECLOUD 01AB", "Google Cloud"],
     ["IKEA Wien Nord", "IKEA Austria GmbH"],
     ["Austrian Airlines AG", "Austrian Airlines AG"],
@@ -165,6 +163,12 @@ describe("a bank line lands on the preset that issued it (#551)", () => {
     ["GOOGLE *YouTube", "Alphabet Inc."],
     ["GOOGLE*ADS1234567", "Alphabet Inc."],
     ["APPLE.COM/BILL", "Apple Inc."],
+    // The carve-outs stay narrow: another word with "cloud" or "aws" in it
+    // is not Google Cloud or AWS.
+    ["GOOGLE *SoundCloud", "Alphabet Inc."],
+    // A known limit: the `*`-joined form stays with Alphabet, as on main.
+    // No real Google Cloud card descriptor is in hand to say how it reads.
+    ["GOOGLE*CLOUD 01AB", "Alphabet Inc."],
     // No issuer ruling yet (#551 triage): as on main, the parent takes these.
     ["APPLE.COM/BILL ICLOUD", "Apple Inc."],
     ["APPLE.COM/BILL APPLE MUSIC", "Apple Inc."],
@@ -174,6 +178,21 @@ describe("a bank line lands on the preset that issued it (#551)", () => {
 
   it.each(LINES)("%s -> %s", (line, preset) => {
     expect(best(line)).toBe(preset);
+  });
+
+  it("a name that only holds the words apart is not auto-applied to AWS or Google Cloud", () => {
+    // No AWS pattern matches. The name matcher still finds the alias "AWS"
+    // inside "Lawson" (it looks for an alias anywhere in the text, as on
+    // main): a suggestion at 86, below auto-apply.
+    const lawson = matchesOf("Lawson EMEA Ltd");
+    expect(lawson.map((m) => [m.partnerName, m.source, m.confidence])).toEqual([
+      ["Amazon Web Services, Inc.", "name", 86],
+    ]);
+    expect(lawson.filter((m) => shouldAutoApply(m.confidence))).toEqual([]);
+    // Alphabet takes it (asserted with the lines above); Google Cloud is at
+    // most a suggestion by name similarity, never by its pattern.
+    const soundCloud = matchesOf("GOOGLE *SoundCloud").filter((m) => m.partnerName === "Google Cloud");
+    expect(soundCloud.filter((m) => m.source === "pattern" || shouldAutoApply(m.confidence))).toEqual([]);
   });
 
   it("no test bank line ties two presets at or above the auto-apply threshold", () => {
