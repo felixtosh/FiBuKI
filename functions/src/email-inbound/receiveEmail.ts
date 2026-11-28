@@ -649,7 +649,7 @@ async function parseSendGridWebhook(
               contentDisposition: "attachment" as const,
               type: att.contentType,
               partId: String(i),
-              release: () => {},
+              release: null,
               related: false,
               headers: new Map(),
               headerLines: [],

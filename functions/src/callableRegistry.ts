@@ -117,6 +117,7 @@ export const CALLABLE_NAMES = [
   "getAccountBalances",
   "getAutomations",
   "getBalanceAtDate",
+  "getBankAccountsNoLongerInUse",
   "getCorrection",
   "getFiscalYears",
   "getInvoice",

@@ -3,6 +3,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { TaxFile } from "@/types/file";
 import { useSources } from "@/hooks/use-sources";
+import { useBankAccountsNoLongerInUse } from "@/hooks/use-bank-accounts-no-longer-in-use";
+import { activeFirst } from "@/functions/src/sources/bankAccountUse";
 import { AddCashPaymentDialog } from "@/components/sources/add-cash-payment-dialog";
 import {
   cashPaymentDefaultsFromFile,
@@ -22,13 +24,16 @@ export function useFileCashPayment(file: TaxFile): {
 } {
   const [isOpen, setIsOpen] = useState(false);
   const { sources } = useSources();
+  // Read once the dialog opens: the order only matters where a Cash Box is picked.
+  const { ids: noLongerInUseIds } = useBankAccountsNoLongerInUse({ enabled: isOpen });
   const offer = cashPaymentOffer(file);
   const cashBoxes = useMemo(
     () =>
-      sources
+      // The Cash Boxes in use first, the ones no longer in use after them (#817).
+      activeFirst(sources, noLongerInUseIds)
         .filter((s) => s.accountKind === "cash")
         .map((s) => ({ id: s.id, name: s.name, currency: s.currency || "EUR" })),
-    [sources]
+    [sources, noLongerInUseIds]
   );
 
   // Mounted only while open, so the form starts from the File's current figures.
