@@ -17,8 +17,9 @@ import type {
   SyncBankTransactionsResponse,
 } from "../types/banking-sync";
 import { viennaYear } from "../utils/storedDay";
-import { assertNotClosed, splitUntracked } from "../fiscalYears/fiscalYears";
+import { splitUntracked } from "../fiscalYears/fiscalYears";
 import { splitDuplicates } from "../imports/dedupe";
+import { deleteSourceTransactions } from "../transactions/deleteSourceTransactions";
 
 // Define secrets for finAPI credentials
 const finapiClientId = defineSecret("FINAPI_CLIENT_ID");
@@ -272,31 +273,17 @@ export const syncBankTransactionsCallable = createCallable<
         `[syncBankTransactions] Year changed to ${fromYear}, deleting existing transactions...`
       );
 
-      // Delete all existing transactions for this source
-      const existingTxQuery = await db
-        .collection("transactions")
-        .where("sourceId", "==", sourceId)
-        .get();
-      // Filed years keep their evidence (#794): no re-sync deletes a closed row.
-      await assertNotClosed(
-        db,
-        userId,
-        existingTxQuery.docs.map((d) => toDateSafe(d.data().date)),
-        "A Transaction of this Bank Account"
+      // The Bank Account's Transactions go the one way they are ever deleted
+      // (#810): refused whole in the Closed stretch (#794), every File taken
+      // off them through the File Connection writer, the counts kept (#799).
+      const { deleted: deletedExisting } = await deleteSourceTransactions(db, userId, sourceId, {
+        why: "with a change of its bank account's sync start year",
+      });
+      console.log(
+        `[syncBankTransactions] Deleted ${deletedExisting} existing transactions`
       );
 
       const BATCH_SIZE = 500;
-      for (let i = 0; i < existingTxQuery.docs.length; i += BATCH_SIZE) {
-        const batch = db.batch();
-        const slice = existingTxQuery.docs.slice(i, i + BATCH_SIZE);
-        for (const txDoc of slice) {
-          batch.delete(txDoc.ref);
-        }
-        await batch.commit();
-      }
-      console.log(
-        `[syncBankTransactions] Deleted ${existingTxQuery.docs.length} existing transactions`
-      );
 
       // Also delete existing import records for this source
       const existingImportsQuery = await db
