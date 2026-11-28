@@ -97,6 +97,14 @@ deferred, as in [ADR-0001](docs/adr/0001-receipt-means-section-11-only.md).)
 _Avoid (de)_: Konto bare (a Tax Advisor's Konto is a Sachkonto), Quelle, Bankverbindung
 (the IBAN details, not the account)
 
+**No longer in use**:
+A Bank Account that holds at least one Transaction, whose latest Transaction is dated on
+or before Closed Through, and that has no bank connection. Derived on every read, never
+stored and never set by hand: moving Closed Through back makes it in use again. It stays
+readable and can still be picked; lists and pickers show it after the ones in use.
+_Deutsch_: Nicht mehr in Verwendung
+_Avoid_: archived, inactive (`isActive` is another thing), closed account
+
 **Cash Box**:
 A Bank Account with no bank behind it, for costs the User pays in cash. It has a name and
 a currency only: no IBAN, no card, no bank connection, and no balance, because FiBuKI

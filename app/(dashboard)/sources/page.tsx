@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSources } from "@/hooks/use-sources";
+import { useBankAccountsNoLongerInUse } from "@/hooks/use-bank-accounts-no-longer-in-use";
+import { activeFirst } from "@/functions/src/sources/bankAccountUse";
 import { SourceList } from "@/components/sources/source-list";
 import { AddSourceDialog } from "@/components/sources/add-source-dialog";
 import { Button } from "@/components/ui/button";
@@ -14,6 +16,11 @@ export default function SourcesPage() {
   const router = useRouter();
   const { sources, loading, addSource } = useSources();
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  // Derived on the server (#817); read again when an account is added, removed,
+  // connected or disconnected.
+  const noLongerInUseIds = useBankAccountsNoLongerInUse({
+    refreshKey: sources.map((s) => `${s.id}:${s.apiConfig?.provider ?? ""}`).join("|"),
+  });
 
   // Set page title
   usePageTitle("Accounts");
@@ -70,6 +77,7 @@ export default function SourcesPage() {
 
       <SourceList
         sources={sources}
+        noLongerInUseIds={noLongerInUseIds}
         loading={loading}
         onSourceClick={handleSourceClick}
         onImportClick={handleImportClick}
@@ -81,7 +89,7 @@ export default function SourcesPage() {
         open={isAddDialogOpen}
         onClose={() => setIsAddDialogOpen(false)}
         onAdd={addSource}
-        sources={sources}
+        sources={activeFirst(sources, noLongerInUseIds)}
       />
     </div>
   );

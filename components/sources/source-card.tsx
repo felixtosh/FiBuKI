@@ -20,16 +20,18 @@ import {
   Banknote,
 } from "lucide-react";
 import { formatIban } from "@/lib/import/deduplication";
-import { formatCurrency } from "@/lib/utils";
+import { cn, formatCurrency } from "@/lib/utils";
 import { format } from "date-fns";
 
 interface SourceCardProps {
   source: TransactionSource;
   onClick: () => void;
   onImportClick: () => void;
+  /** Greyed out: a Bank Account no longer in use (#817). It still opens and imports. */
+  muted?: boolean;
 }
 
-export function SourceCard({ source, onClick, onImportClick }: SourceCardProps) {
+export function SourceCard({ source, onClick, onImportClick, muted = false }: SourceCardProps) {
   const t = useTranslations("sources");
   const isCashBox = source.accountKind === "cash";
   // Capture "now" once per mount so checks derived from time remain pure.
@@ -140,7 +142,11 @@ export function SourceCard({ source, onClick, onImportClick }: SourceCardProps) 
 
   return (
     <Card
-      className="cursor-pointer hover:bg-muted/50 transition-colors"
+      className={cn(
+        "cursor-pointer hover:bg-muted/50 transition-colors",
+        muted && "opacity-60 grayscale hover:opacity-100"
+      )}
+      data-muted={muted ? "true" : undefined}
       onClick={onClick}
     >
       <CardContent className="p-6">

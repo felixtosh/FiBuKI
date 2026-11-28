@@ -1448,6 +1448,10 @@
       "chooseCashBox": "Choose a cash box",
       "noCashBox": "No cash box yet. Saving creates one named “{name}”.",
       "defaultCashBoxName": "Cash"
+    },
+    "noLongerInUse": {
+      "title": "No longer in use",
+      "hint": "The latest transaction of these bank accounts is not after “Closed through”, and no bank is connected. They stay readable, and an import can still go into them."
     }
   }
 }
