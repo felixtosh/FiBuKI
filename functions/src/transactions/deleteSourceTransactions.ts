@@ -25,6 +25,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { detachTransactions, type DetachTransactionsOptions } from "../fileConnections/writer";
 import { assertNotClosed } from "../fiscalYears/fiscalYears";
 import { toDateSafe } from "../utils/toDateSafe";
+import { uncountDeletedTransactions } from "../noReceiptCategories/categories";
 import { deleteTransactionLeftovers } from "./deleteTransactionLeftovers";
 
 type Db = FirebaseFirestore.Firestore;
@@ -93,22 +94,6 @@ export async function lowerTransactionCount(db: Db, userId: string, deleted: Dat
   });
 }
 
-/** How many of these Transactions hold each of the User's own No-document Categories. */
-async function categoryHolders(db: Db, userId: string, rows: Data[]): Promise<Map<string, number>> {
-  const held = new Map<string, number>();
-  for (const row of rows) {
-    const id = row.noReceiptCategoryId;
-    if (typeof id === "string" && id && !id.includes("/")) held.set(id, (held.get(id) ?? 0) + 1);
-  }
-  if (held.size === 0) return held;
-  // A Category that is gone, or not this User's, has no count to lower.
-  const snaps = await db.getAll(...[...held.keys()].map((id) => db.collection("noReceiptCategories").doc(id)));
-  for (const snap of snaps) {
-    if (!snap.exists || snap.data()?.userId !== userId) held.delete(snap.id);
-  }
-  return held;
-}
-
 export interface DeletedSourceTransactions {
   deleted: number;
   /** How many of them the quota's month counted, and gave back. */
@@ -146,7 +131,6 @@ export async function deleteSourceTransactions(
   for (let i = 0; i < snapshot.docs.length; i += BATCH_SIZE) {
     const chunk = snapshot.docs.slice(i, i + BATCH_SIZE);
     const rows = chunk.map((d) => d.data());
-    const holders = await categoryHolders(db, userId, rows);
 
     // Take every File off these Transactions first, through the File
     // Connection writer (#612), so no File keeps listing a deleted one.
@@ -161,12 +145,8 @@ export async function deleteSourceTransactions(
     // disagrees with the Transactions still stored.
     const batch = db.batch();
     for (const docSnap of chunk) batch.delete(docSnap.ref);
-    for (const [categoryId, count] of holders) {
-      batch.update(db.collection("noReceiptCategories").doc(categoryId), {
-        transactionCount: FieldValue.increment(-count),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    }
+    // The counts are the No-document Categories module's to write (#630).
+    await uncountDeletedTransactions(db, userId, batch, rows);
     await batch.commit();
     deleted += chunk.length;
     countedTowardQuota += await lowerTransactionCount(db, userId, rows);

@@ -38,7 +38,10 @@ import { FieldValue } from "firebase-admin/firestore";
 import { connectFiles, detachTransactions, unlinkFile, type ConnectPair } from "../fileConnections/writer";
 import { ORIGIN_RULES } from "../fileConnections/rules";
 import { assignPartnerToTransactionInternal } from "../partners/assignPartnerToTransaction";
-import { assignNoReceiptCategoryToTransaction } from "../matching/assignNoReceiptCategory";
+import {
+  assignNoReceiptCategoryToTransaction,
+  removeNoReceiptCategoryFromTransaction,
+} from "../noReceiptCategories/categories";
 import { lowerTransactionCount } from "./deleteSourceTransactions";
 import { importKind, pairTwins, planTwinMerge, type MergePlan, type TwinRow } from "./apiTwins";
 
@@ -389,11 +392,11 @@ export async function applyTwinMerge(
     if (holding.length > 0) throw new StepFailure("delete", `the API row holds a File again (${holding.join(", ")})`);
 
     if (typeof data.noReceiptCategoryId === "string" && data.noReceiptCategoryId) {
-      // Its Category counted this row; the CSV row counts the line now.
-      await step("category removal", async () => {
-        const { removeNoReceiptCategory } = await import("../tools/handlers");
-        await removeNoReceiptCategory(userId, apiId);
-      });
+      // Its Category counted this row; the CSV row counts the line now. The row
+      // goes away, it is not corrected: the removal teaches nothing.
+      await step("category removal", () =>
+        removeNoReceiptCategoryFromTransaction(db, userId, apiId, "ai", { teach: false })
+      );
     }
     // Takes the deleted row out of every File's suggestions.
     await step("detach", () => detachTransactions(db, userId, [{ id: apiId, data }], { why: WHY, actor: "manual" }));

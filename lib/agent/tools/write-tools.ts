@@ -266,25 +266,44 @@ export const bulkUpdateTransactionsTool = tool(
       data.partnerType = "user";
       data.partnerMatchedBy = "ai";
     }
-    if (clearNoReceiptCategory) {
-      data.noReceiptCategoryId = null;
-      data.noReceiptCategoryTemplateId = null;
-    } else {
-      if (noReceiptCategoryId !== undefined) data.noReceiptCategoryId = noReceiptCategoryId;
-      if (noReceiptCategoryTemplateId !== undefined) data.noReceiptCategoryTemplateId = noReceiptCategoryTemplateId;
-      if (data.noReceiptCategoryId || data.noReceiptCategoryTemplateId) {
-        data.noReceiptCategoryMatchedBy = "manual";
-      }
+    // A No-document Category goes to its own module (#630), so the change counts
+    // and teaches like a single assign or remove. undefined = no category change.
+    const categoryId = clearNoReceiptCategory ? null : noReceiptCategoryId;
+    if (categoryId === undefined && noReceiptCategoryTemplateId !== undefined) {
+      return { error: "Pass noReceiptCategoryId (the id from listCategories): a template id alone names no category." };
     }
 
-    if (Object.keys(data).length === 0) {
+    if (Object.keys(data).length === 0 && categoryId === undefined) {
       return { error: "No update fields provided" };
     }
 
-    const result = await callFirebaseFunction<
-      { ids: string[]; data: typeof data; actor: "ai" },
-      BulkUpdateTransactionsResponse
-    >("bulkUpdateTransactions", { ids: transactionIds, data, actor: "ai" }, authHeader);
+    // A row is updated when every call it was part of took it.
+    const failedById = new Map<string, string>();
+    const collect = (response: BulkUpdateTransactionsResponse) => {
+      for (const { id, error } of response.errors) if (!failedById.has(id)) failedById.set(id, error);
+    };
+    if (Object.keys(data).length > 0) {
+      collect(
+        await callFirebaseFunction<{ ids: string[]; data: typeof data; actor: "ai" }, BulkUpdateTransactionsResponse>(
+          "bulkUpdateTransactions",
+          { ids: transactionIds, data, actor: "ai" },
+          authHeader
+        )
+      );
+    }
+    if (categoryId !== undefined) {
+      collect(
+        await callFirebaseFunction<
+          { ids: string[]; categoryId: string | null; actor: "ai" },
+          BulkUpdateTransactionsResponse
+        >("setNoReceiptCategoryForTransactions", { ids: transactionIds, categoryId, actor: "ai" }, authHeader)
+      );
+    }
+    const result: BulkUpdateTransactionsResponse = {
+      success: transactionIds.filter((id) => !failedById.has(id)).length,
+      failed: failedById.size,
+      errors: [...failedById].map(([id, error]) => ({ id, error })),
+    };
 
     // Not "success" when nothing was updated: the chat showed a green
     // "completed" for nine "Not found" rows.
@@ -330,7 +349,7 @@ export const bulkUpdateTransactionsTool = tool(
           "receipt-lost",
         ])
         .optional()
-        .describe("Optional: also set/update the template ID for clarity (kept in sync with the category id)"),
+        .describe("Optional, for clarity only: the category's template. The category id decides; the template is stored from it"),
       clearNoReceiptCategory: z
         .boolean()
         .optional()

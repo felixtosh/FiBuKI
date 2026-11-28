@@ -1,3 +1,8 @@
+/**
+ * No-document Categories, as the browser uses them: it reads the table, and
+ * every write is a callable of the server's module
+ * (functions/src/noReceiptCategories, #629, ADR-0016).
+ */
 import {
   collection,
   query,
@@ -6,27 +11,16 @@ import {
   getDocs,
   getDoc,
   doc,
-  updateDoc,
-  Timestamp,
-  writeBatch,
-  arrayUnion,
 } from "firebase/firestore";
-import { httpsCallable } from "firebase/functions";
-import { functions } from "@/lib/firebase/config";
 import { callFunction } from "@/lib/firebase/callable";
 import {
   UserNoReceiptCategory,
   NoReceiptCategoryId,
-  CategoryManualRemoval,
 } from "@/types/no-receipt-category";
-import { Transaction } from "@/types/transaction";
-import { PartnerCategoryManualRemoval } from "@/types/partner";
-import { NO_RECEIPT_CATEGORY_TEMPLATES } from "@/lib/data/no-receipt-category-templates";
 import { OperationsContext } from "./types";
 
 const CATEGORIES_COLLECTION = "noReceiptCategories";
 const TRANSACTIONS_COLLECTION = "transactions";
-const PARTNERS_COLLECTION = "partners";
 
 // ============ Category Management ============
 
@@ -70,22 +64,13 @@ export async function getUserCategory(
 }
 
 /**
- * Update a category's fields
+ * Stop a Partner's Transactions from going to a category by themselves.
  */
-export async function updateUserCategory(
-  ctx: OperationsContext,
-  categoryId: string,
-  updates: Partial<Pick<UserNoReceiptCategory, "learnedPatterns" | "matchedPartnerIds">>
-): Promise<void> {
-  const category = await getUserCategory(ctx, categoryId);
-  if (!category) {
-    throw new Error(`Category ${categoryId} not found or access denied`);
-  }
-
-  await updateDoc(doc(ctx.db, CATEGORIES_COLLECTION, categoryId), {
-    ...updates,
-    updatedAt: Timestamp.now(),
-  });
+export async function removePartnerFromCategory(categoryId: string, partnerId: string): Promise<void> {
+  await callFunction<{ categoryId: string; partnerId: string }, { success: boolean }>(
+    "removePartnerFromNoReceiptCategory",
+    { categoryId, partnerId }
+  );
 }
 
 /**
@@ -109,273 +94,55 @@ export async function getCategoryByTemplateId(
 }
 
 /**
- * Initialize user categories from templates.
- * Creates user-specific copies of all category templates.
- * Skips categories that already exist.
+ * Give the User a category for every template they have none for. The server
+ * seeds, idempotently, and not while a data import is running (`importing`).
  */
-export async function initializeUserCategories(
-  ctx: OperationsContext
-): Promise<{ created: number; skipped: number }> {
-  const existing = await listUserCategories(ctx);
-  const existingTemplateIds = new Set(existing.map((c) => c.templateId));
-
-  const now = Timestamp.now();
-  let created = 0;
-  let skipped = 0;
-
-  const batch = writeBatch(ctx.db);
-
-  for (const template of NO_RECEIPT_CATEGORY_TEMPLATES) {
-    if (existingTemplateIds.has(template.id)) {
-      skipped++;
-      continue;
-    }
-
-    const newCategory: Omit<UserNoReceiptCategory, "id"> = {
-      userId: ctx.userId,
-      templateId: template.id,
-      name: template.name,
-      description: template.description,
-      helperText: template.helperText,
-      ...(template.vatTreatment ? { vatTreatment: template.vatTreatment } : {}),
-      matchedPartnerIds: [],
-      learnedPatterns: [],
-      transactionCount: 0,
-      isActive: true,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const docRef = doc(collection(ctx.db, CATEGORIES_COLLECTION));
-    batch.set(docRef, newCategory);
-    created++;
-  }
-
-  if (created > 0) {
-    await batch.commit();
-  }
-
-  console.log(`[Categories] Initialized ${created} categories, skipped ${skipped} existing`);
-  return { created, skipped };
+export async function initializeUserCategories(): Promise<{ created: number; skipped: number; importing: boolean }> {
+  return callFunction<Record<string, never>, { created: number; skipped: number; importing: boolean }>(
+    "seedNoReceiptCategories",
+    {}
+  );
 }
 
 // ============ Transaction Category Assignment ============
 
 /**
- * Assign a no-receipt category to a transaction.
- * Marks transaction as complete and clears any file connections.
+ * Assign a category to a Transaction. The server marks the Transaction
+ * complete, counts it and teaches the category matcher (#164, #629).
  */
 export async function assignCategoryToTransaction(
-  ctx: OperationsContext,
   transactionId: string,
   categoryId: string,
   matchedBy: "manual" | "suggestion" | "auto",
   confidence?: number
 ): Promise<void> {
-  // Verify transaction ownership
-  const txDoc = doc(ctx.db, TRANSACTIONS_COLLECTION, transactionId);
-  const txSnapshot = await getDoc(txDoc);
-
-  if (!txSnapshot.exists() || txSnapshot.data().userId !== ctx.userId) {
-    throw new Error(`Transaction ${transactionId} not found or access denied`);
-  }
-
-  // Verify category ownership
-  const category = await getUserCategory(ctx, categoryId);
-  if (!category) {
-    throw new Error(`Category ${categoryId} not found or access denied`);
-  }
-
-  const txData = { id: transactionId, ...txSnapshot.data() } as Transaction;
-  const categoryRef = doc(ctx.db, CATEGORIES_COLLECTION, categoryId);
-
-  // The assignment itself (transaction fields, transactionCount,
-  // matchedPartnerIds) is a single Cloud Function shared with the MCP/tool
-  // surface (#164), so both surfaces teach the category matcher identically.
-  const assignNoReceiptCategory = httpsCallable<
-    {
-      transactionId: string;
-      categoryId: string;
-      matchedBy: "manual" | "suggestion" | "auto";
-      confidence?: number;
-    },
+  await callFunction<
+    { transactionId: string; categoryId: string; matchedBy: "manual" | "suggestion" | "auto"; confidence?: number },
     { success: boolean; transactionId: string; categoryId: string; categoryName: string }
-  >(functions, "assignNoReceiptCategory");
-
-  await assignNoReceiptCategory({ transactionId, categoryId, matchedBy, confidence });
-
-  // Clear any manual removal entry for this transaction (user is re-adding it)
-  if (category.manualRemovals?.some((r) => r.transactionId === transactionId)) {
-    const updatedRemovals = category.manualRemovals.filter(
-      (r) => r.transactionId !== transactionId
-    );
-    await updateDoc(categoryRef, {
-      manualRemovals: updatedRemovals,
-      updatedAt: Timestamp.now(),
-    });
-    console.log(`[Category] Cleared manual removal for tx ${transactionId} from category ${categoryId}`);
-  }
-
-  // Clear partner-level category manual removal if exists (user is re-adding to this category)
-  if (txData.partnerId && (matchedBy === "manual" || matchedBy === "suggestion")) {
-    clearPartnerCategoryRemoval(ctx, txData.partnerId, categoryId, transactionId).catch((error) => {
-      console.error("Failed to clear partner category removal:", error);
-    });
-  }
-
-  // Trigger partner-level category pattern learning (non-blocking)
-  if ((matchedBy === "manual" || matchedBy === "suggestion") && txData.partnerId) {
-    triggerPartnerCategoryLearning(txData.partnerId, categoryId, transactionId).catch((error) => {
-      console.error("Failed to trigger partner category learning:", error);
-    });
-  }
+  >("assignNoReceiptCategory", { transactionId, categoryId, matchedBy, confidence });
 }
 
 /**
- * Assign "receipt lost" category with required reason/description.
- * Creates an Eigenbeleg (self-generated receipt) entry.
+ * Mark a Transaction "receipt lost", with the required reason. The server
+ * finds the User's Receipt Lost category.
  */
 export async function assignReceiptLostCategory(
-  ctx: OperationsContext,
   transactionId: string,
   reason: string,
   description: string
 ): Promise<void> {
-  // Find the receipt-lost category
-  const category = await getCategoryByTemplateId(ctx, "receipt-lost");
-  if (!category) {
-    // Initialize categories first
-    await initializeUserCategories(ctx);
-    const freshCategory = await getCategoryByTemplateId(ctx, "receipt-lost");
-    if (!freshCategory) {
-      throw new Error("Failed to find or create receipt-lost category");
-    }
-    return assignReceiptLostCategory(ctx, transactionId, reason, description);
-  }
-
-  // The Transaction write is server-side, behind the Closed stretch check
-  // (#794): Transactions are read-only for the browser.
-  await callFunction<
-    { transactionId: string; categoryId: string; reason: string; description: string },
-    { success: boolean }
-  >("assignReceiptLostCategory", { transactionId, categoryId: category.id, reason, description });
-}
-
-/**
- * Remove category assignment from a transaction.
- * Marks transaction as incomplete.
- * If category was system-recommended (auto/suggestion), tracks as manual removal (false positive).
- */
-export async function removeCategoryFromTransaction(
-  ctx: OperationsContext,
-  transactionId: string
-): Promise<void> {
-  // The Transaction write (fields, activity log, count) is server-side, behind
-  // the Closed stretch check (#794): Transactions are read-only for the browser.
-  const removal = await callFunction<
-    { transactionId: string },
-    {
-      removed: boolean;
-      categoryId: string | null;
-      matchedBy: string | null;
-      partnerId: string | null;
-      partner: string | null;
-      name: string;
-    }
-  >("removeNoReceiptCategory", { transactionId });
-  const { categoryId, matchedBy } = removal;
-  const txData = { partnerId: removal.partnerId ?? undefined, partner: removal.partner, name: removal.name };
-
-  if (!removal.removed || !categoryId) {
-    // No category assigned, nothing to do
-    return;
-  }
-
-  // Check if this was a system-recommended assignment (auto or suggestion)
-  const wasSystemRecommended = matchedBy === "auto" || matchedBy === "suggestion";
-  const categoryRef = doc(ctx.db, CATEGORIES_COLLECTION, categoryId);
-
-  // If this was a system-recommended assignment, track as false positive
-  if (wasSystemRecommended) {
-    try {
-      const categorySnapshot = await getDoc(categoryRef);
-
-      if (categorySnapshot.exists()) {
-        const categoryData = categorySnapshot.data();
-        const existingRemovals: CategoryManualRemoval[] = categoryData.manualRemovals || [];
-
-        // Check if this transaction is already in manualRemovals (prevent duplicates)
-        const alreadyRemoved = existingRemovals.some((r) => r.transactionId === transactionId);
-
-        if (!alreadyRemoved) {
-          // Store as manual removal (false positive) for pattern learning
-          const removalEntry: CategoryManualRemoval = {
-            transactionId,
-            removedAt: Timestamp.now(),
-            partner: txData.partner || null,
-            name: txData.name || "",
-          };
-
-          await updateDoc(categoryRef, {
-            manualRemovals: arrayUnion(removalEntry),
-            updatedAt: Timestamp.now(),
-          });
-
-          console.log(`[Category Manual Removal] Stored false positive for category ${categoryId}: tx ${transactionId}`);
-        } else {
-          console.log(`[Category Manual Removal] Tx ${transactionId} already in manualRemovals, skipping`);
-        }
-      }
-
-      // Store partner-level category removal and trigger re-learning
-      if (txData.partnerId) {
-        storePartnerCategoryRemoval(ctx, txData.partnerId, categoryId, transactionId, txData).catch((error) => {
-          console.error("Failed to store partner category removal:", error);
-        });
-
-        triggerPartnerCategoryLearning(txData.partnerId, categoryId, transactionId).catch((error) => {
-          console.error("Failed to trigger partner category re-learning:", error);
-        });
-      }
-    } catch (error) {
-      console.error("Failed to store category manual removal:", error);
-      // Don't throw - manual removal tracking is non-critical
-    }
-  }
-
-  // For manual removals, also trigger partner re-learning if there's a partner
-  if (matchedBy === "manual") {
-    if (txData.partnerId) {
-      storePartnerCategoryRemoval(ctx, txData.partnerId, categoryId, transactionId, txData).catch((error) => {
-        console.error("Failed to store partner category removal:", error);
-      });
-
-      triggerPartnerCategoryLearning(txData.partnerId, categoryId, transactionId).catch((error) => {
-        console.error("Failed to trigger partner category re-learning:", error);
-      });
-    }
-  }
-
-  // Trigger re-matching to find a new category for this transaction
-  triggerCategoryMatching([transactionId]).catch((error) => {
-    console.error("Failed to trigger category re-matching:", error);
-  });
-}
-
-/**
- * Trigger category matching for specific transactions via Cloud Function.
- * Non-blocking - runs in background.
- */
-async function triggerCategoryMatching(transactionIds: string[]): Promise<void> {
-  const matchCategories = httpsCallable<
-    { transactionIds: string[] },
-    { processed: number; autoMatched: number; withSuggestions: number }
-  >(functions, "matchCategories");
-
-  const result = await matchCategories({ transactionIds });
-  console.log(
-    `[Category Re-match] Processed ${result.data.processed}, auto-matched ${result.data.autoMatched}, suggestions ${result.data.withSuggestions}`
+  await callFunction<{ transactionId: string; reason: string; description: string }, { success: boolean }>(
+    "assignReceiptLostCategory",
+    { transactionId, reason, description }
   );
+}
+
+/**
+ * Remove a Transaction's category. The server clears it, records what the
+ * removal teaches and matches the Transaction again.
+ */
+export async function removeCategoryFromTransaction(transactionId: string): Promise<void> {
+  await callFunction<{ transactionId: string }, { removed: boolean }>("removeNoReceiptCategory", { transactionId });
 }
 
 /**
@@ -388,198 +155,29 @@ export async function triggerCategoryMatchingForAll(): Promise<{
   autoMatched: number;
   withSuggestions: number;
 }> {
-  const matchCategories = httpsCallable<
+  console.log("[Category Match All] Triggering category matching for all unmatched transactions...");
+  // matchAll: false = only unmatched
+  const result = await callFunction<
     { matchAll?: boolean },
     { processed: number; autoMatched: number; withSuggestions: number }
-  >(functions, "matchCategories");
-
-  console.log("[Category Match All] Triggering category matching for all unmatched transactions...");
-  const result = await matchCategories({ matchAll: false }); // matchAll: false = only unmatched
+  >("matchCategories", { matchAll: false });
   console.log(
-    `[Category Match All] Processed ${result.data.processed}, auto-matched ${result.data.autoMatched}, suggestions ${result.data.withSuggestions}`
+    `[Category Match All] Processed ${result.processed}, auto-matched ${result.autoMatched}, suggestions ${result.withSuggestions}`
   );
-  return result.data;
-}
-
-// ============ Partner Category Learning ============
-
-/**
- * Store a category removal on the partner for category pattern learning.
- * This serves as a negative training signal for the partner's category rules.
- */
-async function storePartnerCategoryRemoval(
-  ctx: OperationsContext,
-  partnerId: string,
-  categoryId: string,
-  transactionId: string,
-  txData: Record<string, unknown>
-): Promise<void> {
-  const partnerRef = doc(ctx.db, PARTNERS_COLLECTION, partnerId);
-  const partnerSnapshot = await getDoc(partnerRef);
-
-  if (!partnerSnapshot.exists() || partnerSnapshot.data().userId !== ctx.userId) {
-    console.log(`[Partner Category Removal] Partner ${partnerId} not found or access denied`);
-    return;
-  }
-
-  const partnerData = partnerSnapshot.data();
-  const existingRemovals: PartnerCategoryManualRemoval[] = partnerData.categoryManualRemovals || [];
-
-  // Check if already stored
-  const alreadyStored = existingRemovals.some(
-    (r) => r.transactionId === transactionId && r.categoryId === categoryId
-  );
-
-  if (alreadyStored) {
-    console.log(`[Partner Category Removal] Already stored for partner ${partnerId}, category ${categoryId}`);
-    return;
-  }
-
-  // Store the removal
-  const removal: PartnerCategoryManualRemoval = {
-    transactionId,
-    categoryId,
-    removedAt: Timestamp.now(),
-    partner: (txData.partner as string) || null,
-    name: (txData.name as string) || "",
-    reference: (txData.reference as string) || null,
-  };
-
-  // Cap at 50 entries per category to prevent unbounded growth
-  const otherRemovals = existingRemovals.filter((r) => r.categoryId !== categoryId);
-  const sameCategoryRemovals = existingRemovals.filter((r) => r.categoryId === categoryId);
-  const cappedSameCategoryRemovals = sameCategoryRemovals.slice(-49); // Keep last 49, add 1 new
-
-  await updateDoc(partnerRef, {
-    categoryManualRemovals: [...otherRemovals, ...cappedSameCategoryRemovals, removal],
-    updatedAt: Timestamp.now(),
-  });
-
-  console.log(`[Partner Category Removal] Stored removal for partner ${partnerId}, category ${categoryId}, tx ${transactionId}`);
-}
-
-/**
- * Clear a category removal from the partner when user re-assigns the transaction to the category.
- */
-async function clearPartnerCategoryRemoval(
-  ctx: OperationsContext,
-  partnerId: string,
-  categoryId: string,
-  transactionId: string
-): Promise<void> {
-  const partnerRef = doc(ctx.db, PARTNERS_COLLECTION, partnerId);
-  const partnerSnapshot = await getDoc(partnerRef);
-
-  if (!partnerSnapshot.exists() || partnerSnapshot.data().userId !== ctx.userId) {
-    return;
-  }
-
-  const partnerData = partnerSnapshot.data();
-  const existingRemovals: PartnerCategoryManualRemoval[] = partnerData.categoryManualRemovals || [];
-
-  // Remove the entry for this transaction and category
-  const updatedRemovals = existingRemovals.filter(
-    (r) => !(r.transactionId === transactionId && r.categoryId === categoryId)
-  );
-
-  if (updatedRemovals.length !== existingRemovals.length) {
-    await updateDoc(partnerRef, {
-      categoryManualRemovals: updatedRemovals,
-      updatedAt: Timestamp.now(),
-    });
-    console.log(`[Partner Category Removal] Cleared removal for partner ${partnerId}, category ${categoryId}, tx ${transactionId}`);
-  }
-}
-
-/**
- * Trigger partner category pattern learning via Cloud Function.
- * Non-blocking - runs in background.
- */
-async function triggerPartnerCategoryLearning(
-  partnerId: string,
-  categoryId: string,
-  transactionId?: string
-): Promise<void> {
-  const learnPartnerCategoryPatterns = httpsCallable<
-    { partnerId: string; categoryId: string; transactionId?: string },
-    { patternsLearned: number; patterns: string[]; transactionsMatched: number }
-  >(functions, "learnPartnerCategoryPatterns");
-
-  try {
-    const result = await learnPartnerCategoryPatterns({
-      partnerId,
-      categoryId,
-      transactionId,
-    });
-    console.log(
-      `[Partner Category Learning] Learned ${result.data.patternsLearned} patterns, matched ${result.data.transactionsMatched} transactions`
-    );
-  } catch (error) {
-    console.error("[Partner Category Learning] Failed:", error);
-    throw error;
-  }
+  return result;
 }
 
 // ============ Admin Functions ============
 
 /**
- * Retrigger category initialization for a user.
- * - Creates any missing categories from templates
- * - Auto-migrates orphaned category references (by name matching)
- * - Recalculates transaction counts
+ * Repair the caller's categories on the server: create any missing from the
+ * templates, re-point Transactions whose category is gone, and recount.
  */
-export async function retriggerUserCategories(
-  ctx: OperationsContext
-): Promise<{ created: number; migrated: number; recalculated: number }> {
-  // 1. Initialize any missing categories
-  const { created } = await initializeUserCategories(ctx);
-
-  // 2. Get all categories (fresh)
-  const categories = await listUserCategories(ctx);
-  const categoryByTemplateId = new Map(categories.map((c) => [c.templateId, c]));
-  const categoryByName = new Map(
-    categories.map((c) => [c.name.toLowerCase(), c])
+export async function retriggerUserCategories(): Promise<{ created: number; migrated: number; recalculated: number }> {
+  return callFunction<Record<string, never>, { created: number; migrated: number; recalculated: number }>(
+    "retriggerNoReceiptCategories",
+    {}
   );
-
-  // 3. Re-point Transactions whose category no longer exists: by template id
-  // first, then by the template's name (a renamed category). The writes are
-  // server-side and keep a closed Transaction's reference (#794).
-  const targets: Record<string, string> = {};
-  for (const template of NO_RECEIPT_CATEGORY_TEMPLATES) {
-    const target = categoryByTemplateId.get(template.id) ?? categoryByName.get(template.name.toLowerCase());
-    if (target) targets[template.id] = target.id;
-  }
-  const { migrated } = await callFunction<
-    { targets: Record<string, string> },
-    { migrated: number; cleared: number; keptClosed: number }
-  >("migrateNoReceiptCategoryRefs", { targets });
-
-  // 4. Recalculate transaction counts for each category
-  let recalculated = 0;
-  for (const category of categories) {
-    const countQuery = query(
-      collection(ctx.db, TRANSACTIONS_COLLECTION),
-      where("userId", "==", ctx.userId),
-      where("noReceiptCategoryId", "==", category.id)
-    );
-
-    const countSnapshot = await getDocs(countQuery);
-    const actualCount = countSnapshot.size;
-
-    if (category.transactionCount !== actualCount) {
-      await updateDoc(doc(ctx.db, CATEGORIES_COLLECTION, category.id), {
-        transactionCount: actualCount,
-        updatedAt: Timestamp.now(),
-      });
-      recalculated++;
-    }
-  }
-
-  console.log(
-    `[Categories] Retrigger complete: ${created} created, ${migrated} migrated, ${recalculated} recalculated`
-  );
-
-  return { created, migrated, recalculated };
 }
 
 /**

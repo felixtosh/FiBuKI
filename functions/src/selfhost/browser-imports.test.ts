@@ -101,10 +101,6 @@ const CALLABLE_RATCHET: Record<string, Pinned> = {
   },
   "hooks/use-transaction-matching.ts": { uses: 1, calls: "findTransactionMatchesForFile" },
   "lib/import/ai-matcher.ts": { uses: 1, calls: "matchColumns" },
-  "lib/operations/category-ops.ts": {
-    uses: 4,
-    calls: "assignNoReceiptCategory, matchCategories, learnPartnerCategoryPatterns",
-  },
   "lib/operations/file-ops.ts": { uses: 4, calls: "matchFilesForPartner, retryFileExtraction" },
 };
 
