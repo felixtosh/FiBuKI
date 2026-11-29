@@ -181,14 +181,10 @@ describe("a bank line lands on the preset that issued it (#551)", () => {
   });
 
   it("a name that only holds the words apart is not auto-applied to AWS or Google Cloud", () => {
-    // No AWS pattern matches. The name matcher still finds the alias "AWS"
-    // inside "Lawson" (it looks for an alias anywhere in the text, as on
-    // main): a suggestion at 86, below auto-apply.
+    // No AWS pattern matches, and since #842 a short alias matches only as
+    // whole words, so "AWS" is not found inside "Lawson" either.
     const lawson = matchesOf("Lawson EMEA Ltd");
-    expect(lawson.map((m) => [m.partnerName, m.source, m.confidence])).toEqual([
-      ["Amazon Web Services, Inc.", "name", 86],
-    ]);
-    expect(lawson.filter((m) => shouldAutoApply(m.confidence))).toEqual([]);
+    expect(lawson.map((m) => [m.partnerName, m.source, m.confidence])).toEqual([]);
     // Alphabet takes it (asserted with the lines above); Google Cloud is at
     // most a suggestion by name similarity, never by its pattern.
     const soundCloud = matchesOf("GOOGLE *SoundCloud").filter((m) => m.partnerName === "Google Cloud");

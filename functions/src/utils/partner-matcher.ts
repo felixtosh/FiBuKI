@@ -149,38 +149,40 @@ export function normalizeIban(iban: string): string {
 
 // ============ Company Name Normalization ============
 
+// A suffix is a word of its own: `(?<![a-z0-9äöüß])` keeps "Cisco", "Tesco"
+// and "BAWAG" whole instead of stripping a "co" or "ag" off the word (#842).
 const COMPANY_SUFFIXES = [
-  /\s*gmbh\s*$/i,
-  /\s*g\.m\.b\.h\.\s*$/i,
-  /\s*ges\.?m\.?b\.?h\.?\s*$/i,
-  /\s*ag\s*$/i,
-  /\s*kg\s*$/i,
-  /\s*ohg\s*$/i,
-  /\s*og\s*$/i,
-  /\s*e\.?u\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])gmbh\s*$/i,
+  /\s*(?<![a-z0-9äöüß])g\.m\.b\.h\.\s*$/i,
+  /\s*(?<![a-z0-9äöüß])ges\.?m\.?b\.?h\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])ag\s*$/i,
+  /\s*(?<![a-z0-9äöüß])kg\s*$/i,
+  /\s*(?<![a-z0-9äöüß])ohg\s*$/i,
+  /\s*(?<![a-z0-9äöüß])og\s*$/i,
+  /\s*(?<![a-z0-9äöüß])e\.?u\.?\s*$/i,
   /\s*&\s*co\.?\s*(kg|ohg)?\s*$/i,
-  /\s*mbh\s*$/i,
-  /\s*ltd\.?\s*$/i,
-  /\s*limited\s*$/i,
-  /\s*inc\.?\s*$/i,
-  /\s*incorporated\s*$/i,
-  /\s*corp\.?\s*$/i,
-  /\s*corporation\s*$/i,
-  /\s*llc\s*$/i,
-  /\s*llp\s*$/i,
-  /\s*plc\s*$/i,
-  /\s*co\.?\s*$/i,
-  /\s*s\.?a\.?\s*$/i,
-  /\s*s\.?a\.?r\.?l\.?\s*$/i,
-  /\s*sarl\s*$/i,
-  /\s*sas\s*$/i,
-  /\s*s\.?r\.?l\.?\s*$/i,
-  /\s*srl\s*$/i,
-  /\s*s\.?p\.?a\.?\s*$/i,
-  /\s*spa\s*$/i,
-  /\s*s\.?l\.?\s*$/i,
-  /\s*b\.?v\.?\s*$/i,
-  /\s*n\.?v\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])mbh\s*$/i,
+  /\s*(?<![a-z0-9äöüß])ltd\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])limited\s*$/i,
+  /\s*(?<![a-z0-9äöüß])inc\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])incorporated\s*$/i,
+  /\s*(?<![a-z0-9äöüß])corp\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])corporation\s*$/i,
+  /\s*(?<![a-z0-9äöüß])llc\s*$/i,
+  /\s*(?<![a-z0-9äöüß])llp\s*$/i,
+  /\s*(?<![a-z0-9äöüß])plc\s*$/i,
+  /\s*(?<![a-z0-9äöüß])co\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])s\.?a\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])s\.?a\.?r\.?l\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])sarl\s*$/i,
+  /\s*(?<![a-z0-9äöüß])sas\s*$/i,
+  /\s*(?<![a-z0-9äöüß])s\.?r\.?l\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])srl\s*$/i,
+  /\s*(?<![a-z0-9äöüß])s\.?p\.?a\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])spa\s*$/i,
+  /\s*(?<![a-z0-9äöüß])s\.?l\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])b\.?v\.?\s*$/i,
+  /\s*(?<![a-z0-9äöüß])n\.?v\.?\s*$/i,
 ];
 
 export function normalizeCompanyName(name: string): string {
@@ -201,6 +203,51 @@ export function normalizeCompanyName(name: string): string {
   normalized = normalized.replace(/\s+/g, " ").trim();
 
   return normalized;
+}
+
+/**
+ * A normalised name at most this long matches a text only as whole words
+ * (#842): "aws" is not found in "lawson", "spar" not in "sparkasse". Longer
+ * names are still found inside a word, as card descriptors run words
+ * together ("PAYPAL *NETFLIXCOM").
+ */
+export const SHORT_NAME_MAX_LENGTH = 5;
+
+/**
+ * Whether a normalised name may only match as whole words: a short one, or
+ * one holding a single letter between separators ("H&M" -> "h m", "C&A"),
+ * which would otherwise match any text with those letters a space apart.
+ */
+function matchesOnlyAsWholeWords(normalizedName: string): boolean {
+  return (
+    normalizedName.length <= SHORT_NAME_MAX_LENGTH ||
+    normalizedName.split(" ").some((word) => word.length === 1)
+  );
+}
+
+/** A text spelled like a normalised name, without stripping legal suffixes. */
+function normalizeMatchText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9äöüß\s]/g, " ")
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Whether `words` (normalised) are words of `normalizedText`, in order and next to each other. */
+function containsWholeWords(normalizedText: string, words: string): boolean {
+  return ` ${normalizedText} `.includes(` ${words} `);
+}
+
+/** Whether a normalised text contains a normalised name, by the whole-word rule above. */
+function containsName(normalizedText: string, normalizedName: string): boolean {
+  return matchesOnlyAsWholeWords(normalizedName)
+    ? containsWholeWords(normalizedText, normalizedName)
+    : normalizedText.includes(normalizedName);
 }
 
 // ============ Similarity Calculation ============
@@ -286,7 +333,7 @@ export function calculateCompanyNameSimilarity(name1: string, name2: string): nu
     return PHONETIC_MATCH_SIMILARITY;
   }
 
-  if (normalized1.includes(normalized2) || normalized2.includes(normalized1)) {
+  if (containsName(normalized1, normalized2) || containsName(normalized2, normalized1)) {
     const shorter = normalized1.length < normalized2.length ? normalized1 : normalized2;
     const longer = normalized1.length >= normalized2.length ? normalized1 : normalized2;
     const coverage = shorter.length / longer.length;
@@ -467,6 +514,7 @@ function matchSinglePartner(
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
+  const txWords = normalizeMatchText(txCombinedText);
 
   const namesToCheck = [partner.name, ...(partner.aliases || [])];
   const matchedNames: { name: string; similarity: number; isAlias: boolean }[] = [];
@@ -479,8 +527,12 @@ function matchSinglePartner(
       continue;
     }
 
-    // Check if this name/alias appears in transaction text
-    if (txCombinedText.includes(normalizedName) && normalizedName.length >= 3) {
+    // Check if this name/alias appears in transaction text. A short one only
+    // as whole words (#842); a longer one anywhere, as before.
+    const appears = matchesOnlyAsWholeWords(normalizedName)
+      ? containsWholeWords(txWords, normalizedName)
+      : txCombinedText.includes(normalizedName);
+    if (appears) {
       matchedNames.push({ name, similarity: 95, isAlias });
     } else if (transaction.partner) {
       const similarity = calculateCompanyNameSimilarity(transaction.partner, name);
