@@ -93,6 +93,11 @@ Next API route connects through the callable as the user (`lib/api/connect-file.
 It refuses a connect (reason `closed`), an Unlink, a Rejection with it and the Copy swap
 when the Transaction is in the Closed stretch (#801, ADR-0018), reading the settings inside
 its Firestore transaction; a row the same plan creates is an insert and passes.
+The automatic connects (the upload trigger and refresh matches, find-receipt, Partner
+matching) pass `onlyUnconnectedFile`: a File the writer reads, inside its transaction,
+as already on another Transaction is refused, so two runs that both judged it
+unconnected leave it on one (#841). A further instalment (#615) and a paired connect
+(#571) are exempt, as the matcher's own selection exempts them.
 
 **A File Connection records what it taught its Partner** (`taught` on the record, #606):
 the Partner, the email domain only if this connect added it, and the file source

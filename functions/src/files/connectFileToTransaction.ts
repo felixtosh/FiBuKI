@@ -60,6 +60,11 @@ export interface ServerConnectFields {
    * `auto` connect.
    */
   autoConnectReason?: ConnectPair["autoConnectReason"];
+  /**
+   * Refuse a File another run connected to another Transaction since the
+   * caller judged it (#841), inside the writer's transaction.
+   */
+  onlyUnconnectedFile?: boolean;
 }
 
 /**
@@ -99,6 +104,7 @@ export async function performConnectFileToTransaction(
       origin,
       overrideRejection: request.overrideRejection === true,
       replaceAutomated: request.allowAutoReassign === true,
+      ...(server.onlyUnconnectedFile ? { onlyUnconnectedFile: true } : {}),
     }
   );
 
