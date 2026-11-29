@@ -149,49 +149,73 @@ export function normalizeIban(iban: string): string {
 
 // ============ Company Name Normalization ============
 
-// A suffix is a word of its own: `(?<![a-z0-9äöüß])` keeps "Cisco", "Tesco"
-// and "BAWAG" whole instead of stripping a "co" or "ag" off the word (#842).
 const COMPANY_SUFFIXES = [
-  /\s*(?<![a-z0-9äöüß])gmbh\s*$/i,
-  /\s*(?<![a-z0-9äöüß])g\.m\.b\.h\.\s*$/i,
-  /\s*(?<![a-z0-9äöüß])ges\.?m\.?b\.?h\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])ag\s*$/i,
-  /\s*(?<![a-z0-9äöüß])kg\s*$/i,
-  /\s*(?<![a-z0-9äöüß])ohg\s*$/i,
-  /\s*(?<![a-z0-9äöüß])og\s*$/i,
-  /\s*(?<![a-z0-9äöüß])e\.?u\.?\s*$/i,
+  /\s*gmbh\s*$/i,
+  /\s*g\.m\.b\.h\.\s*$/i,
+  /\s*ges\.?m\.?b\.?h\.?\s*$/i,
+  /\s*ag\s*$/i,
+  /\s*kg\s*$/i,
+  /\s*ohg\s*$/i,
+  /\s*og\s*$/i,
+  /\s*e\.u\.?\s*$/i, // dotted only: "EU" in "Amazon EU" is no legal form
   /\s*&\s*co\.?\s*(kg|ohg)?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])mbh\s*$/i,
-  /\s*(?<![a-z0-9äöüß])ltd\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])limited\s*$/i,
-  /\s*(?<![a-z0-9äöüß])inc\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])incorporated\s*$/i,
-  /\s*(?<![a-z0-9äöüß])corp\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])corporation\s*$/i,
-  /\s*(?<![a-z0-9äöüß])llc\s*$/i,
-  /\s*(?<![a-z0-9äöüß])llp\s*$/i,
-  /\s*(?<![a-z0-9äöüß])plc\s*$/i,
-  /\s*(?<![a-z0-9äöüß])co\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])s\.?a\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])s\.?a\.?r\.?l\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])sarl\s*$/i,
-  /\s*(?<![a-z0-9äöüß])sas\s*$/i,
-  /\s*(?<![a-z0-9äöüß])s\.?r\.?l\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])srl\s*$/i,
-  /\s*(?<![a-z0-9äöüß])s\.?p\.?a\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])spa\s*$/i,
-  /\s*(?<![a-z0-9äöüß])s\.?l\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])b\.?v\.?\s*$/i,
-  /\s*(?<![a-z0-9äöüß])n\.?v\.?\s*$/i,
+  /\s*mbh\s*$/i,
+  /\s*ltd\.?\s*$/i,
+  /\s*limited\s*$/i,
+  /\s*inc\.?\s*$/i,
+  /\s*incorporated\s*$/i,
+  /\s*corp\.?\s*$/i,
+  /\s*corporation\s*$/i,
+  /\s*llc\s*$/i,
+  /\s*llp\s*$/i,
+  /\s*plc\s*$/i,
+  /\s*co\.?\s*$/i,
+  /\s*s\.?a\.?\s*$/i,
+  /\s*s\.?a\.?r\.?l\.?\s*$/i,
+  /\s*sarl\s*$/i,
+  /\s*sas\s*$/i,
+  /\s*s\.?r\.?l\.?\s*$/i,
+  /\s*srl\s*$/i,
+  /\s*s\.?p\.?a\.?\s*$/i,
+  /\s*spa\s*$/i,
+  /\s*s\.?l\.?\s*$/i,
+  /\s*b\.?v\.?\s*$/i,
+  /\s*n\.?v\.?\s*$/i,
 ];
+
+const WORD_CHAR = /[a-z0-9äöüß]/;
+
+/**
+ * Strip one legal suffix when it is a word of its own (#842): "Cisco",
+ * "Tesco", "BAWAG", "KELAG", "Costco" and "PostHog" stay whole instead of
+ * losing a "co", "ag" or "og" off the word. A dotted form ("s.a.",
+ * "ges.m.b.h.") is a suffix even run onto the word before it
+ * ("Schuhvertriebsges.m.b.H.").
+ */
+function stripSuffix(text: string, suffix: RegExp): string {
+  const match = suffix.exec(text);
+  if (!match) return text;
+  const suffixText = match[0].trimStart();
+  const ownWord =
+    match.index === 0 ||
+    suffixText.length < match[0].length ||
+    !WORD_CHAR.test(suffixText[0]) ||
+    !WORD_CHAR.test(text[match.index - 1]);
+  const dotted = /\.[a-z]/.test(suffixText);
+  return ownWord || dotted ? text.slice(0, match.index) : text;
+}
 
 export function normalizeCompanyName(name: string): string {
   if (!name) return "";
 
   let normalized = name.toLowerCase().trim();
 
-  for (const suffix of COMPANY_SUFFIXES) {
-    normalized = normalized.replace(suffix, "");
+  // Until nothing changes: "Müller GmbH & Co. KG" loses "& Co. KG", then "GmbH".
+  for (let previous = ""; previous !== normalized; ) {
+    previous = normalized;
+    for (const suffix of COMPANY_SUFFIXES) {
+      normalized = stripSuffix(normalized, suffix);
+    }
   }
 
   normalized = normalized.replace(/[^a-z0-9äöüß\s]/g, " ");
@@ -225,6 +249,14 @@ function matchesOnlyAsWholeWords(normalizedName: string): boolean {
   );
 }
 
+/**
+ * Card schemes the bank line names for how a payment was made, not who was
+ * paid ("VISA BILLA DANKT 0123", "VISA-Kartenumsatz Hotel Sacher"). Such a
+ * name is no evidence inside a longer line: a Partner named so matches by
+ * name only when the whole line, or its partner field, is that name (#842).
+ */
+export const PAYMENT_SCHEME_NAMES: readonly string[] = ["visa", "mastercard", "maestro", "v pay", "vpay"];
+
 /** A text spelled like a normalised name, without stripping legal suffixes. */
 function normalizeMatchText(text: string): string {
   return text
@@ -238,9 +270,14 @@ function normalizeMatchText(text: string): string {
     .trim();
 }
 
+/** A letter run into digits is two words for the whole-word rule: "billa0123" -> "billa 0123". */
+function splitDigits(text: string): string {
+  return text.replace(/([a-z])(?=[0-9])/g, "$1 ").replace(/([0-9])(?=[a-z])/g, "$1 ");
+}
+
 /** Whether `words` (normalised) are words of `normalizedText`, in order and next to each other. */
 function containsWholeWords(normalizedText: string, words: string): boolean {
-  return ` ${normalizedText} `.includes(` ${words} `);
+  return ` ${splitDigits(normalizedText)} `.includes(` ${splitDigits(words)} `);
 }
 
 /** Whether a normalised text contains a normalised name, by the whole-word rule above. */
@@ -527,11 +564,21 @@ function matchSinglePartner(
       continue;
     }
 
-    // Check if this name/alias appears in transaction text. A short one only
-    // as whole words (#842); a longer one anywhere, as before.
-    const appears = matchesOnlyAsWholeWords(normalizedName)
-      ? containsWholeWords(txWords, normalizedName)
-      : txCombinedText.includes(normalizedName);
+    if (PAYMENT_SCHEME_NAMES.includes(normalizedName)) {
+      // A card scheme counts only as the whole line or partner field (#842).
+      const fields = [transaction.partner, transaction.name].filter(Boolean) as string[];
+      if (fields.some((field) => normalizeCompanyName(field) === normalizedName)) {
+        matchedNames.push({ name, similarity: 100, isAlias });
+      }
+      continue;
+    }
+
+    // Check if this name/alias appears in transaction text, as before #842;
+    // a short one also only as whole words. Anything else falls through to
+    // the similarity, which scores an equal name 100 as before.
+    const appears =
+      txCombinedText.includes(normalizedName) &&
+      (!matchesOnlyAsWholeWords(normalizedName) || containsWholeWords(txWords, normalizedName));
     if (appears) {
       matchedNames.push({ name, similarity: 95, isAlias });
     } else if (transaction.partner) {
