@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useState, useMemo, forwardRef } from "react";
 import { useTranslations } from "next-intl";
-import type { SyncPresetPartnersResponse } from "@/functions/src/admin/syncPresetPartners";
+import type { SyncPresetPartnersResponse } from "@/functions/src/admin/syncPresetPartnersTypes";
 import { GlobalPartner, PromotionCandidate } from "@/types/partner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";

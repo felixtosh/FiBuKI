@@ -61,9 +61,13 @@ const CALLABLE_HOMES = ["lib/firebase/callable.ts", "lib/selfhost/functions-clie
 /**
  * Shared modules that may import types only, by path from the repo root: the
  * tool definitions (#691) and the preset list, which the browser and the
- * preset sync both read (#836).
+ * preset sync both read, and the sync's wire types (#836).
  */
-const IMPORT_FREE = ["functions/src/tools/definitions.ts", "functions/src/partners/presetPartners.ts"];
+const IMPORT_FREE = [
+  "functions/src/tools/definitions.ts",
+  "functions/src/partners/presetPartners.ts",
+  "functions/src/admin/syncPresetPartnersTypes.ts",
+];
 
 interface Pinned {
   /** References to `httpsCallable` outside its import. */

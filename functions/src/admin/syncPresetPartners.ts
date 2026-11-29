@@ -54,9 +54,15 @@ import {
   type PresetPartner,
   type PresetPattern,
 } from "../partners/presetPartners";
+import type {
+  PresetSyncField,
+  SyncPresetPartnersRequest,
+  SyncPresetPartnersResponse,
+} from "./syncPresetPartnersTypes";
 
-const SCALAR_FIELDS = ["vatId", "website", "country"] as const;
-type ScalarField = (typeof SCALAR_FIELDS)[number];
+export type { PresetConflict, SyncPresetPartnersResponse } from "./syncPresetPartnersTypes";
+
+const SCALAR_FIELDS: readonly PresetSyncField[] = ["vatId", "website", "country"];
 
 /** The list values the sync last wrote onto a stored preset. */
 export interface PresetListProvenance {
@@ -65,29 +71,6 @@ export interface PresetListProvenance {
   vatId: string | null;
   website: string | null;
   country: string | null;
-}
-
-export interface PresetConflict {
-  preset: string;
-  field: ScalarField;
-  stored: string;
-  /** Null when the list has no value for the field. */
-  list: string | null;
-}
-
-export interface SyncPresetPartnersResponse {
-  /** Stored presets whose name, aliases, patterns, VAT id, website or country changed. */
-  updated: number;
-  /** Presets of the list the deployment did not have yet. */
-  created: number;
-  unchanged: number;
-  /** Stored presets the list no longer has: left as they are. */
-  notInList: number;
-  updatedNames: string[];
-  createdNames: string[];
-  notInListNames: string[];
-  /** Fields whose stored value is neither empty, the list's, nor the one last written: left as they are. */
-  conflicts: PresetConflict[];
 }
 
 const key = (text: string) => text.trim().toLowerCase();
@@ -173,7 +156,7 @@ export function mergePatterns(
   return [...list, ...additions];
 }
 
-export const syncPresetPartnersCallable = createCallable<Record<string, never> | null, SyncPresetPartnersResponse>(
+export const syncPresetPartnersCallable = createCallable<SyncPresetPartnersRequest, SyncPresetPartnersResponse>(
   { name: "syncPresetPartners", timeoutSeconds: 120 },
   async (ctx) => {
     // Admin-only, decided from the verified token, never from the user doc.

@@ -18,7 +18,7 @@ import {
 } from "@/lib/operations";
 import { useAuth } from "@/components/auth";
 import { callFunction } from "@/lib/firebase/callable";
-import type { SyncPresetPartnersResponse } from "@/functions/src/admin/syncPresetPartners";
+import type { SyncPresetPartnersResponse } from "@/functions/src/admin/syncPresetPartnersTypes";
 
 const GLOBAL_PARTNERS_COLLECTION = "globalPartners";
 
