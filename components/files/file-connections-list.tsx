@@ -346,6 +346,7 @@ export function FileConnectionsList({
     prevFileIdRef.current = file.id;
 
     if (file.transactionIds.length === 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
       setTransactions([]);
       setLoading(false);
       return;

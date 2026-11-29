@@ -70,6 +70,7 @@ export default function MotionLabPage() {
   // Settings come back from this browser after the first render, so the server
   // render and the first client render agree.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads browser-only state after mount, so the server and first client render agree
     setSettings(loadSettings());
   }, []);
   useEffect(() => {

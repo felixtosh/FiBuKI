@@ -83,6 +83,7 @@ export function AutomationDialog({
   // Reset selected step when dialog opens
   React.useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state each time the dialog opens
       setSelectedStep(null);
     }
   }, [open]);

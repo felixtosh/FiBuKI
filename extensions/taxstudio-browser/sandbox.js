@@ -72,11 +72,6 @@ window.addEventListener("message", function (event) {
       commands.push({ action: "emitCandidates", urls: urls, origin: origin });
     },
 
-    // Send debug log
-    sendDebugLog: function (data) {
-      commands.push({ action: "sendDebugLog", data: data });
-    },
-
     // Get page snapshot (already provided)
     getPageSnapshot: function () {
       return pageData.snapshot || {};
@@ -95,11 +90,6 @@ window.addEventListener("message", function (event) {
     // Click expandable section by text pattern (default: "document|pdf")
     clickExpandable: function (pattern) {
       commands.push({ action: "clickExpandable", pattern: pattern || "document|pdf" });
-    },
-
-    // Re-collect page data after DOM changes
-    refreshSnapshot: function () {
-      commands.push({ action: "refreshSnapshot" });
     },
   };
 

@@ -76,6 +76,8 @@ const ENTRY_POINTS: Record<string, Gated | Exempt> = {
   processLearningQueue: { gate: ["matching/learnPartnerPatterns.ts"] },
   // Learning reads closed years; the re-score of File Connections it applies asks the check
   scheduledLearnBillingCycles: { gate: ["matching/matcher.ts"] },
+  // Stored category lessons (#848): the learning and the re-match each ask the check
+  processCategoryLessons: { gate: ["matching/learnPartnerCategoryPatterns.ts", "matching/matchCategories.ts"] },
 
   onUserDataCreated: { exempt: "creates the identity Partners; a new Partner's own matching asks the check" },
   onGlobalPartnerWritten: { exempt: "raises the directory version; the catch-up it causes runs Partner matching" },

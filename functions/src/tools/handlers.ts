@@ -90,8 +90,11 @@ import { isOnboardingOrigin, isOnboardingStep } from "../onboarding/onboardingRu
 import { generatedInvoiceRefusal } from "../files/generatedInvoiceGuard";
 import { connectFiles } from "../fileConnections/writer";
 import { toDateSafe } from "../utils/toDateSafe";
-import { assignNoReceiptCategoryToTransaction } from "../matching/assignNoReceiptCategory";
-import { removeNoReceiptCategoryFromTransaction } from "../matching/noReceiptCategoryWriters";
+import {
+  assignNoReceiptCategoryToTransaction,
+  removeNoReceiptCategoryFromTransaction,
+  setNoReceiptCategoryForTransactions,
+} from "../noReceiptCategories/categories";
 import { TOOL_DEFINITIONS, TOOL_NAMES } from "./definitions";
 import type { ToolName } from "./definitions";
 import type { AccountKind } from "../sources/accountKind";
@@ -127,7 +130,7 @@ import { KNOWN_AUSTRIAN_RATES } from "../uva/rateSet";
 import { runUvaForPeriod } from "../reports/uvaPeriodRun";
 import type { PlanId, PlanFeatures } from "../billing/config";
 import { CLEAR_TX_PROVENANCE } from "../matching/partnerProvenance";
-import { MCP_CALLER, type ToolCaller } from "./caller";
+import { MCP_CALLER, actorOf, type ToolCaller } from "./caller";
 import {
   agentConfidence,
   agentConnectRefusal,
@@ -398,6 +401,9 @@ export async function handleTool(
       return assignNoReceiptCategory(userId, args);
     case "remove_no_receipt_category":
       return removeNoReceiptCategory(userId, args.transactionId as string);
+    case "set_no_receipt_category_for_transactions":
+      // Who made the rows' writes is the caller's (#838, #665), never an argument.
+      return setNoReceiptCategoryForTransactions(db, userId, { ids: args.transactionIds, categoryId: args.categoryId }, actorOf(caller));
 
     // UVA (read-only)
     case "get_uva_report":
@@ -2210,7 +2216,8 @@ export async function removeNoReceiptCategory(userId: string, transactionId: str
     throw new Error("Transaction has no category assigned");
   }
 
-  // One writer with the web's removal (#794): the same fields, log and count.
+  // One writer with the web's removal (#794, #630): the same fields, log, count
+  // and what the removal teaches.
   const result = await removeNoReceiptCategoryFromTransaction(db, userId, transactionId, "ai");
   return { success: true, transactionId, isComplete: result.isComplete };
 }

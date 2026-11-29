@@ -34,12 +34,12 @@ import { applyImportRemapCallable } from "../imports/applyImportRemap";
 import { cleanupOrphanedTransactionsCallable } from "../banking/cleanupOrphanedTransactions";
 import { assignPartnerToTransactionCallable } from "../partners/assignPartnerToTransaction";
 import { removePartnerFromTransactionCallable } from "../partners/removePartnerFromTransaction";
-import { assignNoReceiptCategoryCallable } from "../matching/assignNoReceiptCategory";
 import {
   assignReceiptLostCategoryCallable,
   migrateNoReceiptCategoryRefsCallable,
   removeNoReceiptCategoryCallable,
-} from "../matching/noReceiptCategoryWriters";
+  assignNoReceiptCategoryCallable,
+} from "../noReceiptCategories/callables";
 import { acceptReceiptOnlyCallable } from "../transactions/acceptReceiptOnly";
 import { acceptPartialPaymentCallable } from "../transactions/acceptPartialPayment";
 import { dismissTransactionSuggestionCallable } from "../files/dismissTransactionSuggestion";
@@ -674,6 +674,15 @@ describe("every other writer of a closed Transaction refuses too (review round 1
     for (const [tool, args] of tools) {
       await expect(handleTool(USER, tool, args), tool).rejects.toThrow(LOCK);
     }
+    // The bulk category tool reports each refused row instead of throwing (#838).
+    for (const categoryId of ["c-1", null]) {
+      const bulk = (await handleTool(USER, "set_no_receipt_category_for_transactions", { transactionIds: ["tx-closed"], categoryId })) as {
+        success: number;
+        failed: number;
+        errors: Array<{ id: string; error: string }>;
+      };
+      expect(bulk, String(categoryId)).toMatchObject({ success: 0, failed: 1, errors: [{ id: "tx-closed", error: expect.stringMatching(LOCK) }] });
+    }
     expect(await row()).toMatchObject({ partnerId: "p-1", noReceiptCategoryId: "c-1" });
   });
 
@@ -766,9 +775,9 @@ describe("the web's category writers go through guarded callables (review round 
 
   beforeEach(async () => {
     await change({ trackedFrom: "2023-01", closedThrough: "2024-12" });
-    await db.collection("noReceiptCategories").doc("c-lost").set({ userId: USER, name: "Eigenbeleg", templateId: "receipt-lost", transactionCount: 0 });
-    await db.collection("noReceiptCategories").doc("c-fees").set({ userId: USER, name: "Bank fees", templateId: "bank-fees", transactionCount: 1 });
-    await db.collection("noReceiptCategories").doc("c-foreign").set({ userId: OTHER, name: "Bank fees", templateId: "bank-fees", transactionCount: 0 });
+    await db.collection("noReceiptCategories").doc("c-lost").set({ userId: USER, name: "Eigenbeleg", templateId: "receipt-lost", transactionCount: 0, isActive: true });
+    await db.collection("noReceiptCategories").doc("c-fees").set({ userId: USER, name: "Bank fees", templateId: "bank-fees", transactionCount: 1, isActive: true });
+    await db.collection("noReceiptCategories").doc("c-foreign").set({ userId: OTHER, name: "Bank fees", templateId: "bank-fees", transactionCount: 0, isActive: true });
     await seedTransaction("tx-closed", "2024-06-03");
     await seedTransaction("tx-open", "2025-03-03");
   });
@@ -777,7 +786,7 @@ describe("the web's category writers go through guarded callables (review round 
     await db.collection("transactions").doc("tx-closed").update({ noReceiptCategoryId: "c-fees", noReceiptCategoryMatchedBy: "manual" });
 
     await expect(
-      call(assignReceiptLostCategoryCallable as never, { transactionId: "tx-closed", categoryId: "c-lost", reason: "lost", description: "taxi" })
+      call(assignReceiptLostCategoryCallable as never, { transactionId: "tx-closed", reason: "lost", description: "taxi" })
     ).rejects.toMatchObject({ message: expect.stringMatching(LOCK) });
     await expect(call(removeNoReceiptCategoryCallable as never, { transactionId: "tx-closed" })).rejects.toMatchObject({
       message: expect.stringMatching(LOCK),
@@ -789,7 +798,7 @@ describe("the web's category writers go through guarded callables (review round 
   });
 
   it("assign Receipt Lost to an open Transaction, with its entry and the count", async () => {
-    await call(assignReceiptLostCategoryCallable as never, { transactionId: "tx-open", categoryId: "c-lost", reason: " lost ", description: " taxi " });
+    await call(assignReceiptLostCategoryCallable as never, { transactionId: "tx-open", reason: " lost ", description: " taxi " });
 
     expect(await tx("tx-open")).toMatchObject({
       noReceiptCategoryId: "c-lost",
@@ -800,16 +809,6 @@ describe("the web's category writers go through guarded callables (review round 
       isComplete: true,
     });
     expect(await count("c-lost")).toBe(1);
-  });
-
-  it("refuse Receipt Lost with another User's category or another category", async () => {
-    await expect(
-      call(assignReceiptLostCategoryCallable as never, { transactionId: "tx-open", categoryId: "c-foreign", reason: "r", description: "d" })
-    ).rejects.toThrow();
-    await expect(
-      call(assignReceiptLostCategoryCallable as never, { transactionId: "tx-open", categoryId: "c-fees", reason: "r", description: "d" })
-    ).rejects.toThrow();
-    expect((await tx("tx-open")).noReceiptCategoryId).toBeUndefined();
   });
 
   it("remove a category from an open Transaction, in the activity log, and say what it was", async () => {

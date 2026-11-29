@@ -38,12 +38,6 @@ if (hostMatches(ctx.url, "admin.google.com") && ctx.url.includes("billing")) {
     ctx.log("  Expandable " + i + ": \"" + exp.text.slice(0, 40) + "\" expanded=" + exp.expanded);
   });
 
-  // Send debug snapshot
-  ctx.sendDebugLog({
-    type: "google_admin_snapshot",
-    snapshot: snapshot,
-  });
-
   // Strategy: Expand "Documents" section, then click invoice links, then click Download
 
   // 1. Try to expand "Documents" or "PDF" sections if collapsed
@@ -53,25 +47,17 @@ if (hostMatches(ctx.url, "admin.google.com") && ctx.url.includes("billing")) {
   ctx.clickExpandable("pdf");
   ctx.sleep(500);
 
-  // 2. Refresh snapshot after expanding
-  ctx.refreshSnapshot();
-  ctx.sleep(300);
-
-  // 3. Click first few invoice links and try to download
+  // 2. Click first few invoice links and try to download
   var maxInvoices = Math.min(3, invoiceLinks.length);
   for (var i = 0; i < maxInvoices; i++) {
     ctx.log("Clicking invoice link " + i);
     ctx.clickInvoiceLink(i);
     ctx.sleep(800); // Wait for dropdown to appear
 
-    // 4. Look for Download menu item and click it
+    // 3. Look for Download menu item and click it
     ctx.log("Looking for Download menu item...");
     ctx.clickMenuItem("download");
     ctx.sleep(1000); // Wait for download to start
-
-    // Refresh for next iteration
-    ctx.refreshSnapshot();
-    ctx.sleep(300);
   }
 
   // Check for any data-attribute URLs that were pre-collected

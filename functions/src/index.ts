@@ -25,12 +25,26 @@ export { matchCategories } from "./matching/matchCategories";
 export { onCategoryCreate } from "./matching/onCategoryCreate";
 export { onCategoryUpdate } from "./matching/onCategoryUpdate";
 export { onTransactionUpdate } from "./matching/onTransactionUpdate";
-export { assignNoReceiptCategoryCallable as assignNoReceiptCategory } from "./matching/assignNoReceiptCategory";
+// The admin report of suspect learned email domains (#606).
+export { listEmailDomainSuspectsCallable as listEmailDomainSuspects } from "./fileConnections/emailDomainSuspects";
+// Partner email learning's callables (#631).
 export {
+  addEmailDomainToPartnerCallable as addEmailDomainToPartner,
+  removeEmailPatternFromPartnerCallable as removeEmailPatternFromPartner,
+} from "./partners/emailLearningCallables";
+// The No-document Categories module's callables (#629, #630).
+export {
+  assignNoReceiptCategoryCallable as assignNoReceiptCategory,
   assignReceiptLostCategoryCallable as assignReceiptLostCategory,
   migrateNoReceiptCategoryRefsCallable as migrateNoReceiptCategoryRefs,
   removeNoReceiptCategoryCallable as removeNoReceiptCategory,
-} from "./matching/noReceiptCategoryWriters";
+  removePartnerFromNoReceiptCategoryCallable as removePartnerFromNoReceiptCategory,
+  retriggerNoReceiptCategoriesCallable as retriggerNoReceiptCategories,
+  seedNoReceiptCategoriesCallable as seedNoReceiptCategories,
+  setNoReceiptCategoryForTransactionsCallable as setNoReceiptCategoryForTransactions,
+} from "./noReceiptCategories/callables";
+// Stored category lessons a restart left, and their retries (#848)
+export { processCategoryLessons } from "./noReceiptCategories/lessons";
 
 // Export user data update/create triggers (re-calculates file counterparties & syncs identity partners)
 export { onUserDataUpdate, onUserDataCreated } from "./matching/onUserDataUpdate";
@@ -44,6 +58,7 @@ export {
 
 // Export admin functions
 export { generatePromotionCandidates } from "./admin/generatePromotionCandidates";
+export { syncPresetPartnersCallable as syncPresetPartners } from "./admin/syncPresetPartners";
 export { fixIsCompleteFlagCallable as fixIsCompleteFlag } from "./admin/fixIsCompleteFlag";
 export {
   aggregateGlobalInsightsCallable as aggregateGlobalInsights,

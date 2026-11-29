@@ -8,8 +8,9 @@
  * Access levels:
  *   owner   row-scoped: data.userId === auth.uid (queries get the owner
  *           filter INJECTED server-side — the rules trusted the client to
- *           add where("userId","==",uid) on list; we don't)
- *   uidKey  doc id === auth.uid (subscriptions/{uid})
+ *           add where("userId","==",uid) on list; we don't). A read level
+ *           only: see WriteAccess.
+ *   uidKey  doc id === auth.uid (subscriptions/{uid}). A read level only too.
  *   authed  any authenticated user
  *   admin   auth token carries admin: true
  *   none    denied for the client (Cloud-Functions-only in the rules)
@@ -22,11 +23,28 @@
 
 export type Access = "owner" | "uidKey" | "authed" | "admin" | "none";
 
+/**
+ * What a client write may be granted at. Not `owner`: no table is
+ * owner-writable since #631 (the browser reads domain data and the server
+ * writes it, ADR-0016), so the data plane's owner-write path (the userId
+ * stamp on create, ownership of the existing row on update and delete) was
+ * removed with #849. The writes the browser keeps are scoped by their path
+ * (users/{uid}/..., `authed` below it) or by the admin claim, never by a row's
+ * userId. A table that needs owner writes again brings that path back, with
+ * its cross-user tests, in the same change; the data plane refuses a write
+ * that names `owner` (data-plane.test.ts).
+ *
+ * Not `uidKey` either: the data plane's doc-id check keys off the READ level,
+ * so as a write level beside another read level it would check nothing and
+ * let anyone write any id. No table writes at it (subscriptions are read-only).
+ */
+export type WriteAccess = "authed" | "admin" | "none";
+
 export interface CollectionPolicy {
   read: Access;
-  create: Access;
-  update: Access;
-  delete: Access;
+  create: WriteAccess;
+  update: WriteAccess;
+  delete: WriteAccess;
   /**
    * When set, a client update may write only these top-level fields: an
    * update or merge-set naming any other field is refused, and so is a set
@@ -35,19 +53,27 @@ export interface CollectionPolicy {
   updateFields?: readonly string[];
 }
 
-const ownerCrud: CollectionPolicy = { read: "owner", create: "owner", update: "owner", delete: "owner" };
+// No table is owner-writable: the browser reads domain data and the server
+// writes it (ADR-0016). `owner` is a read level only (WriteAccess, #849).
 const ownerReadOnly: CollectionPolicy = { read: "owner", create: "none", update: "none", delete: "none" };
 const adminOnly: CollectionPolicy = { read: "admin", create: "admin", update: "admin", delete: "admin" };
 const denied: CollectionPolicy = { read: "none", create: "none", update: "none", delete: "none" };
 
 export const TOP_LEVEL_POLICIES: Readonly<Record<string, CollectionPolicy>> = {
-  sources: ownerCrud,
+  // Bank Accounts: the routes write through the server (#813) and the browser's last
+  // writer is gone (#634).
+  sources: ownerReadOnly,
   // Read-only since #794: a Transaction in the Closed stretch refuses every change, and only
   // the callables check that. browser-writes.test.ts holds no browser writer remains.
   transactions: ownerReadOnly,
-  files: ownerCrud,
-  partners: ownerCrud,
-  noReceiptCategories: ownerCrud,
+  // Files: every change is a callable; the browser's last writer is gone (#635).
+  files: ownerReadOnly,
+  // Partners: every change is a callable; the last browser writers, a Partner's
+  // email domains and search patterns, went to Partner email learning (#631).
+  partners: ownerReadOnly,
+  // No-document Categories: written only by their module on the server
+  // (functions/src/noReceiptCategories, #629).
+  noReceiptCategories: ownerReadOnly,
   // File Connections are written only by their one writer on the server (#612).
   fileConnections: ownerReadOnly,
 
@@ -167,6 +193,9 @@ export const SUBTREE_POLICIES: Readonly<Record<string, CollectionPolicy>> = {
   passkeys: { read: "authed", create: "none", update: "none", delete: "none" },
   backupCodes: denied,
   system: denied, // learningQueue etc. — server-only
+  // Stored No-document Category lessons (#848): server-only jobs that carry
+  // bank-line text; written with the row, run and deleted by the server.
+  categoryLessons: denied,
 };
 
 /**

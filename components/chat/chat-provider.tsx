@@ -1,5 +1,7 @@
 "use client";
 
+// First: zod must not probe for eval before the chat stream is parsed (#684).
+import "@/lib/zod-jitless";
 import { toDateSafe } from "@/lib/utils";
 import { createContext, useContext, useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
@@ -70,7 +72,8 @@ export function ChatProvider({ children }: ChatProviderProps) {
   } = useWorker();
 
   // Resolve initial state: URL command overrides localStorage fallback.
-  const initialState = useRef(
+  // Read once, on the first render: it only seeds the useState calls below.
+  const [initialState] = useState(() =>
     initialCommand.hasChatParam
       ? {
           isSidebarOpen: initialCommand.isSidebarOpen,
@@ -85,7 +88,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
             sessionId: null as string | null,
           };
         })()
-  ).current;
+  );
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(initialState.isSidebarOpen);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
@@ -450,6 +453,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
   useEffect(() => {
     if (isLoading || queuedMessages.length === 0) return;
     const content = queuedMessages.join("\n\n");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sends the queued messages once the turn is over
     setQueuedMessages([]);
     void sendTurn(content);
   }, [isLoading, queuedMessages, sendTurn]);
@@ -744,6 +748,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
       setSidebarMode("chat");
       setActiveTab("chat");
       if (!isSidebarOpen) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- opens the sidebar for a wand session notification, once per session
         setIsSidebarOpen(true);
       }
       void loadSession(sessionId);
@@ -842,6 +847,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
         hasSessionId: Boolean(currentSessionId),
         messageCount: messages.length,
       });
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- follows the view mode from sidebar, tab and session state, logging each transition
       setChatViewMode(nextMode);
     }
   }, [
@@ -860,6 +866,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
     if (savedWidth) {
       const parsed = parseInt(savedWidth, 10);
       if (!isNaN(parsed) && parsed >= MIN_SIDEBAR_WIDTH && parsed <= MAX_SIDEBAR_WIDTH) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- reads browser-only state after mount, so the server and first client render agree
         setSidebarWidth(parsed);
       }
     }
@@ -876,6 +883,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
 
     if (initialCommand.sessionId) {
       debugChat("url_command_load_session", { sessionId: initialCommand.sessionId });
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time action on arrival, guarded by a ref
       void loadSession(initialCommand.sessionId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -909,6 +917,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
   }, []);
 
   const value: ChatContextValue = useMemo(() => {
+    // eslint-disable-next-line react-hooks/refs -- turn ids are written when a turn is sent or saved, before the messages that recompute this memo; a read-only lookup here
     const runtimeMessages = messages.map((m: any, index: number) => {
         // AI SDK v6 uses 'parts' array - preserve order for chronological rendering
         const orderedParts: Array<{ type: "text"; text: string } | { type: "tool"; toolCall: NonNullable<ChatContextValue["messages"][0]["toolCalls"]>[0] }> = [];

@@ -1271,6 +1271,20 @@
         "rejected": "rejected {ids}"
       }
     },
+    "presets": {
+      "apply": "Apply preset list",
+      "applying": "Applying…",
+      "applyHint": "Writes the current list onto the stored presets. Aliases, patterns, IBANs, addresses and ids an admin or a promotion added stay. A VAT id, website or country that differs from the list stays and is listed as a conflict. On the first run, entries that now belong to another preset, or that the list dropped everywhere, are removed. Transactions already assigned keep their Partner. A list pattern an admin changed is replaced by the list's, and a list alias an admin deleted comes back.",
+      "fields": {"vatId": "VAT id", "website": "website", "country": "country"},
+      "listEmpty": "none",
+      "created": "Added: {names}",
+      "updated": "Updated: {names}",
+      "notInList": "Not in the list, left as they are: {names}",
+      "conflicts": "Kept, differs from the list:",
+      "conflict": "{preset}: {field} {stored} (list: {list})",
+      "applied": "{updated} updated, {created} added, {unchanged} unchanged",
+      "failed": "Could not apply the preset list"
+    },
     "chatTraces": {
       "navLabel": "Chat traces",
       "title": "Chat traces",

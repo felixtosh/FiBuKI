@@ -1271,6 +1271,20 @@
         "rejected": "abgelehnt {ids}"
       }
     },
+    "presets": {
+      "apply": "Preset-Liste anwenden",
+      "applying": "Wird angewendet…",
+      "applyHint": "Schreibt die aktuelle Liste in die gespeicherten Presets. Aliasse, Muster, IBANs, Adressen und Kennungen, die ein Admin oder eine Übernahme ergänzt hat, bleiben. Eine UID, Website oder ein Land, die von der Liste abweichen, bleiben und werden als Konflikt angezeigt. Beim ersten Lauf werden Einträge entfernt, die jetzt zu einem anderen Preset gehören oder die die Liste überall gestrichen hat. Bereits zugeordnete Transaktionen behalten ihren Partner. Ein von einem Admin geändertes Muster der Liste wird durch das der Liste ersetzt, und ein gelöschter Alias der Liste kommt zurück.",
+      "fields": {"vatId": "UID", "website": "Website", "country": "Land"},
+      "listEmpty": "keine",
+      "created": "Hinzugefügt: {names}",
+      "updated": "Aktualisiert: {names}",
+      "notInList": "Nicht in der Liste, unverändert: {names}",
+      "conflicts": "Behalten, weicht von der Liste ab:",
+      "conflict": "{preset}: {field} {stored} (Liste: {list})",
+      "applied": "{updated} aktualisiert, {created} hinzugefügt, {unchanged} unverändert",
+      "failed": "Die Preset-Liste konnte nicht angewendet werden"
+    },
     "chatTraces": {
       "navLabel": "Chat-Verläufe",
       "title": "Chat-Verläufe",

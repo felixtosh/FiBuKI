@@ -36,7 +36,12 @@ import { ecbCrossRate, type EcbRateTable } from "../fx/ecbRates";
 import { isSameCurrency } from "../fx/fxPlausibility";
 import { toDateSafe } from "../utils/toDateSafe";
 import { automationScope } from "../fiscalYears/settings";
-import { connectFiles, writeConnectionScores, type ConnectionScore } from "../fileConnections/writer";
+import {
+  FILE_ALREADY_CONNECTED_MESSAGE,
+  connectFiles,
+  writeConnectionScores,
+  type ConnectionScore,
+} from "../fileConnections/writer";
 import { deriveDocumentationState } from "../documents/documentationState";
 import { REMAINDER_CLOSE_TOLERANCE, deriveCoverage, filePaymentTotal, isRemainderClosed } from "./coverage";
 import { readDismissedTransactionIds } from "./dismissedTransactions";
@@ -1092,6 +1097,11 @@ export interface AutoConnectRefusal {
    * (#803, ADR-0018), which other auto-connecting surfaces read too.
    */
   outsideOpen?: true;
+  /**
+   * Set when the File already holds a File Connection to another Transaction
+   * (#841), which the trigger reads before it queues a worker.
+   */
+  connected?: true;
 }
 
 /**
@@ -1109,7 +1119,9 @@ export interface AutoConnectRefusal {
  * undocumented Transaction wanting the File as much. Equal instalment picks
  * compete per printed due date (#716): of those dated against the same one,
  * the nearest wins; those against different ones each connect, unless
- * together they pay more than the File's total.
+ * together they pay more than the File's total. A File that already holds a
+ * File Connection takes only those instalments and a paired Transaction
+ * (#841).
  */
 export async function selectAutoConnects(
   db: Db,
@@ -1245,6 +1257,26 @@ export async function selectAutoConnects(
       instalment: true,
     });
   }
+  // #841: a File that already holds a File Connection takes no further
+  // Transaction from its own side either, as #669 holds it on the surfaces
+  // that start from a Transaction: one receipt does not become two payments.
+  // A further instalment on printed evidence (#615) and the charge its
+  // Receipt Link's other File is on (#571) still connect. Judged after the
+  // tie, so the evidence the tie rule reads is the same as before.
+  const alreadyConnected = Array.isArray(file.data.transactionIds) && file.data.transactionIds.length > 0;
+  const unheld: AutoConnectPick[] = [];
+  for (const pick of kept.filter((p) => !overTotal.includes(p))) {
+    if (!alreadyConnected || pick.autoConnectReason === "instalment" || pick.autoConnectReason === "paired") {
+      unheld.push(pick);
+      continue;
+    }
+    refusals.push({
+      transactionId: pick.match.transactionId,
+      confidence: pick.match.confidence,
+      reason: "the File is already connected to another Transaction",
+      connected: true,
+    });
+  }
   // #803: no auto-connect for a File or a Transaction dated outside the open
   // stretch. Judged last, so a closed Transaction still counts in the rules
   // above (a tie with one stays a tie): it is the same evidence, it only
@@ -1252,7 +1284,7 @@ export async function selectAutoConnects(
   const scope = automationScope(db, userId);
   const fileOpen = await scope.actsOnFile(file.data);
   const open: AutoConnectPick[] = [];
-  for (const pick of kept.filter((p) => !overTotal.includes(p))) {
+  for (const pick of unheld) {
     if (fileOpen && (await scope.acts(pick.match.preview.date))) {
       open.push(pick);
       continue;
@@ -1485,15 +1517,18 @@ async function receiptPairPartnerIds(
 /**
  * Connect the picks through the File Connection writer (#612): automated
  * origin, so a rejected or over-quota pair is refused there too and only the
- * email domain is learned. Returns the picks that connected.
+ * email domain is learned. A File another run connected since it was read is
+ * refused there as well, in the same Firestore transaction as the write
+ * (#841). Returns the picks that connected, and those refused for that
+ * reason (`heldConnected`), which a caller holds like a refusal of its own.
  */
 export async function autoConnect(
   db: Db,
   userId: string,
   fileId: string,
   picks: AutoConnectPick[]
-): Promise<AutoConnectPick[]> {
-  if (picks.length === 0) return [];
+): Promise<{ connected: AutoConnectPick[]; heldConnected: AutoConnectPick[] }> {
+  if (picks.length === 0) return { connected: [], heldConnected: [] };
   const outcomes = await connectFiles(
     db,
     userId,
@@ -1505,9 +1540,15 @@ export async function autoConnect(
       scoreBreakdown: match.breakdown,
       ...(autoConnectReason ? { autoConnectReason } : {}),
     })),
-    { origin: "auto" }
+    { origin: "auto", onlyUnconnectedFile: true }
   );
-  return picks.filter((_, i) => outcomes[i].status === "connected");
+  return {
+    connected: picks.filter((_, i) => outcomes[i].status === "connected"),
+    heldConnected: picks.filter((_, i) => {
+      const o = outcomes[i];
+      return o.status === "refused" && o.message === FILE_ALREADY_CONNECTED_MESSAGE;
+    }),
+  };
 }
 
 // ============================================================================

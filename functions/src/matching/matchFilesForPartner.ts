@@ -15,7 +15,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { MODELS } from "../utils/models";
-import { connectFiles } from "../fileConnections/writer";
+import { FILE_ALREADY_CONNECTED_MESSAGE, connectFiles } from "../fileConnections/writer";
 import {
   autoConnectJudgements,
   fileDateRangesFor,
@@ -404,7 +404,8 @@ export async function matchFilesForPartnerInternal(
       // #615: one payment of several of the File, findable as its own class.
       ...(isOutstandingMatch(match) ? { autoConnectReason: "instalment" as const } : {}),
     })),
-    { origin: "auto" }
+    // #841: a File another run connected since it was read stays where it is.
+    { origin: "auto", onlyUnconnectedFile: true }
   );
   scoreOutcomes.forEach((outcome, i) => {
     if (outcome.status === "connected") {
@@ -414,10 +415,13 @@ export async function matchFilesForPartnerInternal(
       usedTransactions.delete(chosen[i].transactionId);
     }
   });
-  // A File stays taken while any of its chosen pairs connected.
+  // A File stays taken while any of its chosen pairs connected. One another
+  // run connected first (#841) is taken too: the AI pass would only ask the
+  // model about a File the writer then refuses.
   usedFiles.clear();
   scoreOutcomes.forEach((outcome, i) => {
-    if (outcome.status !== "refused") usedFiles.add(chosen[i].fileId);
+    const connectedElsewhere = outcome.status === "refused" && outcome.message === FILE_ALREADY_CONNECTED_MESSAGE;
+    if (outcome.status !== "refused" || connectedElsewhere) usedFiles.add(chosen[i].fileId);
   });
 
   console.log(
@@ -468,7 +472,7 @@ export async function matchFilesForPartnerInternal(
             matchConfidence: CONFIG.AI_MATCH_CONFIDENCE,
             aiReasoning: match.reasoning,
           })),
-          { origin: "ai" }
+          { origin: "ai", onlyUnconnectedFile: true }
         );
         const aiConnected = aiOutcomes.filter((o) => o.status === "connected").length;
         autoMatched += aiConnected;

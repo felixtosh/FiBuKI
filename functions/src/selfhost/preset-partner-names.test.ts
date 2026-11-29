@@ -10,40 +10,10 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { PRESET_PARTNERS } from "../../../lib/data/preset-partners";
+import { PRESET_PARTNERS, ALLOWED_PATTERN_MATCHES } from "../../../lib/data/preset-partners";
 import { GLOBAL_PARTNER_PATTERNS } from "../admin/migrateGlobalPartnerPatterns";
 import { globMatch } from "../utils/pattern-utils";
 import { matchTransaction, shouldAutoApply, type PartnerData } from "../utils/partner-matcher";
-
-/**
- * A pattern that may match another preset's name or alias, each with its
- * reason. An entry nothing needs any more fails the test below: delete it.
- */
-const ALLOWED_PATTERN_MATCHES: Array<{ pattern: string; owner: string; matches: string; reason: string }> = [
-  // Product buckets beside their parent. Whether they are issuers of their
-  // own is not ruled (#551 triage), so the parent's pattern keeps them, as before.
-  ...["Apple Services", "Apple Music"].map((matches) => ({
-    pattern: "*apple*",
-    owner: "Apple Inc.",
-    matches,
-    reason: "no issuer ruling yet (#551 triage)",
-  })),
-  { pattern: "*icloud*", owner: "Apple Inc.", matches: "iCloud", reason: "no issuer ruling yet (#551 triage)" },
-  ...["Google Services", "Google One", "Google Workspace"].map((matches) => ({
-    pattern: "*google*",
-    owner: "Alphabet Inc.",
-    matches,
-    reason: "no issuer ruling yet (#551 triage)",
-  })),
-  {
-    pattern: "*twilio*",
-    owner: "Twilio Inc.",
-    matches: "Twilio SendGrid",
-    reason:
-      "SendGrid is sold under the name Twilio SendGrid; which of the two issues its invoices is not settled " +
-      "(#551 names no evidence for it). The pattern is only in the migration's list, never in the presets.",
-  },
-];
 
 const key = (text: string) => text.trim().toLowerCase();
 

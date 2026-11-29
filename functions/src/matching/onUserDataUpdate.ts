@@ -51,7 +51,7 @@ import {
 import { factChangeActivity } from "../fileFacts/applyFactChange";
 import { logActivity } from "../utils/activity";
 import { automationScope } from "../fiscalYears/settings";
-import { linkIdentityPartners, type IdentityPartnerLinks } from "../identity/identity";
+import { holdsIdentity, linkIdentityPartners, type IdentityPartnerLinks } from "../identity/identity";
 
 const db = getFirestore();
 
@@ -532,6 +532,15 @@ export const onUserDataUpdate = onDocumentUpdated(
 
     if (!beforeData || !afterData) {
       console.log(`[onUserDataUpdate] No data for user ${userId}`);
+      return;
+    }
+
+    // The account import's wipe leaves the document without any identity field
+    // (a save always writes some): that is no identity yet, not one the User
+    // emptied. Acting on it would delete the company Partners the import just
+    // restored under the same ids, and sweep the Files against nothing (#840).
+    if (!holdsIdentity(afterData)) {
+      console.log(`[onUserDataUpdate] No identity in the document for user ${userId}`);
       return;
     }
 

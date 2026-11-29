@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import { useState, useMemo, forwardRef } from "react";
+import { useTranslations } from "next-intl";
+import type { SyncPresetPartnersResponse } from "@/functions/src/admin/syncPresetPartnersTypes";
 import { GlobalPartner, PromotionCandidate } from "@/types/partner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +52,12 @@ interface AdminPartnersTableProps {
   presetPartnersEnabled?: boolean;
   presetPartnersLoading?: boolean;
   onTogglePresetPartners?: (enable: boolean) => Promise<{ enabled: boolean; count: number }>;
+  /** Apply the current preset list to the stored presets (#836); shown while presets are enabled. */
+  onSyncPresetPartners?: SyncPresets;
+}
+
+interface SyncPresets {
+  (): Promise<SyncPresetPartnersResponse>;
 }
 
 export interface AdminPartnersTableHandle {
@@ -74,11 +82,18 @@ function AdminPartnersTableInner(
     presetPartnersEnabled,
     presetPartnersLoading,
     onTogglePresetPartners,
+    onSyncPresetPartners,
   }: AdminPartnersTableProps,
   ref: React.ForwardedRef<AdminPartnersTableHandle>
 ) {
+  const t = useTranslations("admin.presets");
   const [isGenerating, setIsGenerating] = useState(false);
   const tableRef = React.useRef<DataTableHandle>(null);
+  // The Apply button's own state: the toggle's loading flag is not shared with it.
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncResult, setSyncResult] = useState(NO_SYNC_RESULT);
+  /** Set when the last run failed, or "". */
+  const [syncError, setSyncError] = useState("");
 
   // Forward ref
   React.useImperativeHandle(ref, () => ({
@@ -90,6 +105,21 @@ function AdminPartnersTableInner(
   const handleTogglePresetPartners = async () => {
     if (!onTogglePresetPartners) return;
     await onTogglePresetPartners(!presetPartnersEnabled);
+  };
+
+  const handleSyncPresetPartners = async () => {
+    if (!onSyncPresetPartners) return;
+    setIsSyncing(true);
+    setSyncResult(NO_SYNC_RESULT);
+    setSyncError("");
+    try {
+      setSyncResult(await onSyncPresetPartners());
+    } catch (error) {
+      console.error("Failed to apply the preset list:", error);
+      setSyncError(t("failed"));
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   const handleGenerateCandidates = async () => {
@@ -287,6 +317,23 @@ function AdminPartnersTableInner(
             </Button>
           )}
 
+          {syncError ? (
+            <span className="text-xs text-destructive">{syncError}</span>
+          ) : null}
+
+          {onSyncPresetPartners && presetPartnersEnabled ? (
+            <Button
+              onClick={handleSyncPresetPartners}
+              size="sm"
+              variant="outline"
+              disabled={isSyncing || presetPartnersLoading}
+              title={t("applyHint")}
+            >
+              <RefreshCw className={cn("h-4 w-4 mr-2", isSyncing && "animate-spin")} />
+              {isSyncing ? t("applying") : t("apply")}
+            </Button>
+          ) : null}
+
           {onTogglePresetPartners && (
             <Button
               onClick={handleTogglePresetPartners}
@@ -309,6 +356,35 @@ function AdminPartnersTableInner(
           </Button>
         </div>
 
+        {syncResult ? (
+          <div className="space-y-1 border-b px-4 py-2 text-xs text-muted-foreground">
+            <div>
+              {t("applied", { updated: syncResult.updated, created: syncResult.created, unchanged: syncResult.unchanged })}
+            </div>
+            {syncResult.createdNames.length > 0 ? (
+              <div>{t("created", { names: syncResult.createdNames.join(", ") })}</div>
+            ) : null}
+            {syncResult.updatedNames.length > 0 ? (
+              <div>{t("updated", { names: syncResult.updatedNames.join(", ") })}</div>
+            ) : null}
+            {syncResult.notInListNames.length > 0 ? (
+              <div>{t("notInList", { names: syncResult.notInListNames.join(", ") })}</div>
+            ) : null}
+            {syncResult.conflicts.length > 0 ? (
+              <div>
+                <div>{t("conflicts")}</div>
+                <ul className="list-disc pl-4">
+                  {syncResult.conflicts.map((c) => (
+                    <li key={`${c.preset}-${c.field}`}>
+                      {t("conflict", { preset: c.preset, field: t(`fields.${c.field}`), stored: c.stored, list: c.list ?? t("listEmpty") })}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         {/* Table */}
         <div className="flex-1 flex flex-col overflow-hidden">
           <ResizableDataTable
@@ -329,3 +405,6 @@ function AdminPartnersTableInner(
 }
 
 export const AdminPartnersTable = forwardRef(AdminPartnersTableInner);
+
+/** No preset-list run yet in this view. */
+const NO_SYNC_RESULT: SyncPresetPartnersResponse | null = null;

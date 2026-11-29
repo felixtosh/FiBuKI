@@ -1,10 +1,13 @@
 /**
- * Deleting Transactions together: every Transaction of a Bank Account (the
+ * Deleting Transactions: every Transaction of a Bank Account (the
  * `deleteTransactionsBySource` callable, a bank sync whose start year changed
- * (#810), and deleting the Bank Account itself, sources/deleteSource.ts), or
- * every Transaction of one Import (imports/deleteImportRecord.ts). Individual
- * Transactions are never deleted (accounting integrity). All four run
- * `deleteTransactionDocs`, so they leave the same state behind (#825).
+ * (#810), and deleting the Bank Account itself, sources/deleteSource.ts),
+ * every Transaction of one Import (imports/deleteImportRecord.ts), the
+ * orphans of a deleted Bank Account (banking/orphanTransactions.ts), or one
+ * Cash Payment the User added by hand (transactions/cashPayment.ts,
+ * ADR-0017). No other single Transaction is ever deleted (accounting
+ * integrity). All six run `deleteTransactionDocs`, so they leave the same
+ * state behind (#825, #839).
  *
  * - Refused whole when one of them is dated in the Closed stretch (#794).
  * - Every File comes off them first, through the File Connection writer
@@ -24,6 +27,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { detachTransactions, type DetachTransactionsOptions } from "../fileConnections/writer";
 import { assertNotClosed } from "../fiscalYears/fiscalYears";
 import { toDateSafe } from "../utils/toDateSafe";
+import { uncountDeletedTransactions } from "../noReceiptCategories/categories";
 import { deleteTransactionLeftovers } from "./deleteTransactionLeftovers";
 
 type Db = FirebaseFirestore.Firestore;
@@ -92,26 +96,12 @@ export async function lowerTransactionCount(db: Db, userId: string, deleted: Dat
   });
 }
 
-/** How many of these Transactions hold each of the User's own No-document Categories. */
-async function categoryHolders(db: Db, userId: string, rows: Data[]): Promise<Map<string, number>> {
-  const held = new Map<string, number>();
-  for (const row of rows) {
-    const id = row.noReceiptCategoryId;
-    if (typeof id === "string" && id && !id.includes("/")) held.set(id, (held.get(id) ?? 0) + 1);
-  }
-  if (held.size === 0) return held;
-  // A Category that is gone, or not this User's, has no count to lower.
-  const snaps = await db.getAll(...[...held.keys()].map((id) => db.collection("noReceiptCategories").doc(id)));
-  for (const snap of snaps) {
-    if (!snap.exists || snap.data()?.userId !== userId) held.delete(snap.id);
-  }
-  return held;
-}
-
 export interface DeletedSourceTransactions {
   deleted: number;
   /** How many of them the quota's month counted, and gave back. */
   countedTowardQuota: number;
+  /** How many Files were taken off them. */
+  filesUpdated: number;
 }
 
 /**
@@ -159,7 +149,7 @@ export async function deleteTransactionDocs(
   detach: DetachTransactionsOptions = {},
   { leftovers = true }: DeleteTransactionDocsOptions = {}
 ): Promise<DeletedSourceTransactions> {
-  if (docs.length === 0) return { deleted: 0, countedTowardQuota: 0 };
+  if (docs.length === 0) return { deleted: 0, countedTowardQuota: 0, filesUpdated: 0 };
 
   // Filed years keep their evidence (#794): refused whole, before anything is taken apart.
   await assertNotClosed(
@@ -171,30 +161,27 @@ export async function deleteTransactionDocs(
 
   let deleted = 0;
   let countedTowardQuota = 0;
+  let filesUpdated = 0;
   for (let i = 0; i < docs.length; i += BATCH_SIZE) {
     const chunk = docs.slice(i, i + BATCH_SIZE);
     const rows = chunk.map((d) => d.data());
-    const holders = await categoryHolders(db, userId, rows);
 
     // Take every File off these Transactions first, through the File
     // Connection writer (#612), so no File keeps listing a deleted one.
-    await detachTransactions(
+    const detached = await detachTransactions(
       db,
       userId,
       chunk.map((d) => ({ id: d.id, data: d.data() })),
       detach
     );
+    filesUpdated += detached.filesUpdated;
 
     // The rows and the counts that held them go in one batch: a count never
     // disagrees with the Transactions still stored.
     const batch = db.batch();
     for (const docSnap of chunk) batch.delete(docSnap.ref);
-    for (const [categoryId, count] of holders) {
-      batch.update(db.collection("noReceiptCategories").doc(categoryId), {
-        transactionCount: FieldValue.increment(-count),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    }
+    // The counts are the No-document Categories module's to write (#630).
+    await uncountDeletedTransactions(db, userId, batch, rows);
     await batch.commit();
     deleted += chunk.length;
     countedTowardQuota += await lowerTransactionCount(db, userId, rows);
@@ -202,5 +189,5 @@ export async function deleteTransactionDocs(
     if (leftovers) await deleteTransactionLeftovers(db, chunk.map((d) => d.id));
   }
 
-  return { deleted, countedTowardQuota };
+  return { deleted, countedTowardQuota, filesUpdated };
 }

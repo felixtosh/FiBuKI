@@ -50,6 +50,7 @@ export function useBmdExports() {
   // Real-time listener for exports
   useEffect(() => {
     if (!userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: with nothing to subscribe to, it clears its state instead
       setExports([]);
       setLoading(false);
       return;
