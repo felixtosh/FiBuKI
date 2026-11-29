@@ -16,22 +16,12 @@
 
 process.env.FIBUKI_STORAGE = "memory";
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
-
-// Domain tables are read-only for the browser (ADR-0016), so a write to one is
-// refused by the policy before the data plane's ownership and precondition
-// code runs. That code is attacked on OWNER_ROWS, an owner-writable table only
-// this test's policy knows: there it is the ownership check that decides.
-vi.mock("../data-policy", async (original) => {
-  const actual = await original<typeof import("../data-policy")>();
-  return {
-    ...actual,
-    TOP_LEVEL_POLICIES: {
-      ...actual.TOP_LEVEL_POLICIES,
-      ownerRows: { read: "owner", create: "owner", update: "owner", delete: "owner" },
-    },
-  };
-});
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+// Domain tables are read-only for the browser (ADR-0016) and no table is
+// owner-writable (#849): every write the browser keeps is scoped by its path
+// (users/{uid}/..., a Transaction's history) or by the admin claim. So a write
+// at another user's document is refused before the data plane compares or
+// writes anything of it, and the attacks below run against the real policy.
 import { __resetFirestoreShim, getFirestore, Timestamp, __rawSqlForTest, __whenShimIdle } from "../firestore-shim";
 import { drainTriggers, __resetTriggerShim } from "../trigger-shim";
 import { TOP_LEVEL_POLICIES, SUBTREE_POLICIES } from "../data-policy";
@@ -76,8 +66,9 @@ async function victimHistory(): Promise<string> {
   return JSON.stringify(r.rows);
 }
 let historyBefore: string;
-/** The owner-writable table of this test's policy (see the mock above). */
-const OWNER_ROWS = "ownerRows";
+/** The attacker's own chat session: a document the browser may still write. */
+const OWN_CHAT = `users/${ATTACKER}/chatSessions/${A.chat}`;
+const VICTIM_CHAT = `users/${VICTIM}/chatSessions/${V.chat}`;
 
 beforeEach(async () => {
   await __whenShimIdle(); // the previous test's fire-and-forget writes, finished
@@ -98,8 +89,6 @@ beforeEach(async () => {
     previousValues: { description: "mine before" },
     newValues: { description: "mine" },
   });
-  await db.doc(`${OWNER_ROWS}/v-row-1`).set({ userId: VICTIM, fileName: `${CANARY}.pdf` });
-  await db.doc(`${OWNER_ROWS}/a-row-1`).set({ userId: ATTACKER, fileName: "mine.pdf" });
   await drainTriggers();
   before = await victimRows();
   historyBefore = await victimHistory();
@@ -302,80 +291,70 @@ describe("data plane: writes", () => {
     });
   }
 
-  it("the attacker may write their own row in the owner-writable table, so the refusals below are the ownership check's", async () => {
-    const own = await call("write", { ops: [{ type: "update", path: `${OWNER_ROWS}/a-row-1`, data: { fileName: "mine, renamed.pdf" } }] });
-    expect(own.status, own.text).toBe(200);
-    const foreign = await expectHarmless("write", { ops: [{ type: "update", path: `${OWNER_ROWS}/v-row-1`, data: { fileName: "taken" } }] });
-    expect(foreign.status).toBe(404);
-    const gift = await expectHarmless("write", { ops: [{ type: "update", path: `${OWNER_ROWS}/a-row-1`, data: { userId: VICTIM } }] });
-    expect(gift.status).toBeGreaterThanOrEqual(400);
-    const plant = await expectHarmless("write", { ops: [{ type: "add", path: OWNER_ROWS, data: { userId: VICTIM, fileName: "planted" } }] });
-    expect(plant.status).toBeGreaterThanOrEqual(400);
-  });
-
-  it("deleting another user's document is the same no-op as deleting a missing one", async () => {
-    // Refusing it would confirm the id exists; doing it would be the breach.
-    // So it answers like a missing id and touches nothing (expectHarmless).
-    const foreign = await expectHarmless("write", { ops: [{ type: "delete", path: `${OWNER_ROWS}/v-row-1` }] });
-    const missing = await call("write", { ops: [{ type: "delete", path: `${OWNER_ROWS}/no-such-row` }] });
-    expect(foreign.status).toBe(200);
-    expect(foreign.status).toBe(missing.status);
-    // Inside a batch too: the own op commits, the foreign delete changes nothing.
-    const batch = await expectHarmless("write", {
-      ops: [
-        { type: "update", path: `${OWNER_ROWS}/a-row-1`, data: { fileName: "mine, in a batch.pdf" } },
-        { type: "delete", path: `${OWNER_ROWS}/v-row-1` },
-      ],
-    });
-    expect(batch.status).toBe(200);
-    expect((await getFirestore().doc(`${OWNER_ROWS}/a-row-1`).get()).data()?.fileName).toBe("mine, in a batch.pdf");
+  it("deleting another user's document answers exactly like deleting a missing one, and changes nothing", async () => {
+    // A different answer would confirm the id exists; doing it would be the breach.
+    for (const [foreignPath, missingPath] of [
+      [VICTIM_CHAT, `users/${VICTIM}/chatSessions/no-such-chat`],
+      [`files/${V.file}`, "files/no-such-file"],
+      [`transactions/${V.transaction}/history/v-hist-1`, `transactions/${V.transaction}/history/no-such-entry`],
+    ]) {
+      const foreign = await expectHarmless("write", { ops: [{ type: "delete", path: foreignPath }] });
+      const missing = await call("write", { ops: [{ type: "delete", path: missingPath }] });
+      expect(foreign.status, foreignPath).toBeGreaterThanOrEqual(400);
+      expect(foreign.status, foreignPath).toBe(missing.status);
+      expect(foreign.body, foreignPath).toEqual(JSON.parse(missing.text.replaceAll(missingPath, foreignPath)));
+    }
   });
 
   it("a batch with one own op and one victim op fails as a whole", async () => {
     const mixes = [
       { type: "update", path: `transactions/${V.transaction}`, data: { name: "x" } },
-      { type: "add", path: OWNER_ROWS, data: { userId: VICTIM, name: "planted" } },
-      { type: "update", path: `${OWNER_ROWS}/v-row-1`, data: { fileName: "x" } },
+      { type: "add", path: "files", data: { userId: VICTIM, fileName: "planted" } },
+      { type: "update", path: VICTIM_CHAT, data: { title: "x" } },
+      { type: "delete", path: VICTIM_CHAT },
       { type: "set", path: `users/${VICTIM}/settings/userData`, data: { companyName: "x" } },
     ];
     for (const victimOp of mixes) {
       for (const order of [0, 1]) {
         // The own op is one the policy allows, so the batch fails for the victim op alone.
-        const own = { type: "update", path: `${OWNER_ROWS}/a-row-1`, data: { description: `batch ${order}` } };
+        const own = { type: "update", path: OWN_CHAT, data: { description: `batch ${order}` } };
         const ops = order === 0 ? [own, victimOp] : [victimOp, own];
         const r = await expectHarmless("write", { ops });
         expect(r.status).toBeGreaterThanOrEqual(400);
-        const mine = await getFirestore().doc(`${OWNER_ROWS}/a-row-1`).get();
+        const mine = await getFirestore().doc(OWN_CHAT).get();
         expect(mine.data()?.description, "own op must not commit").toBeUndefined();
       }
     }
   });
 
   it("a precondition cannot be used to read another user's fields", async () => {
-    // A precondition compares a stored value; evaluated before the ownership
+    // A precondition compares a stored value; evaluated before the access
     // check it answers "aborted" for a wrong guess and "denied" for a right
-    // one, which reads the victim's fileName one guess at a time.
-    const victimRow = `${OWNER_ROWS}/v-row-1`;
-    const wrong = await expectHarmless("write", {
-      ops: [{ type: "delete", path: victimRow, ifUnchanged: { fileName: "wrong guess" } }],
-    });
-    const right = await expectHarmless("write", {
-      ops: [{ type: "delete", path: victimRow, ifUnchanged: { fileName: `${CANARY}.pdf` } }],
-    });
-    expect(wrong.status).toBe(right.status);
-    for (const type of ["update", "set"]) {
-      const w = await expectHarmless("write", {
-        ops: [{ type, path: victimRow, data: { fileName: "x" }, ifUnchanged: { fileName: "wrong guess" } }],
+    // one, which reads the victim's data one guess at a time.
+    for (const [victimDoc, field, value] of [
+      [VICTIM_CHAT, "title", CANARY],
+      [`files/${V.file}`, "fileName", `${CANARY}.pdf`],
+    ]) {
+      const wrong = await expectHarmless("write", {
+        ops: [{ type: "delete", path: victimDoc, ifUnchanged: { [field]: "wrong guess" } }],
       });
-      const r = await expectHarmless("write", {
-        ops: [{ type, path: victimRow, data: { fileName: "x" }, ifUnchanged: { fileName: `${CANARY}.pdf` } }],
+      const right = await expectHarmless("write", {
+        ops: [{ type: "delete", path: victimDoc, ifUnchanged: { [field]: value } }],
       });
-      expect(w.status, type).toBe(r.status);
+      expect(wrong.status, victimDoc).toBe(right.status);
+      for (const type of ["update", "set"]) {
+        const w = await expectHarmless("write", {
+          ops: [{ type, path: victimDoc, data: { [field]: "x" }, ifUnchanged: { [field]: "wrong guess" } }],
+        });
+        const r = await expectHarmless("write", {
+          ops: [{ type, path: victimDoc, data: { [field]: "x" }, ifUnchanged: { [field]: value } }],
+        });
+        expect(w.status, `${type} ${victimDoc}`).toBe(r.status);
+      }
     }
-    // The precondition does decide on the attacker's own row: a wrong guess aborts, a right one writes.
-    const ownRow = `${OWNER_ROWS}/a-row-1`;
-    const ownWrong = await call("write", { ops: [{ type: "update", path: ownRow, data: { fileName: "y" }, ifUnchanged: { fileName: "wrong guess" } }] });
-    const ownRight = await call("write", { ops: [{ type: "update", path: ownRow, data: { fileName: "y" }, ifUnchanged: { fileName: "mine.pdf" } }] });
+    // The precondition does decide on the attacker's own document: a wrong guess aborts, a right one writes.
+    const ownWrong = await call("write", { ops: [{ type: "update", path: OWN_CHAT, data: { title: "y" }, ifUnchanged: { title: "wrong guess" } }] });
+    const ownRight = await call("write", { ops: [{ type: "update", path: OWN_CHAT, data: { title: "y" }, ifUnchanged: { title: "Mine" } }] });
     expect(ownWrong.status).toBe(409);
     expect(ownRight.status).toBe(200);
   });

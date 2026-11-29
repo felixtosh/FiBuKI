@@ -13,17 +13,20 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 
-// No domain table is writable by the browser any more (ADR-0016), so the write
-// mechanics the data plane still has for an owner-scoped table (the userId
-// stamp, ownership on the existing row, sentinels, merge, batches) run on a
-// table only this test's policy knows. data-policy.test.ts holds the real policy.
+// `owner` is a read level only (#849): no table is owner-writable (ADR-0016),
+// so the data plane has no write path for it. This table names it for every
+// write anyway, as a cast or a plain-JS edit could, so the test can show the
+// data plane refuses such a write instead of letting it through unchecked.
+// The write mechanics (sentinels, merge, batches, preconditions) run on the
+// chat sessions, which the browser still writes. data-policy.test.ts holds the
+// real policy.
 vi.mock("./data-policy", async (original) => {
   const actual = await original<typeof import("./data-policy")>();
   return {
     ...actual,
     TOP_LEVEL_POLICIES: {
       ...actual.TOP_LEVEL_POLICIES,
-      ownerRows: { read: "owner", create: "owner", update: "owner", delete: "owner" },
+      strayOwnerRows: { read: "owner", create: "owner", update: "owner", delete: "owner" },
     },
   };
 });
@@ -36,6 +39,8 @@ const USER = "stefan-test";
 const OTHER = "someone-else";
 const GOOD_TOKEN = "tok-stefan";
 const ADMIN_TOKEN = "tok-admin";
+/** The User's own chat sessions: a table the browser still writes (ADR-0016). */
+const CHATS = `users/${USER}/chatSessions`;
 
 let server: TestServer;
 let base: string;
@@ -209,16 +214,15 @@ describe("data plane: get", () => {
 describe("data plane: write", () => {
   it("add: stamps a new id, decodes sentinels, fires the trigger bus", async () => {
     const fired: string[] = [];
-    onDocumentCreated({ document: "ownerRows/{id}" }, async (e) => {
+    onDocumentCreated({ document: "users/{uid}/chatSessions/{id}" }, async (e) => {
       fired.push(e.params.id);
     });
 
     const r = await call("write", {
       ops: [{
         type: "add",
-        path: "ownerRows",
+        path: CHATS,
         data: {
-          userId: USER,
           name: "Hetzner",
           createdAt: { __sv: "serverTimestamp" },
           tags: { __sv: "arrayUnion", v: ["hosting"] },
@@ -231,33 +235,42 @@ describe("data plane: write", () => {
     await drainTriggers();
     expect(fired).toEqual([id]);
 
-    const doc = (await db.collection("ownerRows").doc(id).get()).data()!;
+    const doc = (await db.collection(CHATS).doc(id).get()).data()!;
     expect(doc.name).toBe("Hetzner");
     expect(doc.createdAt).toBeInstanceOf(Timestamp);
     expect(doc.tags).toEqual(["hosting"]);
   });
 
-  it("add: rejects foreign or missing userId on owner collections", async () => {
-    const foreign = await call("write", {
-      ops: [{ type: "add", path: "ownerRows", data: { userId: OTHER, name: "X" } }],
-    });
-    expect(foreign.status).toBe(403);
-    const missing = await call("write", {
-      ops: [{ type: "add", path: "ownerRows", data: { name: "X" } }],
-    });
-    expect(missing.status).toBe(403);
+  it("owner is a read level only: a write a policy grants as owner is refused, own row included (#849)", async () => {
+    await db.collection("strayOwnerRows").doc("r-1").set({ userId: USER, name: "mine" });
+    await drainTriggers();
+    // The read side of owner is untouched.
+    expect((await call("get", { path: "strayOwnerRows/r-1" })).body).toMatchObject({ exists: true, data: { name: "mine" } });
+
+    for (const op of [
+      { type: "add", path: "strayOwnerRows", data: { userId: USER, name: "new" } },
+      { type: "set", path: "strayOwnerRows/r-2", data: { userId: USER, name: "new" } },
+      { type: "set", path: "strayOwnerRows/r-1", data: { name: "changed" }, merge: true },
+      { type: "update", path: "strayOwnerRows/r-1", data: { name: "changed" } },
+      { type: "delete", path: "strayOwnerRows/r-1" },
+    ]) {
+      const r = await call("write", { ops: [op] });
+      expect(r.status, `${op.type} ${op.path}`).toBe(403);
+    }
+    const rows = await db.collection("strayOwnerRows").get();
+    expect(rows.docs.map((d) => [d.id, d.data()])).toEqual([["r-1", { userId: USER, name: "mine" }]]);
   });
 
   it("update: increment/arrayRemove/deleteField sentinels against the real store", async () => {
-    await db.collection("ownerRows").doc("c-1").set({
-      userId: USER, name: "Fees", useCount: 2, examples: ["a", "b"], stale: true,
+    await db.collection(CHATS).doc("c-1").set({
+      name: "Fees", useCount: 2, examples: ["a", "b"], stale: true,
     });
     await drainTriggers();
 
     const r = await call("write", {
       ops: [{
         type: "update",
-        path: "ownerRows/c-1",
+        path: `${CHATS}/c-1`,
         data: {
           useCount: { __sv: "increment", n: 1 },
           examples: { __sv: "arrayRemove", v: ["a"] },
@@ -267,56 +280,38 @@ describe("data plane: write", () => {
     });
     expect(r.status).toBe(200);
 
-    const doc = (await db.collection("ownerRows").doc("c-1").get()).data()!;
+    const doc = (await db.collection(CHATS).doc("c-1").get()).data()!;
     expect(doc.useCount).toBe(3);
     expect(doc.examples).toEqual(["b"]);
     expect("stale" in doc).toBe(false);
   });
 
-  it("update/delete: ownership enforced on the EXISTING row", async () => {
-    await db.collection("ownerRows").doc("f-x").set({ userId: OTHER, fileName: "x.pdf" });
-    await drainTriggers();
-
-    const upd = await call("write", {
-      ops: [{ type: "update", path: "ownerRows/f-x", data: { fileName: "mine-now.pdf" } }],
-    });
-    const updMissing = await call("write", {
-      ops: [{ type: "update", path: "ownerRows/f-none", data: { fileName: "mine-now.pdf" } }],
-    });
-    expect(upd.status).toBe(404);
-    expect(upd.status).toBe(updMissing.status);
-    // A foreign delete is the same idempotent no-op as a missing one.
-    const del = await call("write", { ops: [{ type: "delete", path: "ownerRows/f-x" }] });
-    const delMissing = await call("write", { ops: [{ type: "delete", path: "ownerRows/f-none" }] });
-    expect(del.status).toBe(delMissing.status);
-    const still = await db.collection("ownerRows").doc("f-x").get();
-    expect(still.data()).toMatchObject({ userId: OTHER, fileName: "x.pdf" });
-  });
-
-  it("serverOnly writes are denied; delete of a missing doc is a no-op", async () => {
+  it("serverOnly writes are denied; delete of a missing doc is a no-op, update a 404", async () => {
     const inv = await call("write", {
       ops: [{ type: "update", path: "invoices/i-1", data: { status: "paid" } }],
     });
     expect(inv.status).toBe(403);
 
-    const del = await call("write", { ops: [{ type: "delete", path: "ownerRows/never-existed" }] });
+    const del = await call("write", { ops: [{ type: "delete", path: `${CHATS}/never-existed` }] });
     expect(del.status).toBe(200);
     expect(del.body.ids).toEqual(["never-existed"]);
+    const upd = await call("write", { ops: [{ type: "update", path: `${CHATS}/never-existed`, data: { title: "x" } }] });
+    expect(upd.status).toBe(404);
   });
 
   it("a multi-op request validates everything before writing anything", async () => {
-    await db.collection("ownerRows").doc("s-1").set({ userId: USER, name: "N26" });
+    await db.collection(CHATS).doc("s-1").set({ name: "N26" });
     await drainTriggers();
 
     const r = await call("write", {
       ops: [
-        { type: "update", path: "ownerRows/s-1", data: { name: "N26 Business" } },
+        { type: "update", path: `${CHATS}/s-1`, data: { name: "N26 Business" } },
         { type: "update", path: "invoices/i-1", data: { status: "paid" } }, // denied
       ],
     });
     expect(r.status).toBe(403);
     // First op must NOT have landed.
-    expect((await db.collection("ownerRows").doc("s-1").get()).data()!.name).toBe("N26");
+    expect((await db.collection(CHATS).doc("s-1").get()).data()!.name).toBe("N26");
   });
 
   it("ifUnchanged precondition: succeeds when field matches, 409 aborted when raced", async () => {
@@ -372,21 +367,21 @@ describe("data plane: write", () => {
   });
 
   it("set with merge patches instead of replacing", async () => {
-    await db.collection("ownerRows").doc("s-m").set({ userId: USER, name: "N26", isActive: true });
+    await db.collection(CHATS).doc("s-m").set({ name: "N26", isActive: true });
     await drainTriggers();
 
     const r = await call("write", {
-      ops: [{ type: "set", path: "ownerRows/s-m", data: { name: "N26 v2" }, merge: true }],
+      ops: [{ type: "set", path: `${CHATS}/s-m`, data: { name: "N26 v2" }, merge: true }],
     });
     expect(r.status).toBe(200);
-    const doc = (await db.collection("ownerRows").doc("s-m").get()).data()!;
+    const doc = (await db.collection(CHATS).doc("s-m").get()).data()!;
     expect(doc.name).toBe("N26 v2");
     expect(doc.isActive).toBe(true);
   });
 
   it("rejects unknown wire tags loudly instead of storing them", async () => {
     const r = await call("write", {
-      ops: [{ type: "add", path: "ownerRows", data: { userId: USER, weird: { __blob: "x" } } }],
+      ops: [{ type: "add", path: CHATS, data: { weird: { __blob: "x" } } }],
     });
     expect(r.status).toBe(400);
     expect(r.body.error.message).toContain("__blob");
@@ -484,7 +479,7 @@ describe("data plane: write", () => {
 
   it("rejects a malformed __ts value as 400, not 500", async () => {
     const r = await call("write", {
-      ops: [{ type: "add", path: "ownerRows", data: { userId: USER, at: { __ts: [1, 9_999_999_999] } } }],
+      ops: [{ type: "add", path: CHATS, data: { at: { __ts: [1, 9_999_999_999] } } }],
     });
     expect(r.status).toBe(400);
   });

@@ -41,6 +41,7 @@ import {
   TOP_LEVEL_POLICIES,
   TRANSACTION_HISTORY_POLICY,
   USER_DOC_POLICY,
+  WriteAccess,
   isAdminToken,
 } from "./data-policy";
 
@@ -176,6 +177,18 @@ function requireAccess(access: Access, auth: AuthData, what: string): void {
   if (!accessGranted(access, auth)) {
     throw new DataPlaneError("permission-denied", `${what} denied by data policy`);
   }
+}
+
+/**
+ * A write is granted only at a write level. `owner` is not one (WriteAccess,
+ * #849): no write path here checks a row's userId any more, so a policy that
+ * names it anyway (a cast, a plain-JS edit) is refused, never let through.
+ */
+function requireWriteAccess(access: WriteAccess, auth: AuthData, what: string): void {
+  if ((access as Access) === "owner") {
+    throw new DataPlaneError("permission-denied", `${what} denied by data policy`);
+  }
+  requireAccess(access, auth, what);
 }
 
 /** Refuses unless the resolved path's owning parent (if any) is the caller's. */
@@ -484,7 +497,7 @@ export function createDataPlane(
 
           if (op.type === "add") {
             const resolved = resolveCollection(segments, auth.uid);
-            requireAccess(resolved.policy.create, auth, `create in ${segments.join("/")}`);
+            requireWriteAccess(resolved.policy.create, auth, `create in ${segments.join("/")}`);
             await requireOwnedParent(resolved, auth);
             const data = decodeWire(op.data, true);
             if (typeof data !== "object" || data === null || Array.isArray(data)) {
@@ -492,9 +505,6 @@ export function createDataPlane(
             }
             const record = data as Record<string, unknown>;
             assertSafeFieldPaths(record);
-            if (resolved.policy.create === "owner" && record.userId !== auth.uid) {
-              throw new DataPlaneError("permission-denied", `create in ${segments[0]} requires userId === your uid`);
-            }
             const ref = db.collection(segments.join("/")).doc();
             prepared.push({ kind: "set", ref, data: record, merge: false, id: ref.id });
             continue;
@@ -510,7 +520,6 @@ export function createDataPlane(
           const ref = db.doc(docPath);
           const snap = (await tx.get(ref)) as DocSnapshot;
           const existing = snap.exists ? (snap.data() as Record<string, unknown>) : undefined;
-          const ownerRules = resolved.policy.update === "owner" || resolved.policy.create === "owner";
 
           const data = op.data !== undefined ? decodeWire(op.data, true) : undefined;
           if (data !== undefined && (typeof data !== "object" || data === null || Array.isArray(data))) {
@@ -518,36 +527,25 @@ export function createDataPlane(
           }
           const record = data as Record<string, unknown> | undefined;
           if (record) assertSafeFieldPaths(record);
-          // An owner-scoped write may never point userId at someone else.
-          if (ownerRules && record && "userId" in record && record.userId !== auth.uid) {
-            throw new DataPlaneError("permission-denied", "cannot write a foreign userId");
-          }
 
+          // Every write level is scoped by the path (users/{uid}/..., a
+          // Transaction's history under its owned parent) or by the admin
+          // claim, both decided above or by the level itself: no write here
+          // turns on a row's userId (#849), and another user's document is
+          // refused before anything of it is compared or written.
           if (op.type === "set") {
-            // The one shape that still tells "taken" from "free": a set on a
-            // free id creates it, on another user's it cannot. Ids are random
-            // (about 119 bits), so this confirms only an id the caller already
-            // holds; it cannot be used to discover one.
             if (existing) {
-              requireAccess(resolved.policy.update, auth, `update on ${docPath}`);
-              if (resolved.policy.update === "owner" && !ownsRow(existing, auth.uid)) {
-                throw new DataPlaneError("permission-denied", "document belongs to another user");
-              }
+              requireWriteAccess(resolved.policy.update, auth, `update on ${docPath}`);
               if (record) requireUpdateFields(resolved.policy, record, op.merge !== true, docPath);
             } else {
-              requireAccess(resolved.policy.create, auth, `create on ${docPath}`);
-              if (resolved.policy.create === "owner" && record?.userId !== auth.uid) {
-                throw new DataPlaneError("permission-denied", `create in ${segments[0]} requires userId === your uid`);
-              }
+              requireWriteAccess(resolved.policy.create, auth, `create on ${docPath}`);
             }
             if (!record) throw new DataPlaneError("invalid-argument", "set op needs data");
             checkPrecondition(existing, op.ifUnchanged, docPath);
             prepared.push({ kind: "set", ref, data: record, merge: op.merge === true, id });
           } else if (op.type === "update") {
-            requireAccess(resolved.policy.update, auth, `update on ${docPath}`);
-            // Missing and foreign give one answer, so an update cannot be used
-            // to learn whether someone else's id exists.
-            if (!existing || (resolved.policy.update === "owner" && !ownsRow(existing, auth.uid))) {
+            requireWriteAccess(resolved.policy.update, auth, `update on ${docPath}`);
+            if (!existing) {
               throw new DataPlaneError("not-found", `update on missing doc ${docPath}`);
             }
             if (!record) throw new DataPlaneError("invalid-argument", "update op needs data");
@@ -555,17 +553,12 @@ export function createDataPlane(
             checkPrecondition(existing, op.ifUnchanged, docPath);
             prepared.push({ kind: "update", ref, data: record, id });
           } else if (op.type === "delete") {
-            requireAccess(resolved.policy.delete, auth, `delete on ${docPath}`);
-            // Ownership before the precondition: a precondition compares a
-            // stored value, so checked first it would answer "aborted" or
-            // "denied" depending on another user's data.
-            //
-            // Another user's document is treated as absent: the delete is the
-            // same idempotent no-op it is for a missing id, and touches nothing.
-            const deletable =
-              existing && !(resolved.policy.delete === "owner" && !ownsRow(existing, auth.uid)) ? existing : undefined;
-            checkPrecondition(deletable, op.ifUnchanged, docPath);
-            if (!deletable) {
+            requireWriteAccess(resolved.policy.delete, auth, `delete on ${docPath}`);
+            // Access before the precondition: a precondition compares a stored
+            // value, so checked first it would answer "aborted" or "denied"
+            // depending on data the caller may not write.
+            checkPrecondition(existing, op.ifUnchanged, docPath);
+            if (!existing) {
               prepared.push({ kind: "skip", id }); // Firestore deletes are idempotent
               continue;
             }
