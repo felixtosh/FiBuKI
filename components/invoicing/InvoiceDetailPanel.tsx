@@ -614,7 +614,11 @@ export function InvoiceDetailPanel({
   }, [invoice, form]);
 
   const livePreviewInvoiceRef = useRef<Invoice | null>(null);
-  livePreviewInvoiceRef.current = livePreviewInvoice;
+  // Updated on commit, before the render effect below schedules its timer;
+  // only that timer reads it.
+  useEffect(() => {
+    livePreviewInvoiceRef.current = livePreviewInvoice;
+  });
 
   const previewSignature = useMemo(() => {
     if (!livePreviewInvoice) return null;

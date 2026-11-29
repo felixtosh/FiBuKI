@@ -54,7 +54,10 @@ export function usePrecisionSearch({ transactionId, onComplete }: UsePrecisionSe
 
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const onCompleteRef = useRef(onComplete);
-  onCompleteRef.current = onComplete;
+  // Updated on commit, not during render; only the polling callback reads it.
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  });
 
   // Stop polling
   const stopPolling = useCallback(() => {

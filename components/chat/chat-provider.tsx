@@ -72,7 +72,8 @@ export function ChatProvider({ children }: ChatProviderProps) {
   } = useWorker();
 
   // Resolve initial state: URL command overrides localStorage fallback.
-  const initialState = useRef(
+  // Read once, on the first render: it only seeds the useState calls below.
+  const [initialState] = useState(() =>
     initialCommand.hasChatParam
       ? {
           isSidebarOpen: initialCommand.isSidebarOpen,
@@ -87,7 +88,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
             sessionId: null as string | null,
           };
         })()
-  ).current;
+  );
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(initialState.isSidebarOpen);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
@@ -911,6 +912,7 @@ export function ChatProvider({ children }: ChatProviderProps) {
   }, []);
 
   const value: ChatContextValue = useMemo(() => {
+    // eslint-disable-next-line react-hooks/refs -- turn ids are written when a turn is sent or saved, before the messages that recompute this memo; a read-only lookup here
     const runtimeMessages = messages.map((m: any, index: number) => {
         // AI SDK v6 uses 'parts' array - preserve order for chronological rendering
         const orderedParts: Array<{ type: "text"; text: string } | { type: "tool"; toolCall: NonNullable<ChatContextValue["messages"][0]["toolCalls"]>[0] }> = [];
