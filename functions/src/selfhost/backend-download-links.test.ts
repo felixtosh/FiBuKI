@@ -31,7 +31,7 @@ import {
 } from "../../../lib/storage/stored-url";
 
 const GOOD_TOKEN = "tok-felix";
-const OBJECT_PATH = "bmd-exports/u1/BMD NTCS 2026-Q1.zip"; // a space, so encoding matters
+const OBJECT_PATH = "bmd-exports/felix-test/BMD NTCS 2026-Q1.zip"; // a space, so encoding matters
 const PAYLOAD = "PK pretend archive";
 
 let server: http.Server;

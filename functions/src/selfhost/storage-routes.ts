@@ -9,7 +9,9 @@
  *
  * All routes require a valid Bearer token, EXCEPT the download route ALSO
  * accepts `?token=` (verified the same way) so an <img>/<iframe> `src` — which
- * can't set an Authorization header — still authenticates.
+ * can't set an Authorization header — still authenticates. Every route
+ * reaches only the caller's own objects (OWN_OBJECTS below); any other path is
+ * answered exactly as a missing object is.
  *
  * No `/v0/b/:bucket/o/` GCS-compat route: the client shim never builds one
  * (fresh-data + write-time helper make it dead code — frontend-shim-design
@@ -62,6 +64,57 @@ function assertSafePath(path: string): void {
   if (path.split("/").some((seg) => seg.length === 0)) {
     throw new StorageRouteError("invalid-argument", `malformed storage path "${path}"`);
   }
+}
+
+/**
+ * Which objects a signed-in User may reach through this route: their own, on
+ * the prefixes the app uses, with the methods it uses there. `{uid}` is where
+ * the owner's uid sits; at least one segment must follow the prefix. Anything
+ * not on this table is refused for every caller. The server's own writers
+ * (exports, split Files, thumbnails) use the storage SDK, not this route, so
+ * their prefixes are read-only here.
+ *
+ *   prefix                 read  write/delete  written by
+ *   files/{uid}/           yes   yes           the browser's uploads; every server File writer
+ *   users/{uid}/files/     yes   no            splitFile, the upload tool
+ *   csvImports/{uid}/      yes   yes           a CSV import's source file (lib/operations/csv-storage-ops.ts)
+ *   user-imports/{uid}/    yes   yes           an account import's ZIP (hooks/use-user-import.ts)
+ *   user-exports/{uid}/    yes   no            the account export job
+ *   bmd-exports/{uid}/     yes   no            the BMD export job
+ *   thumbnails/{uid}/      yes   no            older accounts' thumbnails
+ *   receipts/{uid}/        yes   no            older accounts' receipts
+ */
+const OWN_OBJECTS: ReadonlyArray<{ prefix: readonly string[]; write: boolean }> = [
+  { prefix: ["files", "{uid}"], write: true },
+  { prefix: ["users", "{uid}", "files"], write: false },
+  { prefix: ["csvImports", "{uid}"], write: true },
+  { prefix: ["user-imports", "{uid}"], write: true },
+  { prefix: ["user-exports", "{uid}"], write: false },
+  { prefix: ["bmd-exports", "{uid}"], write: false },
+  { prefix: ["thumbnails", "{uid}"], write: false },
+  { prefix: ["receipts", "{uid}"], write: false },
+];
+
+/** Whether `uid` may read (or, with `write`, write and delete) the object at `path`. */
+export function mayReach(uid: string, path: string, write: boolean): boolean {
+  if (!uid) return false;
+  const segments = path.split("/");
+  return OWN_OBJECTS.some(
+    (rule) =>
+      (rule.write || !write) &&
+      segments.length > rule.prefix.length &&
+      rule.prefix.every((seg, i) => (seg === "{uid}" ? segments[i] === uid : segments[i] === seg)),
+  );
+}
+
+/** The route's answer for a missing object, given for one the caller may not reach too. */
+function notFoundError(path: string): Error {
+  return Object.assign(new Error(`No such object: ${path}`), { code: 404 });
+}
+
+/** The verified caller's uid, set by the auth middleware below. */
+function callerUid(req: Request): string {
+  return (req as Request & { fibukiAuth?: AuthData }).fibukiAuth?.uid ?? "";
 }
 
 /** Express decodes the wildcard capture group itself; no extra decodeURIComponent needed. */
@@ -118,6 +171,7 @@ export function createStorageRoutes(verifyToken: TokenVerifier, options?: { json
       try {
         const path = typeof req.query.path === "string" ? req.query.path : "";
         assertSafePath(path);
+        if (!mayReach(callerUid(req), path, true)) throw notFoundError(path);
         const contentType = typeof req.query.contentType === "string" ? req.query.contentType : undefined;
 
         let customMetadata: Record<string, string> | undefined;
@@ -183,6 +237,7 @@ export function createStorageRoutes(verifyToken: TokenVerifier, options?: { json
     try {
       const path = wildcardPath(req);
       assertSafePath(path);
+      if (!mayReach(callerUid(req), path, false)) throw notFoundError(path);
       const file = getStorage().bucket().file(path);
       const [meta] = await file.getMetadata();
       const [data] = await file.download();
@@ -197,6 +252,11 @@ export function createStorageRoutes(verifyToken: TokenVerifier, options?: { json
     try {
       const path = wildcardPath(req);
       assertSafePath(path);
+      // Answered as a missing object's delete is: done, nothing removed.
+      if (!mayReach(callerUid(req), path, true)) {
+        res.status(200).json({ ok: true });
+        return;
+      }
       try {
         await getStorage().bucket().file(path).delete();
       } catch (err) {
