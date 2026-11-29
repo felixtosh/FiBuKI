@@ -9,7 +9,7 @@
 
 import { envPlanOverride } from "./planSource";
 import { PLANS, TRIAL_DURATION_DAYS, TRIAL_TRANSACTION_LIMIT } from "./plans";
-import type { PlanId, PlanFeatureKey, BillingPeriod } from "./plans";
+import type { PlanId, BillingPeriod } from "./plans";
 
 export type {
   PlanId,
@@ -28,6 +28,7 @@ export {
   TRIAL_DURATION_DAYS,
   TRIAL_TRANSACTION_LIMIT,
   mapLegacyPlan,
+  hasFeature,
 } from "./plans";
 
 export type AdminOverride = "free_plan" | "plan_tester" | null;
@@ -131,40 +132,11 @@ export const STRIPE_PRICE_IDS = STRIPE_PRICES_TEST;
  * planSource module is swapped for selfhost/plan-source-shim.ts, where
  * FIBUKI_PLAN (default: the full plan) decides - #159. On the Firebase build
  * and the cloud tier the override is always null and the stored plan rules.
+ * A server gate passes its result to `hasFeature` (billing/plans.ts), which
+ * reads the plan it is given, the same function the browser calls (#843).
  */
 export function resolvePlanId(storedPlan?: PlanId | null): PlanId {
   return envPlanOverride() ?? storedPlan ?? "free";
-}
-
-/**
- * Check if a plan has a specific feature.
- * For legacy starter plans with grandfathering, checks the grandfatheredUntil date.
- * Accepts optional addons to check addon-based feature access.
- * The env plan lever (see resolvePlanId) outranks the planId argument.
- */
-export function hasFeature(
-  planId: PlanId,
-  feature: PlanFeatureKey,
-  grandfatheredUntil?: Date | null,
-  addons?: { bmdExport?: { active?: boolean } } | null
-): boolean {
-  planId = resolvePlanId(planId);
-  const plan = PLANS[planId];
-  if (!plan) return false;
-
-  // Check addon-based feature access
-  if (feature === "bmdExport" && addons?.bmdExport?.active) {
-    return true;
-  }
-
-  // Legacy starter users get AI features during grandfathering period
-  if (planId === "starter" && grandfatheredUntil) {
-    if (new Date() < grandfatheredUntil) {
-      return PLANS.smart.planFeatures[feature];
-    }
-  }
-
-  return plan.planFeatures[feature];
 }
 
 /**

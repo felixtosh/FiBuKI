@@ -503,6 +503,7 @@ export function TransactionFilesSection({
 
   // Clear state when transaction changes
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state when the shown item changes
     setShowRejectedFiles(false);
   }, [transaction.id]);
 

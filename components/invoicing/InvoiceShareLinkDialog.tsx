@@ -38,6 +38,7 @@ export function InvoiceShareLinkDialog({
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- copies a prop into editable local state when the prop changes
     setToken(existingToken);
   }, [existingToken, open]);
 

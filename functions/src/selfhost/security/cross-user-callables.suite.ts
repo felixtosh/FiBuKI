@@ -108,6 +108,9 @@ function ownPayloads(): Array<Record<string, unknown>> {
     { ids: [A.transaction], categoryId: null },
     { categoryId: A.category, partnerId: A.partner },
     { transactionId: A.transaction, reason: "probe", description: "probe" },
+    // #631: Partner email learning's two callables.
+    { partnerId: A.partner, domain: "probe.test" },
+    { partnerId: A.partner, pattern: "from:probe.test" },
     { id: A.file, data: { fileName: "probe.pdf" } },
     { id: A.partner, data: { name: "probe" } },
     { transactionId: A.transaction, updates: { description: "probe" } },
@@ -210,6 +213,9 @@ function payloads(): Array<Record<string, unknown>> {
     { categoryId: V.category, partnerId: A.partner },
     { categoryId: V.category, partnerId: V.partner },
     { transactionId: V.transaction, reason: "pwned", description: "pwned" },
+    // #631: a domain planted on, and a pattern taken off, the victim's Partner.
+    { partnerId: V.partner, domain: "pwned.test" },
+    { partnerId: V.partner, pattern: "from:victim.test" },
     { transactionIds: [A.transaction, V.transaction], fileIds: [A.file, V.file] },
     // Writing INTO the victim's account from the attacker's side.
     { sourceId: V.source, transactions: [{ sourceId: V.source, amount: -1, name: "planted", date: new Date().toISOString(), dedupeHash: "x" }] },

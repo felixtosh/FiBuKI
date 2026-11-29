@@ -344,47 +344,62 @@ describe("worker trigger context", () => {
   });
 });
 
-// The extension's debug log is switched off (#635): the route answers a
-// signed-in caller and stores nothing, for them or for anyone.
-describe("the browser debug log stores nothing", () => {
-  const stored = async () => (await getFirestore().collection("browser_debug_logs").get()).docs.map((d) => d.id);
+// #631: both routes write a Partner's email search patterns through Partner
+// email learning. Each takes ids from the caller: a Partner and a Mail
+// Integration, or a Mail Integration alone.
+describe("the Gmail learn-pattern and disconnect routes write only the caller's Partners", () => {
+  const patternsOf = async (partnerId: string) =>
+    (((await getFirestore().doc(`partners/${partnerId}`).get()).data()?.emailSearchPatterns ?? []) as Array<{ pattern: string; integrationIds: string[] }>);
+  const learn = async (body: Record<string, unknown>) => {
+    const { POST } = await import("@/app/api/gmail/learn-pattern/route");
+    return POST(asUser(ATTACKER, "/api/gmail/learn-pattern", { body }));
+  };
+  const disconnect = async (integrationId: string) => {
+    const { DELETE } = await import("@/app/api/gmail/disconnect/route");
+    return DELETE(asUser(ATTACKER, `/api/gmail/disconnect?integrationId=${integrationId}`, { method: "DELETE" }));
+  };
 
-  it("a post is discarded, a read is empty, and nobody's rows change", async () => {
-    const { POST, GET } = await import("@/app/api/browser/log/route");
-
-    const posted = await POST(
-      asUser(ATTACKER, "/api/browser/log", { body: { url: "https://mine.test", userId: VICTIM, pageSnapshot: { bodyHTML: "<html>bank</html>" } } }),
-    );
-    expect(posted.status).toBe(204);
-    expect(await posted.text()).toBe("");
-    expect(await stored()).toEqual([]);
-
-    const listed = await GET(asUser(ATTACKER, "/api/browser/log?limit=50"));
-    expect(listed.status).toBe(200);
-    expect(await listed.json()).toEqual({ ok: true, logs: [], count: 0 });
-    expect(await stored()).toEqual([]);
-    await assertVictimUntouched(before, "browser/log");
+  it("positive control: my pattern is learned on my Partner under my Mail Integration", async () => {
+    const res = await learn({ partnerId: A.partner, pattern: "from:mine.test rechnung", integrationId: A.integration });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await patternsOf(A.partner)).toEqual([expect.objectContaining({ pattern: "from:mine.test rechnung", integrationIds: [A.integration] })]);
   });
 
-  it("a row someone else has there is neither listed nor touched", async () => {
-    await getFirestore().doc("browser_debug_logs/v-log-1").set({ userId: VICTIM, url: `https://${CANARY}.test`, type: "debug", createdAt: Timestamp.now() });
+  it("learn-pattern refuses another user's Partner", async () => {
+    const res = await learn({ partnerId: V.partner, pattern: "from:planted.test", integrationId: A.integration });
+    const text = await res.text();
+    assertNoLeak(text, "gmail/learn-pattern(victim partner)");
+    // Learning is best effort for the caller: it answers 200 and says it did not learn.
+    expect(JSON.parse(text)).toMatchObject({ success: false });
+    await assertVictimUntouched(before, "gmail/learn-pattern(victim partner)");
+  });
+
+  it("learn-pattern refuses another user's Mail Integration, and learns nothing on my Partner", async () => {
+    const res = await learn({ partnerId: A.partner, pattern: "from:planted.test", integrationId: V.integration });
+    await expectRefused(res, "gmail/learn-pattern(victim integration)");
+    expect(await patternsOf(A.partner)).toEqual([]);
+  });
+
+  it("disconnect refuses another user's Mail Integration", async () => {
+    const res = await disconnect(V.integration);
+    await expectRefused(res, "gmail/disconnect(victim integration)");
+    expect((await getFirestore().doc(`emailIntegrations/${V.integration}`).get()).data()?.isActive).toBe(true);
+  });
+
+  it("disconnecting my own Mail Integration takes it off my Partners' patterns and none of another user's", async () => {
+    await learn({ partnerId: A.partner, pattern: "from:mine.test rechnung", integrationId: A.integration });
+    // The victim's Partner holds a pattern that names the attacker's integration id too.
+    await getFirestore().doc(`partners/${V.partner}`).update({
+      emailSearchPatterns: [{ pattern: "from:victim.test", integrationIds: [V.integration, A.integration], confidence: 60, usageCount: 1 }],
+    });
     const mine = await victimRows();
-    const { POST, GET } = await import("@/app/api/browser/log/route");
 
-    await POST(asUser(ATTACKER, "/api/browser/log", { body: { url: "https://mine.test" } }));
-    const text = await (await GET(asUser(ATTACKER, "/api/browser/log"))).text();
-
-    assertNoLeak(text, "browser/log");
-    expect(JSON.parse(text).logs).toEqual([]);
-    expect(await stored()).toEqual(["v-log-1"]);
-    await assertVictimUntouched(mine, "browser/log");
-  });
-
-  it("refuses a request with no identity", async () => {
-    const { POST, GET } = await import("@/app/api/browser/log/route");
-    expect((await POST(anonymous("/api/browser/log", { url: "https://x.test" }))).status).toBe(401);
-    expect((await GET(anonymous("/api/browser/log"))).status).toBe(401);
-    expect(await stored()).toEqual([]);
+    const res = await disconnect(A.integration);
+    const text = await res.text();
+    assertNoLeak(text, "gmail/disconnect(own)");
+    expect(res.status, text).toBe(200);
+    expect(await patternsOf(A.partner)).toEqual([]);
+    await assertVictimUntouched(mine, "gmail/disconnect(own)");
   });
 });
 

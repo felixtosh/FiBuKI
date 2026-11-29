@@ -42,6 +42,7 @@ export default function LoginPage() {
   // the Firebase build (the marker never appears there).
   const [socialAccessRequested, setSocialAccessRequested] = useState(false);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads browser-only state after mount, so the server and first client render agree
     if (consumeSocialAccessRequest()) setSocialAccessRequested(true);
   }, []);
 

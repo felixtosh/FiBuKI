@@ -39,6 +39,7 @@ export function AddGlobalPartnerDialog({
   // Reset form when dialog opens/closes or editing partner changes
   useEffect(() => {
     if (open && editingPartner) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state each time the dialog opens
       setFormData({
         name: editingPartner.name,
         aliases: editingPartner.aliases.join(", "),

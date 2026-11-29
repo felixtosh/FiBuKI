@@ -62,15 +62,20 @@ export function ReconciliationReviewPanel({
   onConfirm,
   onReject,
 }: ReconciliationReviewPanelProps) {
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(
+    () => new Set(group?.cardTransactionIds ?? [])
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Initialize selected IDs when group changes
-  useMemo(() => {
+  // Initialize selected IDs when group changes (adjusted during render, so the
+  // new group never paints with the previous group's selection).
+  const [selectedForGroupId, setSelectedForGroupId] = useState(group?.id);
+  if (group?.id !== selectedForGroupId) {
+    setSelectedForGroupId(group?.id);
     if (group) {
       setSelectedIds(new Set(group.cardTransactionIds));
     }
-  }, [group?.id]);
+  }
 
   const selectedSum = useMemo(() => {
     let sum = 0;

@@ -54,7 +54,10 @@ export function usePrecisionSearch({ transactionId, onComplete }: UsePrecisionSe
 
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
   const onCompleteRef = useRef(onComplete);
-  onCompleteRef.current = onComplete;
+  // Updated on commit, not during render; only the polling callback reads it.
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  });
 
   // Stop polling
   const stopPolling = useCallback(() => {
@@ -161,6 +164,7 @@ export function usePrecisionSearch({ transactionId, onComplete }: UsePrecisionSe
   // Reset state and stop polling when transactionId changes
   useEffect(() => {
     // Reset to initial state when transaction changes
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state when the shown item changes
     setStatus({
       isSearching: false,
       currentStrategy: null,

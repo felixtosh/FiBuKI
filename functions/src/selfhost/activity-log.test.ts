@@ -22,6 +22,7 @@ import { runToolCallable } from "../tools/runToolCallable";
 import { bulkUpdateTransactionsCallable } from "../transactions/bulkUpdateTransactions";
 import { assignPartnerToFile, removePartnerFromFile } from "../files/filePartner";
 import { mergeUserPartnersInternal } from "../partners/mergeUserPartners";
+import { learnPatternsForPartnersBatch } from "../matching/learnPartnerPatterns";
 
 const db = getFirestore();
 const ME = "activity-me";
@@ -225,5 +226,15 @@ describe("Partners on Files, and merges (#752 part 2)", () => {
     for (const [collection, id] of [["transactions", "t1"], ["files", "f1"]] as const) {
       expect((await log(collection, id)).at(-1)).toMatchObject({ type: "partner_assigned", actor: "manual", forPartnerId: "p1" });
     }
+  });
+});
+
+describe("a Partner its patterns no longer reach (#844 review)", () => {
+  it("taken off an auto-matched Transaction by the cascade, logged as an outcome, not a decision", async () => {
+    await db.collection("partners").doc("p-cascade").set({ userId: ME, name: "Hetzner", learnedPatterns: [] });
+    await seedTx("t-cascade", { partnerId: "p-cascade", partnerType: "user", partnerMatchedBy: "auto", partnerMatchConfidence: 95 });
+    await learnPatternsForPartnersBatch(ME, ["p-cascade"]);
+    const removed = (await log("transactions", "t-cascade")).find((e) => e.type === "partner_removed");
+    expect(removed).toMatchObject({ actor: "auto", level: "outcome" });
   });
 });

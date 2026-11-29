@@ -25,6 +25,7 @@ import {
 } from "@/types/partner";
 import { normalizeIban } from "@/lib/import/deduplication";
 import { normalizeUrl } from "@/lib/matching/url-normalizer";
+import { callFunction } from "@/lib/firebase/callable";
 import { OperationsContext } from "./types";
 
 const PARTNERS_COLLECTION = "partners";
@@ -708,45 +709,15 @@ export async function getFileSourcePatterns(
 // ============ Email Domain Learning ============
 
 /**
- * Add an email domain to a partner's known domains.
- * Called when a file from a Gmail sender is matched to a transaction with this partner.
- *
- * This enables future auto-matching: files from known email domains
- * get a confidence boost when matching to transactions with this partner.
- *
- * @param partnerId - The partner to add the domain to
- * @param domain - The email domain (e.g., "amazon.de")
+ * Add an email domain to the User's Partner: the connect overlay's "add this
+ * domain". The server writes it (Partner email learning, #631), once, and a
+ * changed list re-runs File matching for the Partner.
  */
-export async function addEmailDomainToPartner(
-  ctx: OperationsContext,
-  partnerId: string,
-  domain: string
-): Promise<void> {
-  const partner = await getUserPartner(ctx, partnerId);
-  if (!partner) {
-    throw new Error(`Partner ${partnerId} not found or access denied`);
-  }
-
-  // Normalize domain
-  const normalizedDomain = domain.toLowerCase().trim();
-
-  // Check if already exists
-  const existingDomains = partner.emailDomains || [];
-  if (existingDomains.includes(normalizedDomain)) {
-    return; // Already exists, nothing to do
-  }
-
-  // Add domain
-  const updatedDomains = [...existingDomains, normalizedDomain];
-
-  const partnerRef = doc(ctx.db, PARTNERS_COLLECTION, partnerId);
-  await updateDoc(partnerRef, {
-    emailDomains: updatedDomains,
-    emailDomainsUpdatedAt: Timestamp.now(),
-    updatedAt: Timestamp.now(),
-  });
-
-  console.log(`[EmailDomain] Added domain "${normalizedDomain}" to partner ${partnerId}`);
+export async function addEmailDomainToPartner(partnerId: string, domain: string): Promise<void> {
+  await callFunction<{ partnerId: string; domain: string }, { success: boolean; added: boolean }>(
+    "addEmailDomainToPartner",
+    { partnerId, domain }
+  );
 }
 
 /**

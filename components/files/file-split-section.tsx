@@ -223,6 +223,7 @@ export function SplitFileDialog({
   // Start from the suggestion (or one part per page) each time it opens.
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state each time the dialog opens
       setRanges(defaultRanges(file));
       setError(null);
     }

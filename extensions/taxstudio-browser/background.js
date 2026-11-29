@@ -36,8 +36,6 @@
     }
   }
 
-  var DEBUG_LOG_URL = null; // computed dynamically via getApiUrl
-
   // Learn mode state
   var learnRuns = {}; // { runId: { tabId, appTabId, partnerId, partnerName, transactionId, pdfCount, childTabIds } }
 
@@ -233,21 +231,6 @@
     match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
     if (match && match[1]) return decodeURIComponent(match[1]);
     return null;
-  }
-
-  function sendDebugLog(runId, data) {
-    if (!runId) return;
-    fetch(getApiUrl("/api/browser/log"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        runId: runId,
-        type: data.type || "background_debug",
-        ...data,
-      }),
-    }).catch(function (err) {
-      console.warn("[FiBuKI] Debug log failed:", err);
-    });
   }
 
   if (chrome.storage && chrome.storage.local) {
@@ -485,10 +468,6 @@
                 })
                 .join(" ");
               if (!isPdf && !hasPdfName && !urlPdfHint && !isPdfMagic) {
-                var bodyPreview = "";
-                try {
-                  bodyPreview = new TextDecoder("utf-8").decode(buf.slice(0, 500));
-                } catch (e) {}
                 console.log("[FiBuKI] Not PDF response", {
                   url: targetUrl,
                   contentType: mime || "",
@@ -496,21 +475,6 @@
                   magic: magic,
                   bytes: prefix,
                   size: buf.byteLength,
-                });
-                // Send debug log with full details
-                sendDebugLog(runId, {
-                  type: "fetch_not_pdf",
-                  url: targetUrl,
-                  fetchAttempts: [{
-                    url: targetUrl,
-                    status: resp.status,
-                    contentType: mime,
-                    disposition: disposition,
-                    magic: magic,
-                    bytes: prefix,
-                    size: buf.byteLength,
-                    bodyPreview: bodyPreview,
-                  }],
                 });
                 if (shouldRetry) {
                   var retryUrl = targetUrl + (targetUrl.indexOf("?") === -1 ? "?" : "&") + "format=pdf";
@@ -538,15 +502,6 @@
               console.warn("[FiBuKI] Download skipped (not PDF):", targetUrl);
             } else {
               console.warn("[FiBuKI] Download skipped:", targetUrl, err);
-              // Log fetch errors (not "Not a PDF" which is already logged above)
-              sendDebugLog(runId, {
-                type: "fetch_error",
-                url: targetUrl,
-                fetchAttempts: [{
-                  url: targetUrl,
-                  error: err && err.message ? err.message : String(err),
-                }],
-              });
             }
             if (err && err.message === "Not a PDF") {
               openFallbackTab(runId, targetUrl);

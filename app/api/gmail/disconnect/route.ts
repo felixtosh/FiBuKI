@@ -4,13 +4,13 @@ import { getAdminDb } from "@/lib/firebase/admin";
 import { Timestamp } from "firebase-admin/firestore";
 import { getServerUserIdWithFallback, unauthorizedResponse } from "@/lib/auth/get-server-user";
 import { toDateSafe } from "@/lib/utils";
+import { removeIntegrationFromEmailSearchPatterns } from "@/functions/src/partners/emailLearning";
 
 const db = getAdminDb();
 const INTEGRATIONS_COLLECTION = "emailIntegrations";
 const TOKENS_COLLECTION = "emailTokens";
 const SYNC_QUEUE_COLLECTION = "gmailSyncQueue";
 const FILES_COLLECTION = "files";
-const PARTNERS_COLLECTION = "partners";
 
 /**
  * DELETE /api/gmail/disconnect
@@ -96,7 +96,7 @@ export async function DELETE(request: NextRequest) {
     );
 
     // 5. Remove integration ID from partner patterns
-    await removeIntegrationFromPatterns(userId, integrationId);
+    await removeIntegrationFromEmailSearchPatterns(db, userId, integrationId);
 
     // 6. Soft-disconnect the integration (preserves processedMessageIds for reconnection)
     const now = Timestamp.now();
@@ -224,42 +224,4 @@ async function softDeleteFilesForIntegration(
   }
 
   return { softDeleted, skipped };
-}
-
-/**
- * Remove integration ID from partner email patterns
- */
-async function removeIntegrationFromPatterns(
-  userId: string,
-  integrationId: string
-): Promise<void> {
-  const partnersQuery = await db
-    .collection(PARTNERS_COLLECTION)
-    .where("userId", "==", userId)
-    .get();
-
-  const now = Timestamp.now();
-
-  for (const partnerDoc of partnersQuery.docs) {
-    const data = partnerDoc.data();
-    const patterns = data.emailSearchPatterns || [];
-
-    if (patterns.length === 0) continue;
-
-    // Filter out the integration ID and remove patterns with no integrations left
-    const updatedPatterns = patterns
-      .map((p: { integrationIds: string[] }) => ({
-        ...p,
-        integrationIds: p.integrationIds.filter((id: string) => id !== integrationId),
-      }))
-      .filter((p: { integrationIds: string[] }) => p.integrationIds.length > 0);
-
-    if (updatedPatterns.length !== patterns.length) {
-      await partnerDoc.ref.update({
-        emailSearchPatterns: updatedPatterns,
-        emailPatternsUpdatedAt: now,
-        updatedAt: now,
-      });
-    }
-  }
 }

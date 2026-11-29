@@ -44,6 +44,7 @@ export default function RegisterPage() {
   const searchParams = useSearchParams();
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads browser-only state after mount, so the server and first client render agree
     if (consumeSocialAccessRequest()) setSocialAccessRequested(true);
   }, []);
 
@@ -52,6 +53,7 @@ export default function RegisterPage() {
     const ref = searchParams.get("ref");
     if (ref) {
       localStorage.setItem("fibuki_referral_code", ref);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reads browser-only state after mount, so the server and first client render agree
       setHasReferral(true);
     } else if (typeof window !== "undefined" && localStorage.getItem("fibuki_referral_code")) {
       setHasReferral(true);
@@ -81,6 +83,7 @@ export default function RegisterPage() {
   useEffect(() => {
     if (!pendingRedirect) return;
     if (user || accessRequested) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- ends the pending-redirect spinner once auth resolves
       setPendingRedirect(false);
       return;
     }

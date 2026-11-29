@@ -107,6 +107,7 @@ export function MergePartnersDialog({
   // the user already picked. Nothing preselects the survivor.
   useEffect(() => {
     if (!open) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state each time the dialog opens
     setSurvivorId(null);
     setConfirmVatConflict(false);
     setIsSubmitting(false);
@@ -159,6 +160,7 @@ export function MergePartnersDialog({
   // the "what will move" half of the confirmation (#263 AC3).
   useEffect(() => {
     if (!survivorId || !userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
       setPreviewCounts(null);
       setPreviewFailed(false);
       return;
