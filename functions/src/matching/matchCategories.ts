@@ -1,16 +1,15 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { getFirestore } from "firebase-admin/firestore";
 import { AutomationMeta } from "../automation/types";
 import {
   matchTransactionToCategories,
-  shouldAutoApplyCategory,
   isEligibleForCategoryMatching,
   CategoryData,
   TransactionData,
   CategoryMatchRule,
   CategoryMatchOptions,
 } from "../utils/category-matcher";
-import { categoryMatchActivity } from "./categoryActivity";
+import { categoryMatchWriter, seedCategories } from "../noReceiptCategories/categories";
 import { automationScope } from "../fiscalYears/settings";
 
 const db = getFirestore();
@@ -96,12 +95,15 @@ export async function matchCategoriesForUser(
   matchAll?: boolean
 ): Promise<MatchCategoriesResponse> {
   // Get user's no-receipt categories
-  const categoriesSnapshot = await db
-    .collection("noReceiptCategories")
-    .where("userId", "==", userId)
-    .where("isActive", "==", true)
-    .get();
+  const activeCategories = () =>
+    db.collection("noReceiptCategories").where("userId", "==", userId).where("isActive", "==", true).get();
+  let categoriesSnapshot = await activeCategories();
 
+  if (categoriesSnapshot.empty) {
+    // A User with no categories gets them here, so their first Transactions are matched too (#630).
+    await seedCategories(db, userId);
+    categoriesSnapshot = await activeCategories();
+  }
   if (categoriesSnapshot.empty) {
     console.log(`No active categories found for user ${userId}`);
     return { processed: 0, autoMatched: 0, withSuggestions: 0 };
@@ -141,9 +143,9 @@ export async function matchCategoriesForUser(
   let transactionsSnapshot;
 
   if (!matchAll && transactionIds && transactionIds.length > 0) {
-    // Fetch specific transactions
+    // Fetch specific transactions, each once however often it is named
     const docs = await Promise.all(
-      transactionIds.map((id) => db.collection("transactions").doc(id).get())
+      [...new Set(transactionIds)].map((id) => db.collection("transactions").doc(id).get())
     );
     transactionsSnapshot = docs.filter(
       (doc) => doc.exists && doc.data()?.userId === userId
@@ -205,8 +207,8 @@ export async function matchCategoriesForUser(
   let autoMatched = 0;
   let withSuggestions = 0;
 
-  let batch = db.batch();
-  let batchCount = 0;
+  // What matching finds is stored by the No-document Categories module (#630).
+  const writer = categoryMatchWriter(db, categories, "category matching");
 
   // #803: Category matching leaves Transactions outside the open stretch alone.
   const scope = automationScope(db, userId);
@@ -253,81 +255,16 @@ export async function matchCategoriesForUser(
     );
     processed++;
 
-    if (matches.length > 0) {
-      const topMatch = matches[0];
-      const updates: Record<string, unknown> = {
-        categorySuggestions: matches.map((m) => ({
-          categoryId: m.categoryId,
-          templateId: m.templateId,
-          confidence: m.confidence,
-          source: m.source,
-        })),
-        updatedAt: FieldValue.serverTimestamp(),
-      };
-
-      if (shouldAutoApplyCategory(topMatch.confidence)) {
-        updates.noReceiptCategoryId = topMatch.categoryId;
-        updates.noReceiptCategoryTemplateId = topMatch.templateId;
-        updates.noReceiptCategoryConfidence = topMatch.confidence;
-        updates.noReceiptCategoryMatchedBy = "auto";
-        updates.isComplete = true;
-        autoMatched++;
-
-        // Link partner to category for future matching (if transaction has a partner)
-        if (transaction.partnerId) {
-          const category = categories.find((c) => c.id === topMatch.categoryId);
-          if (category && !category.matchedPartnerIds.includes(transaction.partnerId)) {
-            const categoryRef = db.collection("noReceiptCategories").doc(topMatch.categoryId);
-            batch.update(categoryRef, {
-              matchedPartnerIds: FieldValue.arrayUnion(transaction.partnerId),
-              updatedAt: FieldValue.serverTimestamp(),
-            });
-            // Update local cache to prevent duplicate arrayUnion in same batch
-            category.matchedPartnerIds.push(transaction.partnerId);
-            console.log(
-              `Auto-linked partner ${transaction.partnerId} to category ${topMatch.templateId}`
-            );
-            batchCount++;
-          }
-        }
-
-        console.log(
-          `Auto-matched tx ${txDoc.id} to category ${topMatch.templateId} (${topMatch.confidence}%)`
-        );
-      } else {
-        withSuggestions++;
-      }
-
-      const logged = categoryMatchActivity(txDoc.data() ?? {}, updates, categories, "category matching");
-      if (logged) updates.automationHistory = FieldValue.arrayUnion(logged);
-      batch.update(txDoc.ref, updates);
-      batchCount++;
-
-      if (batchCount >= 500) {
-        await batch.commit();
-        batch = db.batch();
-        batchCount = 0;
-      }
-    } else {
-      // No matches found - clear any stale suggestions
-      // This handles cases where rules now exclude previously suggested categories
-      batch.update(txDoc.ref, {
-        categorySuggestions: [],
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      batchCount++;
-
-      if (batchCount >= 500) {
-        await batch.commit();
-        batch = db.batch();
-        batchCount = 0;
-      }
+    const stored = await writer.write(txDoc.ref, txData, matches, { clearStale: true });
+    if (stored === "assigned") {
+      autoMatched++;
+      console.log(`Auto-matched tx ${txDoc.id} to category ${matches[0].templateId} (${matches[0].confidence}%)`);
+    } else if (stored === "suggested") {
+      withSuggestions++;
     }
   }
 
-  if (batchCount > 0) {
-    await batch.commit();
-  }
+  await writer.flush();
 
   console.log(
     `Category matching complete: ${processed} processed, ${autoMatched} auto-matched, ${withSuggestions} with suggestions`

@@ -16,10 +16,12 @@ import { createFileRecord } from "../files/createFileRecord";
 import { performDeleteFile } from "../files/deleteFile";
 import { connectFiles, unlinkFile } from "../fileConnections/writer";
 import { transactionSuggestionsActivity } from "../matching/suggestionActivity";
-import { assignNoReceiptCategoryToTransaction } from "../matching/assignNoReceiptCategory";
+import { assignNoReceiptCategoryToTransaction } from "../noReceiptCategories/categories";
+import { setNoReceiptCategoryForTransactionsCallable } from "../noReceiptCategories/callables";
 import { bulkUpdateTransactionsCallable } from "../transactions/bulkUpdateTransactions";
 import { assignPartnerToFile, removePartnerFromFile } from "../files/filePartner";
 import { mergeUserPartnersInternal } from "../partners/mergeUserPartners";
+import { learnPatternsForPartnersBatch } from "../matching/learnPartnerPatterns";
 
 const db = getFirestore();
 const ME = "activity-me";
@@ -173,7 +175,15 @@ describe("Transactions: categories, the agent, bulk edits (#752 part 2)", () => 
 
   it("a bulk edit from the agent logs each row as AI", async () => {
     await (bulkUpdateTransactionsCallable as unknown as { run: (r: unknown) => Promise<unknown> }).run({
-      data: { ids: ["t1"], data: { noReceiptCategoryId: "c1", noReceiptCategoryMatchedBy: "manual" }, actor: "ai" },
+      data: { ids: ["t1"], data: { description: "Kontofuehrung Q1" }, actor: "ai" },
+      auth: { uid: ME, token: {} },
+    });
+    expect((await log("transactions", "t1"))[0]).toMatchObject({ type: "transaction_edited", actor: "ai" });
+  });
+
+  it("the agent's bulk category edit logs each row as AI", async () => {
+    await (setNoReceiptCategoryForTransactionsCallable as unknown as { run: (r: unknown) => Promise<unknown> }).run({
+      data: { ids: ["t1"], categoryId: "c1" },
       auth: { uid: ME, token: {} },
     });
     expect((await log("transactions", "t1"))[0]).toMatchObject({ type: "category_assigned", actor: "ai" });
@@ -207,5 +217,15 @@ describe("Partners on Files, and merges (#752 part 2)", () => {
     for (const [collection, id] of [["transactions", "t1"], ["files", "f1"]] as const) {
       expect((await log(collection, id)).at(-1)).toMatchObject({ type: "partner_assigned", actor: "manual", forPartnerId: "p1" });
     }
+  });
+});
+
+describe("a Partner its patterns no longer reach (#844 review)", () => {
+  it("taken off an auto-matched Transaction by the cascade, logged as an outcome, not a decision", async () => {
+    await db.collection("partners").doc("p-cascade").set({ userId: ME, name: "Hetzner", learnedPatterns: [] });
+    await seedTx("t-cascade", { partnerId: "p-cascade", partnerType: "user", partnerMatchedBy: "auto", partnerMatchConfidence: 95 });
+    await learnPatternsForPartnersBatch(ME, ["p-cascade"]);
+    const removed = (await log("transactions", "t-cascade")).find((e) => e.type === "partner_removed");
+    expect(removed).toMatchObject({ actor: "auto", level: "outcome" });
   });
 });

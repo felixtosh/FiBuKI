@@ -33,6 +33,13 @@ const LOCKED_TOP_LEVEL = [
   // A Transaction in the Closed stretch must refuse every change (#794): the
   // browser has no writer left, so the table is read-only for it.
   "transactions",
+  // Their last browser writers (dead ones) went with #634 and #635.
+  "sources",
+  "files",
+  // Written only by the No-document Categories module (#629).
+  "noReceiptCategories",
+  // Every change is a callable; email domains and patterns were the last (#631).
+  "partners",
 ] as const;
 
 describe("the policy", () => {
@@ -81,6 +88,10 @@ describe("the data plane enforces it", () => {
     ["inboundEmailAddresses/ia-1", { userId: USER, email: "invoices-x@fibuki.com", isActive: true, dailyLimit: 100, todayCount: 0 }],
     ["imports/im-1", { userId: USER, sourceId: "s-1", status: "completed", fieldMappings: [] }],
     ["transactions/tx-1", { userId: USER, sourceId: "s-1", name: "Vendor", amount: -100 }],
+    ["sources/s-1", { userId: USER, name: "Giro", type: "manual", isActive: true }],
+    ["files/f-1", { userId: USER, fileName: "invoice.pdf", transactionIds: [] }],
+    ["noReceiptCategories/c-1", { userId: USER, name: "Bank fees", templateId: "bank-fees", transactionCount: 3, isActive: true }],
+    ["partners/p-1", { userId: USER, name: "Hetzner", emailDomains: ["hetzner.com"], emailSearchPatterns: [] }],
     [`users/${USER}/reports/r-1`, { status: "draft" }],
     [`users/${USER}/settings/userData`, { personalEntity: { name: "Max Muster" }, finanzonline: { isConfigured: true } }],
     [`users/${USER}`, { email: "me@example.test" }],

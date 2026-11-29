@@ -261,3 +261,46 @@ export function mapLegacyPlan(planId: PlanId): PlanId {
     default: return planId;
   }
 }
+
+// =============================================================================
+// Feature check
+// =============================================================================
+
+/**
+ * Check if a plan has a specific feature: the one copy, server and browser
+ * (#843).
+ * For legacy starter plans with grandfathering, checks the grandfatheredUntil date.
+ * Accepts optional addons to check addon-based feature access.
+ *
+ * It reads the plan it is given and knows no environment. The self-host plan
+ * lever (FIBUKI_PLAN) is the server's: a server gate passes
+ * `resolvePlanId(storedPlan)` (billing/config.ts), and the browser passes the
+ * plan on its subscription document, which the server re-points at the lever
+ * on a User's first verified request per process (selfhost/ensure-account.ts,
+ * memoized per uid). The gap: a write to the stored plan after that (an admin
+ * override, switchPlan) leaves the browser gating on the stored plan and the
+ * server on the lever until the next restart.
+ */
+export function hasFeature(
+  planId: PlanId,
+  feature: PlanFeatureKey,
+  grandfatheredUntil?: Date | null,
+  addons?: { bmdExport?: { active?: boolean } } | null
+): boolean {
+  const plan = PLANS[planId];
+  if (!plan) return false;
+
+  // Check addon-based feature access
+  if (feature === "bmdExport" && addons?.bmdExport?.active) {
+    return true;
+  }
+
+  // Legacy starter users get AI features during grandfathering period
+  if (planId === "starter" && grandfatheredUntil) {
+    if (new Date() < grandfatheredUntil) {
+      return PLANS.smart.planFeatures[feature];
+    }
+  }
+
+  return plan.planFeatures[feature];
+}

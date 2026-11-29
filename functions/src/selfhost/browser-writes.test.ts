@@ -44,24 +44,18 @@ type Allowances = Record<string, { count: number; why: string }>;
  * write calls it holds today, and why or which ticket moves them.
  */
 const BROWSER_ALLOWED: Allowances = {
-  "lib/operations/category-ops.ts": { count: 7, why: "No-document Categories (#629, #630); their Transaction writes are callables (#794)" },
   "lib/operations/chat-ops.ts": { count: 5, why: "chat sessions stay writable (ADR-0016)" },
-  "lib/operations/email-integration-ops.ts": { count: 1, why: "removeEmailPatternFromPartner: Partner email learning (#631)" },
-  "lib/operations/file-ops.ts": { count: 1, why: "updateFile (name, thumbnail); Files lock in #635" },
   "lib/operations/invite-ops.ts": { count: 3, why: "allowed emails: an admin table, admins only (ADR-0016)" },
   "lib/operations/notification-ops.ts": { count: 2, why: "marking notifications read stays writable (ADR-0016)" },
   "lib/operations/partner-ops.ts": {
-    count: 8,
-    why: "global Partners, promotion candidates and presets: admins only (ADR-0016); addEmailDomainToPartner (#631)",
+    count: 7,
+    why: "global Partners, promotion candidates and presets: admins only (ADR-0016)",
   },
-  "lib/operations/source-ops.ts": { count: 1, why: "sources (#634)" },
   "hooks/use-worker-queue.ts": { count: 6, why: "worker jobs (#633)" },
 };
 
 /** Server routes: path -> client write calls plus operations-layer writers imported. */
-const ROUTE_ALLOWED: Allowances = {
-  "app/api/browser/log/route.ts": { count: 1, why: "browser debug log, not a domain table" },
-};
+const ROUTE_ALLOWED: Allowances = {};
 
 /** Not browser writers, never counted. */
 const SKIPPED: Record<string, string> = {

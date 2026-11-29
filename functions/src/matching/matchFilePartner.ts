@@ -12,6 +12,7 @@
 
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
+import { addPartnerEmailDomain } from "../partners/emailLearning";
 import { getAuth } from "firebase-admin/auth";
 import { createLocalPartnerFromGlobal } from "./createLocalPartnerFromGlobal";
 import { isValidCompanyName } from "../utils/companyNameValidator";
@@ -470,25 +471,11 @@ async function learnEmailDomainFromPartnerMatch(
 
   const domainToLearn = decision.domainToLearn;
 
-  // Get partner and check if domain already known
-  const partnerDoc = await db.collection("partners").doc(partnerId).get();
-  if (!partnerDoc.exists) {
+  // Through Partner email learning, the one writer of a Partner's domains
+  // (#631): only the User's own Partner learns, and a known domain changes nothing.
+  if ((await addPartnerEmailDomain(db, userId, partnerId, domainToLearn)) !== "added") {
     return;
   }
-
-  const partnerData = partnerDoc.data()!;
-  const existingDomains: string[] = partnerData.emailDomains || [];
-
-  if (existingDomains.includes(domainToLearn)) {
-    return; // Already known
-  }
-
-  // Add domain to partner
-  await partnerDoc.ref.update({
-    emailDomains: FieldValue.arrayUnion(domainToLearn),
-    emailDomainsUpdatedAt: Timestamp.now(),
-    updatedAt: Timestamp.now(),
-  });
 
   console.log(
     `[PartnerMatch] Learned email domain "${domainToLearn}" for partner ${partnerId} ` +

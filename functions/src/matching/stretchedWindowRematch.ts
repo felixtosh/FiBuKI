@@ -149,7 +149,7 @@ export async function rematchStretchedWindows(
 
     let autoConnected = picks.map((p) => p.match.transactionId);
     if (options.apply) {
-      autoConnected = (await autoConnect(db, userId, file.id, picks)).map((p) => p.match.transactionId);
+      autoConnected = (await autoConnect(db, userId, file.id, picks)).connected.map((p) => p.match.transactionId);
       const logged = transactionSuggestionsActivity(fresh.transactionSuggestions, suggestions, "re-matching with the wider date window");
       await db.collection("files").doc(file.id).update({
         transactionSuggestions: suggestions,

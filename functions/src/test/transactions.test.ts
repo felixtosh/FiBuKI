@@ -512,7 +512,6 @@ describe("Transaction Cloud Functions", () => {
     it("bulkUpdateTransactions still takes what the chat agent's tool sends", async () => {
       store.setDoc("transactions", "tx-1", createTestTransaction({ userId }));
       store.setDoc("partners", "partner-1", { userId, name: "Mine" });
-      store.setDoc("noReceiptCategories", "cat-1", { userId, name: "Bank fees", templateId: "bank-fees" });
 
       const result = await bulkUpdateTransactionsCallable(makeCtx() as any, {
         ids: ["tx-1"],
@@ -522,9 +521,6 @@ describe("Transaction Cloud Functions", () => {
           partnerId: "partner-1",
           partnerType: "user",
           partnerMatchedBy: "ai",
-          noReceiptCategoryId: "cat-1",
-          noReceiptCategoryTemplateId: "bank-fees",
-          noReceiptCategoryMatchedBy: "manual",
         },
       });
 
@@ -534,13 +530,33 @@ describe("Transaction Cloud Functions", () => {
         description: "Bank fees",
         partnerId: "partner-1",
         partnerType: "user",
-        noReceiptCategoryId: "cat-1",
       });
+    });
+
+    // #630: a No-document Category is the categories module's to write; the
+    // agent's tool sends it to setNoReceiptCategoryForTransactions.
+    it("bulkUpdateTransactions refuses the category fields and writes nothing", async () => {
+      store.setDoc("transactions", "tx-1", createTestTransaction({ userId }));
+      store.setDoc("noReceiptCategories", "cat-1", { userId, name: "Bank fees", templateId: "bank-fees" });
+      const before = { ...store.getDoc("transactions", "tx-1") };
+
+      for (const data of [
+        { noReceiptCategoryId: "cat-1" },
+        { noReceiptCategoryId: null },
+        { noReceiptCategoryTemplateId: "bank-fees" },
+        { noReceiptCategoryMatchedBy: "manual" },
+        { description: "Bank fees", noReceiptCategoryId: "cat-1" },
+      ]) {
+        await expect(
+          bulkUpdateTransactionsCallable(makeCtx() as any, { ids: ["tx-1"], data: data as never })
+        ).rejects.toThrow("bulkUpdateTransactions does not write");
+      }
+      expect(store.getDoc("transactions", "tx-1")).toEqual(before);
     });
   });
 
-  // #621: every user shares one database, so a Partner or category id must be
-  // the caller's own (or a Global Partner) before a row may point at it.
+  // #621: every user shares one database, so a Partner id must be the caller's
+  // own (or a Global Partner) before a row may point at it.
   describe("bulkUpdateTransactions references", () => {
     const userId = "user-123";
     const makeCtx = () => ({
@@ -557,8 +573,6 @@ describe("Transaction Cloud Functions", () => {
       store.setDoc("partners", "mine", { userId, name: "Mine" });
       store.setDoc("partners", "theirs", { userId: "other-user", name: "Theirs" });
       store.setDoc("globalPartners", "global-1", { name: "Global" });
-      store.setDoc("noReceiptCategories", "my-cat", { userId, name: "Mine" });
-      store.setDoc("noReceiptCategories", "their-cat", { userId: "other-user", name: "Theirs" });
     });
 
     it("refuses another user's Partner, as not found, and writes nothing", async () => {
@@ -570,24 +584,13 @@ describe("Transaction Cloud Functions", () => {
       expect(store.getDoc("transactions", "tx-1")).toEqual(before);
     });
 
-    it("refuses another user's no-receipt category, as not found, and writes nothing", async () => {
-      const before = { ...store.getDoc("transactions", "tx-1") };
-      await expect(bulk({ noReceiptCategoryId: "their-cat" })).rejects.toThrow("No-receipt category not found");
-      await expect(bulk({ noReceiptCategoryId: "nope" })).rejects.toThrow("No-receipt category not found");
-      expect(store.getDoc("transactions", "tx-1")).toEqual(before);
-    });
-
-    it("takes the caller's own Partner, a Global Partner, the caller's category, and clears", async () => {
+    it("takes the caller's own Partner, a Global Partner, and clears", async () => {
       await bulk({ partnerId: "mine", partnerType: "user" });
       expect(store.getDoc("transactions", "tx-1")).toMatchObject({ partnerId: "mine", partnerType: "user" });
       await bulk({ partnerId: "global-1", partnerType: "global" });
       expect(store.getDoc("transactions", "tx-1")).toMatchObject({ partnerId: "global-1", partnerType: "global" });
       await bulk({ partnerId: null, partnerType: null });
       expect(store.getDoc("transactions", "tx-1")).toMatchObject({ partnerId: null, partnerType: null });
-      await bulk({ noReceiptCategoryId: "my-cat" });
-      expect(store.getDoc("transactions", "tx-1")?.noReceiptCategoryId).toBe("my-cat");
-      await bulk({ noReceiptCategoryId: null });
-      expect(store.getDoc("transactions", "tx-1")?.noReceiptCategoryId).toBeNull();
     });
 
     it("needs a partnerType with a partnerId, and no partnerType without one", async () => {

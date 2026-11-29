@@ -65,7 +65,7 @@ export function useCategories() {
 A Transaction dated in the Closed stretch (#794, ADR-0018) is refused by every edit and delete a User or a client can start, naming Closed Through: both update callables (the bulk one per row), `rollbackTransactionCallable` through `update_transaction`, the Partner, No-document Category, Accepted Receipt and Partial Payment callables and tools, `set_booking_accounts`, a suggestion's rejection and its undo, deleting or remapping its Import, `deleteTransactionsBySourceCallable` and `deleteSourceCallable` (whole, before anything is taken apart), a bank disconnect, a sync that replaces a Bank Account's rows, and a Cash Payment's correction and delete. The orphan cleanups keep a closed orphan. The browser cannot write Transactions at all. Inserts are never refused; a Cash Payment and a remap may not land before Tracked From. Automation leaves records outside the open stretch alone (#803).
 
 - `updateTransactionCallable` - Write what a foreign or 0% line is for the UVA (`foreignSupplyKind`, `saleSupplyKind`); refuses any other field (#621)
-- `bulkUpdateTransactionsCallable` - Write description, completion, Partner or no-receipt category onto many transactions; refuses any other field, and a Partner or category the caller may not use (#621)
+- `bulkUpdateTransactionsCallable` - Write description, completion or Partner onto many transactions; refuses any other field, and a Partner the caller may not use (#621). A No-document Category is not one of its fields (#630): see the No-document Categories module below
 - `deleteTransactionsBySourceCallable` - Delete all transactions for a source, through `deleteSourceTransactions`, which a bank sync whose start year changed also runs (#810): Files detached through the File Connection writer, each No-document Category's count lowered by the deleted Transactions that held it, the quota count lowered only by those it counted (not a finAPI sync's rows, which no writer counts) in the month it tracks (#799). `deleteSourceCallable` (the Bank Account itself) runs the same delete, and `deleteImportRecordCallable` runs it over that Import's Transactions only (`deleteTransactionDocs`, #825), so these four leave the same state behind: `deleteTransactionsBySourceCallable`, a bank sync's start year change, `deleteSourceCallable` and `deleteImportRecordCallable`. The last two check the Closed stretch first, before the Bank Account's Imports or the Import's CSV file go; `deleteSourceCallable` removes the Transactions' edit history and receipt searches last, after the Bank Account, best effort. Two deletes do not run it and lower neither count: the orphan cleanup (`deleteOrphanRows`, `functions/src/banking/orphanTransactions.ts`) and a Cash Payment's delete (`deleteCashPayment`, `functions/src/transactions/cashPayment.ts`)
 - `acceptReceiptOnlyCallable` - Record or revoke an Accepted Receipt ruling on a receipt-only transaction (#165)
 - `acceptPartialPaymentCallable` - Record or revoke an Accepted Partial Payment ruling on a tipped transaction the bank line does not cover (#554)
@@ -93,6 +93,27 @@ Next API route connects through the callable as the user (`lib/api/connect-file.
 It refuses a connect (reason `closed`), an Unlink, a Rejection with it and the Copy swap
 when the Transaction is in the Closed stretch (#801, ADR-0018), reading the settings inside
 its Firestore transaction; a row the same plan creates is an insert and passes.
+The automatic connects (the upload trigger and refresh matches, find-receipt, Partner
+matching) pass `onlyUnconnectedFile`: a File the writer reads, inside its transaction,
+as already on another Transaction is refused, so two runs that both judged it
+unconnected leave it on one (#841). A further instalment (#615) and a paired connect
+(#571) are exempt, as the matcher's own selection exempts them.
+
+**A File Connection records what it taught its Partner** (`taught` on the record, #606):
+the Partner, the email domain only if this connect added it, and the file source
+patterns it created or counted (an automated connect has none). A plain Unlink keeps
+the domain and lowers the record's search pattern as before. An Unlink with a Rejection
+takes back exactly what was taught: the domain goes unless another File Connection of
+that Partner has a File from the same sender, and the other taught patterns lose one
+use. Only what the connect itself added is taken back: a domain File Partner matching
+learned from the File before the connect stays, and so does a pattern another File
+Connection on the same Transaction counted. The record is written with `taught` pending,
+so it is never read as one from before #606, and a Rejection that lands before the
+lesson is honoured once the lesson has. After a Partner merge the lesson is taken back on
+the Partner that stays. A record from before #606 falls back to the File's sender domain
+and the Transaction's Partner. `listEmailDomainSuspectsCallable` (`listEmailDomainSuspects`,
+admins only) lists one domain on several Partners and a domain on a Partner with no
+File from that sender; it writes nothing.
 
 A File dated in the Closed stretch (#801) keeps its facts: the one File-facts applier
 refuses the panel's and MCP's corrections and the not-invoice ruling, and a correction that
@@ -106,6 +127,9 @@ and tools. Deleting or splitting a Closed File, or a File on a Closed Transactio
 the folder sync leaves such a File. Lifting a Rejection refuses a Closed Transaction.
 - `updateFileCallable` - Update file metadata
 - `assignPartnerToFileCallable` / `removePartnerFromFileCallable` - A File's Partner, through `functions/src/files/filePartner.ts`, the path MCP's `assign_partner_to_file` / `remove_partner_from_file` use too: the User's own or a Global Partner, the Partner worker cancelled on a manual assign, a removed automatic assignment recorded on the Partner (#627)
+- **Partner email learning** (`functions/src/partners/emailLearning.ts`, #631) is the only writer of a Partner's `emailDomains` and `emailSearchPatterns`. Each change is one transaction on the Partner, a pattern is found by its text (never its position), and a domain change stamps `emailDomainsUpdatedAt`; the changed list re-runs File matching for the Partner. Only the User's own Partner learns. What a File Connection teaches, File Partner matching and the Gmail learn-pattern and disconnect routes all go through it; `partners/__tests__/emailLearning-one-writer.test.ts` fails on a writer outside it. The Partners table is read-only for the browser. Its two callables:
+  - `addEmailDomainToPartnerCallable` (`addEmailDomainToPartner`) - The connect overlay's "add this domain": `{ partnerId, domain }`; refuses anything that is not a host name
+  - `removeEmailPatternFromPartnerCallable` (`removeEmailPatternFromPartner`) - The Partner panel's "remove this pattern": `{ partnerId, pattern }`, by the pattern's text
 - `deleteFileCallable` - Delete a file: hides it, undone by `restoreFile`, never touches the stored bytes. Refuses a FiBuKI-generated invoice document (ADR-0006)
 - `purgeFilesCallable` - Purge deleted files: destroys the stored bytes (verified) and reduces the record to dedup keys. Deleted-files view only; never on the MCP/tool surface
 - `splitFileCallable` / `dismissSplitSuggestionCallable` - Split a PDF holding several invoices or Receipts into one File per range (parts take over the File Connections, the original is deleted and cannot be restored while a part lives), and "not a bundle" for the Extraction's split suggestion (#550)
@@ -130,7 +154,16 @@ the folder sync leaves such a File. Lifting a Rejection refuses a Closed Transac
 - `previewUntrackedImportCallable` (`previewUntrackedImport`) - Read-only (#805). Takes an Import's rows counted per month and answers how many lie before Tracked From, per fiscal year, with the settings change for "track as closed" (Tracked From back to the earliest such fiscal year; while nothing is closed, Closed Through to the month before the old Tracked From) and "track as open" (only while nothing is closed). The Import page sends the chosen change to `updateFiscalYears`; first setup sends its picks there too, so neither is a second settings writer
 - `getBankAccountsNoLongerInUseCallable` (`getBankAccountsNoLongerInUse`) - Read-only (#817). The ids of the User's Bank Accounts that are no longer in use: at least one Transaction, the latest dated on or before Closed Through, no finAPI or TrueLayer connection. Derived on every call through the one rule (`sources/bankAccountUse.ts`), never stored: it reads the stored Closed Through (and stores no default), and one Transaction per unconnected Bank Account. The Bank Account list groups by it, and the pickers (Cash Box, linked account, link to existing) order by it
 - `getUntrackedFilesHintCallable` / `dismissUntrackedFilesHintCallable` (`getUntrackedFilesHint`, `dismissUntrackedFilesHint`) - Files dated before Tracked From are kept, never skipped; the hint counts the ones not yet seen per fiscal year, and dismissing stores the counts shown in `users/{uid}/settings/untrackedFilesHint` (server-only), so the hint comes back only for later documents
-- `assignReceiptLostCategoryCallable` (`assignReceiptLostCategory`) / `removeNoReceiptCategoryCallable` (`removeNoReceiptCategory`) / `migrateNoReceiptCategoryRefsCallable` (`migrateNoReceiptCategoryRefs`) - The web's Receipt Lost, category removal and orphaned-category migration, moved server-side because Transactions are read-only for the browser. The first two refuse a closed Transaction; the migration keeps a closed Transaction's reference and counts it in `keptClosed`. Removal is one writer with MCP's `remove_no_receipt_category`
+- **The No-document Categories module** (`functions/src/noReceiptCategories/`, #629, #630) is the only writer of a No-document Category and of a Transaction's category fields (`noReceiptCategoryId`, `noReceiptCategoryTemplateId`, `noReceiptCategoryMatchedBy`, `noReceiptCategoryConfidence`, `receiptLostEntry`, `categorySuggestions`); the browser reads the table and writes nothing. Every assign and remove moves the category's `transactionCount` in the transaction that changes the row, and only when the row's category actually changes, so repeating one counts once. What a write teaches runs after it, one teaching run at a time per User; a lesson that does not finish within `CATEGORY_LESSON_TIMEOUT_MS` is logged and skipped. Its `__tests__/one-writer.test.ts` fails on a writer outside the folder. Each callable refuses a closed Transaction and another User's ids:
+  - `assignNoReceiptCategoryCallable` (`assignNoReceiptCategory`) - Assign a category (the User, or an accepted suggestion). Takes back a recorded removal of the Transaction and re-runs the Partner's category learning. One writer with MCP's `assign_no_receipt_category`
+  - `assignReceiptLostCategoryCallable` (`assignReceiptLostCategory`) - Mark a Transaction "receipt lost": `{ transactionId, reason, description? }`. The reason is required; the User's Receipt Lost category is found on the server (seeded if missing). The only writer of `receiptLostEntry`
+  - `removeNoReceiptCategoryCallable` (`removeNoReceiptCategory`) - Remove a Transaction's category, with what it teaches: an automatic or suggested one is recorded on the category as a manual removal, the Partner stores the removal and re-learns, and category matching runs again for the Transaction. One writer with MCP's `remove_no_receipt_category`
+  - `setNoReceiptCategoryForTransactionsCallable` (`setNoReceiptCategoryForTransactions`) - The chat agent's bulk category edit, its only caller: `{ ids, categoryId | null }`, each row once through the assign and remove above and logged as the assistant's. What the rows teach is taught once after all are written: one learning run per Partner and category
+  - `seedNoReceiptCategoriesCallable` (`seedNoReceiptCategories`) - Give the caller a category for every template they have none for. Idempotent; seeds nothing while a data import runs
+  - `retriggerNoReceiptCategoriesCallable` (`retriggerNoReceiptCategories`) - The admin categories page's repair of the caller's own categories: seed, re-point orphaned references, recount
+  - `removePartnerFromNoReceiptCategoryCallable` (`removePartnerFromNoReceiptCategory`) - Take one Partner off a category's `matchedPartnerIds`
+  - `migrateNoReceiptCategoryRefsCallable` (`migrateNoReceiptCategoryRefs`) - Re-point Transactions whose category no longer exists; keeps a closed Transaction's reference and counts it in `keptClosed`
+  - Automatic matching (`matchCategories` and the Transaction and category triggers) stores its result through the module's `categoryMatchWriter`, so an automatic assignment counts too
 
 **UVA filing:**
 - `markUvaPeriodFiledCallable` - Record what was filed for a period (append-only, editable figures); refused while the period has blockers

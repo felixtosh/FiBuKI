@@ -27,7 +27,7 @@ interface CategoryDetailPanelProps {
 
 export function CategoryDetailPanel({ category, onClose }: CategoryDetailPanelProps) {
   const { userId } = useAuth();
-  const { updateCategory } = useNoReceiptCategories();
+  const { removePartnerFromCategory } = useNoReceiptCategories();
   const { partners: allPartners } = usePartners();
   const [manualTransactions, setManualTransactions] = useState<Transaction[]>([]);
   const [autoTransactions, setAutoTransactions] = useState<Transaction[]>([]);
@@ -74,12 +74,7 @@ export function CategoryDetailPanel({ category, onClose }: CategoryDetailPanelPr
   }, [category.id, userId]);
 
   const handleRemovePartner = async (partnerId: string) => {
-    const updatedPartnerIds = category.matchedPartnerIds.filter(
-      (id) => id !== partnerId
-    );
-    await updateCategory(category.id, {
-      matchedPartnerIds: updatedPartnerIds,
-    });
+    await removePartnerFromCategory(category.id, partnerId);
   };
 
   return (
