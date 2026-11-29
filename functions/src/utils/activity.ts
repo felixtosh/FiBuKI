@@ -13,11 +13,12 @@
  */
 
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import type { ActivityLevel } from "./activityLevel";
 
 /** Who made the change. The chat agent and external AI clients are `ai`. */
 export type ActivityActor = "auto" | "ai" | "manual" | "suggestion";
 
-export type ActivityLevel = "decision" | "outcome" | "info";
+export type { ActivityLevel };
 
 export interface ActivityInput {
   /** What happened, e.g. `partner_assigned`, `extracted`, `suggestions_updated`. */
