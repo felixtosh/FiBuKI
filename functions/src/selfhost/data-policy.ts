@@ -193,6 +193,9 @@ export const SUBTREE_POLICIES: Readonly<Record<string, CollectionPolicy>> = {
   passkeys: { read: "authed", create: "none", update: "none", delete: "none" },
   backupCodes: denied,
   system: denied, // learningQueue etc. — server-only
+  // Stored No-document Category lessons (#848): server-only jobs that carry
+  // bank-line text; written with the row, run and deleted by the server.
+  categoryLessons: denied,
 };
 
 /**

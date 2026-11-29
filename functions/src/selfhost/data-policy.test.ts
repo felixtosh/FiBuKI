@@ -169,6 +169,22 @@ describe("the data plane enforces it", () => {
     expect(after.data()).toEqual(data);
   });
 
+  it("stored category lessons (#848) are neither readable nor writable", async () => {
+    expect(SUBTREE_POLICIES.categoryLessons).toEqual({ read: "none", create: "none", update: "none", delete: "none" });
+    const path = `users/${USER}/categoryLessons/tx-1_c-1`;
+    await getFirestore().doc(path).set({ userId: USER, status: "pending", removal: { name: "Vendor" } });
+    expect((await call("get", { path })).status).toBe(403);
+    for (const op of [
+      { type: "set", path, data: { status: "failed" } },
+      { type: "update", path, data: { status: "failed" } },
+      { type: "delete", path },
+    ]) {
+      const r = await call("write", { ops: [op] });
+      expect(r.status, `${op.type} -> ${r.text}`).toBe(403);
+    }
+    expect((await getFirestore().doc(path).get()).data()).toMatchObject({ status: "pending" });
+  });
+
   it("the inbound email lock (#626) is neither readable nor writable", async () => {
     const path = `users/${USER}/settings/inboundEmail`;
     await getFirestore().doc(path).set({ updatedAt: 1 });

@@ -1608,6 +1608,29 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       required: ["transactionId"],
     },
   },
+  {
+    name: "set_no_receipt_category_for_transactions",
+    annotation: "write",
+    description:
+      "Assign one no-receipt category to many transactions, or remove each one's category (categoryId null). " +
+      "Each row is assigned or removed as assign_no_receipt_category / remove_no_receipt_category would; " +
+      "returns how many succeeded and why each failed row failed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        transactionIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "The transaction IDs (at most 1000)",
+        },
+        categoryId: {
+          type: ["string", "null"],
+          description: "The category ID to assign, or null to remove each transaction's category",
+        },
+      },
+      required: ["transactionIds", "categoryId"],
+    },
+  },
 
   // =========================================================================
   // UVA (read-only)

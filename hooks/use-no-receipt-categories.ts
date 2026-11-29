@@ -119,15 +119,9 @@ export function useNoReceiptCategories() {
     async (
       transactionId: string,
       categoryId: string,
-      matchedBy: "manual" | "suggestion" = "manual",
-      confidence?: number
+      matchedBy: "manual" | "suggestion" = "manual"
     ): Promise<void> => {
-      await assignCategoryToTransaction(
-        transactionId,
-        categoryId,
-        matchedBy,
-        confidence
-      );
+      await assignCategoryToTransaction(transactionId, categoryId, matchedBy);
     },
     []
   );

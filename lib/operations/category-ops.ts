@@ -107,19 +107,19 @@ export async function initializeUserCategories(): Promise<{ created: number; ski
 // ============ Transaction Category Assignment ============
 
 /**
- * Assign a category to a Transaction. The server marks the Transaction
- * complete, counts it and teaches the category matcher (#164, #629).
+ * Assign a category to a Transaction: the User picked it, or accepted a
+ * suggestion. The server marks the Transaction complete, counts it, reads the
+ * confidence from the row and teaches the category matcher (#164, #629, #838).
  */
 export async function assignCategoryToTransaction(
   transactionId: string,
   categoryId: string,
-  matchedBy: "manual" | "suggestion" | "auto",
-  confidence?: number
+  matchedBy: "manual" | "suggestion"
 ): Promise<void> {
   await callFunction<
-    { transactionId: string; categoryId: string; matchedBy: "manual" | "suggestion" | "auto"; confidence?: number },
+    { transactionId: string; categoryId: string; matchedBy: "manual" | "suggestion" },
     { success: boolean; transactionId: string; categoryId: string; categoryName: string }
-  >("assignNoReceiptCategory", { transactionId, categoryId, matchedBy, confidence });
+  >("assignNoReceiptCategory", { transactionId, categoryId, matchedBy });
 }
 
 /**
