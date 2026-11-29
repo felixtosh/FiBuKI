@@ -19,6 +19,7 @@
  * `__tests__/one-writer.test.ts` fails on a writer outside this folder.
  */
 
+import { randomUUID } from "crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { assertTransactionEditable } from "../transactions/writableFields";
 import { fiscalYearsGuard, stretchOf } from "../fiscalYears/fiscalYears";
@@ -39,30 +40,86 @@ const PARTNERS = "partners";
 // ============ What an assign or a remove teaches, after the write ============
 
 /**
- * What a run of assigns and removes has to teach, collected while the rows
- * are written and taught once afterwards: a Partner's stored removals in
- * order, each Partner and category pair's learning once however many rows
- * named it, and one re-match for every Transaction that lost its category.
+ * A lesson is what one assign or remove teaches: the Partner's stored removal
+ * (or its taking back), the Partner and category pair's learning, and for a
+ * removal the re-match of the Transaction. It is a stored job (#848), in the
+ * User's `users/{uid}/categoryLessons`, written in the same transaction as the
+ * row: a write that commits has its lesson, one that rolls back has none.
+ *
+ * The User's teaching queue (below) runs it right after the write. A lesson
+ * that fails or times out waits `retryDelayMs` and is tried again, at most
+ * `CATEGORY_LESSON_MAX_ATTEMPTS` times, then kept as `failed`. One a process
+ * was running when it went away keeps a claim that goes stale after
+ * `CATEGORY_LESSON_CLAIM_STALE_MS`. The five-minute sweep (`lessons.ts`)
+ * resumes both, the stored-job pattern of the export queue
+ * (user-export/processUserExportQueue.ts). Every lesson is safe to run twice:
+ * a stored removal is not stored again, learning reads the Partner's current
+ * Transactions, and the re-match only fills a row that has no category.
+ * Server-only: the browser's data plane has no policy for the table.
  */
-export interface CategoryLessons {
-  partnerRemovals: Array<{
+const LESSONS = "categoryLessons";
+
+interface StoredLesson {
+  userId: string;
+  /** The request that wrote it: lessons of one request are taught together. */
+  batchId: string;
+  status: "pending" | "running" | "failed";
+  attempts: number;
+  createdAt: Timestamp;
+  notBefore: Timestamp | null;
+  claimedAt: Timestamp | null;
+  error?: string;
+  removal?: {
     kind: "store" | "clear";
     partnerId: string;
     categoryId: string;
     transactionId: string;
-    tx: Data;
-  }>;
-  learn: Map<string, { partnerId: string; categoryId: string; transactionId: string }>;
-  rematch: Set<string>;
+    partner: string | null;
+    name: string;
+    reference: string | null;
+  };
+  learn?: { partnerId: string; categoryId: string; transactionId: string };
+  rematch?: string;
 }
 
-export function newCategoryLessons(): CategoryLessons {
-  return { partnerRemovals: [], learn: new Map(), rematch: new Set() };
+function lessonsOf(db: Db, userId: string) {
+  return db.collection("users").doc(userId).collection(LESSONS);
+}
+
+function newLesson(userId: string, batchId: string, now: Timestamp, what: Pick<StoredLesson, "removal" | "learn" | "rematch">): StoredLesson {
+  return { userId, batchId, status: "pending", attempts: 0, createdAt: now, notBefore: null, claimedAt: null, ...what };
+}
+
+/** What a stored removal keeps of the row: the Partner's negative example. */
+function removalOf(kind: "store" | "clear", partnerId: string, categoryId: string, transactionId: string, row: Data) {
+  return {
+    kind,
+    partnerId,
+    categoryId,
+    transactionId,
+    partner: (row.partner as string | undefined) || null,
+    name: (row.name as string | undefined) || "",
+    reference: (row.reference as string | undefined) || null,
+  };
 }
 
 /**
- * How a write teaches: by default on its own, right after it; into the
- * caller's `lessons` when many rows are written in one request; not at all
+ * The lessons of one request: each row's lesson is stored with the row, and
+ * the request starts teaching once, after its last row, so the rows of a bulk
+ * edit teach together (one learning run per Partner and category).
+ */
+export interface CategoryLessons {
+  batchId: string;
+  stored: number;
+}
+
+export function newCategoryLessons(): CategoryLessons {
+  return { batchId: randomUUID(), stored: 0 };
+}
+
+/**
+ * How a write teaches: by default on its own, right after it; with the
+ * request's `lessons` when many rows are written in one request; not at all
  * with `false`, for a row that is going away rather than being corrected.
  */
 export interface TeachOptions {
@@ -73,15 +130,30 @@ export interface TeachOptions {
  * How long one lesson (a Partner's stored removal, one Partner and category
  * pair's learning, one re-match) may take. Learning makes two or three model
  * calls, each without a timeout of its own; one that never answers is given
- * up on here, logged, and the next lesson runs. The work it started is not
- * cancelled, only no longer waited for.
+ * up on here, logged, and left for a retry. The work it started is not
+ * cancelled, only no longer waited for, so the lesson is not marked done.
  */
 export const CATEGORY_LESSON_TIMEOUT_MS = 90_000;
 let lessonTimeoutMs = CATEGORY_LESSON_TIMEOUT_MS;
 
+/** How often a lesson is tried before it is kept as failed. */
+export const CATEGORY_LESSON_MAX_ATTEMPTS = 3;
+/** How long a lesson that failed waits before its next try. */
+export const CATEGORY_LESSON_RETRY_DELAY_MS = 5 * 60_000;
+let retryDelayMs = CATEGORY_LESSON_RETRY_DELAY_MS;
+/** A claim older than this is a process's that went away; another run takes the lesson over. */
+export const CATEGORY_LESSON_CLAIM_STALE_MS = 15 * 60_000;
+/** The most lessons one run claims; a run that claimed this many queues the next. */
+const LESSONS_PER_RUN = 500;
+
 /** For tests: a shorter lesson timeout. No argument restores `CATEGORY_LESSON_TIMEOUT_MS`. */
 export function setCategoryLessonTimeoutForTest(ms: number = CATEGORY_LESSON_TIMEOUT_MS): void {
   lessonTimeoutMs = ms;
+}
+
+/** For tests: a shorter retry delay. No argument restores `CATEGORY_LESSON_RETRY_DELAY_MS`. */
+export function setCategoryLessonRetryDelayForTest(ms: number = CATEGORY_LESSON_RETRY_DELAY_MS): void {
+  retryDelayMs = ms;
 }
 
 /**
@@ -91,18 +163,32 @@ export function setCategoryLessonTimeoutForTest(ms: number = CATEGORY_LESSON_TIM
  * User's bulk edit or behind a model call that hangs for them.
  */
 const teachingByUser = new Map<string, Promise<void>>();
+let paused = false;
+
+/** For tests: as if the process went away right after its writes (nothing teaches in it). */
+export function __pauseCategoryTeachingForTest(pause: boolean): void {
+  paused = pause;
+}
+
+/** For tests: as if the process restarted. Returns the dropped runs, settled. */
+export function __forgetCategoryTeachingForTest(): Promise<unknown> {
+  const dropped = [...teachingByUser.values()];
+  teachingByUser.clear();
+  return Promise.allSettled(dropped);
+}
 
 /**
- * Teach what was collected, after the writes, without holding the caller, as
- * the browser did. A failure or a timeout is logged; the assigns and removes
- * it follows stay done, and the User's next run still runs.
+ * Run the User's stored lessons that are due, after the writes, without
+ * holding the caller, as the browser did. A failure or a timeout is logged
+ * and left for a retry; the assigns and removes it follows stay done, and the
+ * User's next run still runs.
  */
-export function teachCategoryLessons(db: Db, userId: string, lessons: CategoryLessons): void {
-  if (lessons.partnerRemovals.length === 0 && lessons.learn.size === 0 && lessons.rematch.size === 0) return;
+export function teachCategoryLessons(db: Db, userId: string): void {
+  if (paused) return;
   const before = teachingByUser.get(userId) ?? Promise.resolve();
   const run: Promise<void> = before
     .catch(() => undefined)
-    .then(() => runLessons(db, userId, lessons))
+    .then(() => runStoredLessons(db, userId))
     .catch((error) => console.error("[categories] teaching run failed:", error))
     .finally(() => {
       if (teachingByUser.get(userId) === run) teachingByUser.delete(userId);
@@ -110,8 +196,20 @@ export function teachCategoryLessons(db: Db, userId: string, lessons: CategoryLe
   teachingByUser.set(userId, run);
 }
 
-/** One lesson, given up on after the timeout. Never rejects. */
-async function lesson(label: string, work: () => Promise<unknown>): Promise<void> {
+/**
+ * The sweep: every User with a lesson waiting gets a run, and it resolves when
+ * those runs have finished. Returns how many Users had one.
+ */
+export async function resumeCategoryLessons(db: Db): Promise<number> {
+  const waiting = await db.collectionGroup(LESSONS).where("status", "in", ["pending", "running"]).get();
+  const users = [...new Set(waiting.docs.map((d) => d.data().userId).filter(isDocId))];
+  for (const userId of users) teachCategoryLessons(db, userId);
+  await Promise.all(users.map((userId) => teachingByUser.get(userId)));
+  return users.length;
+}
+
+/** One lesson, given up on after the timeout. Never rejects: null when done, else why not. */
+async function lesson(label: string, work: () => Promise<unknown>): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<"timeout">((resolve) => {
     timer = setTimeout(() => resolve("timeout"), lessonTimeoutMs);
@@ -119,30 +217,122 @@ async function lesson(label: string, work: () => Promise<unknown>): Promise<void
   try {
     const outcome = await Promise.race([work().then(() => "done" as const), timedOut]);
     if (outcome === "timeout") {
-      console.error(`[categories] ${label} did not finish within ${lessonTimeoutMs} ms: skipped`);
+      const why = `${label} did not finish within ${lessonTimeoutMs} ms`;
+      console.error(`[categories] ${why}: left for a retry`);
+      return why;
     }
+    return null;
   } catch (error) {
     console.error(`[categories] ${label} failed:`, error);
+    return `${label} failed: ${error instanceof Error ? error.message : String(error)}`;
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
-async function runLessons(db: Db, userId: string, lessons: CategoryLessons): Promise<void> {
-  for (const r of lessons.partnerRemovals) {
-    await lesson("partner category removal", () =>
-      r.kind === "store"
-        ? storePartnerCategoryRemoval(db, userId, r.partnerId, r.categoryId, r.transactionId, r.tx)
-        : clearPartnerCategoryRemoval(db, userId, r.partnerId, r.categoryId, r.transactionId)
+function due(stored: StoredLesson, now: number): boolean {
+  if (stored.status === "pending") return !stored.notBefore || stored.notBefore.toMillis() <= now;
+  if (stored.status === "running") return !stored.claimedAt || stored.claimedAt.toMillis() <= now - CATEGORY_LESSON_CLAIM_STALE_MS;
+  return false;
+}
+
+type Claimed = { ref: FirebaseFirestore.DocumentReference; lesson: StoredLesson };
+
+/** Claim the User's due lessons, oldest first, each in a transaction that reads it. */
+async function claimLessons(db: Db, userId: string): Promise<Claimed[]> {
+  const waiting = await lessonsOf(db, userId).where("status", "in", ["pending", "running"]).get();
+  const candidates = waiting.docs
+    .filter((d) => due(d.data() as StoredLesson, Date.now()))
+    .sort((a, b) => (a.data().createdAt as Timestamp).toMillis() - (b.data().createdAt as Timestamp).toMillis())
+    .slice(0, LESSONS_PER_RUN);
+
+  const claimed: Claimed[] = [];
+  for (const candidate of candidates) {
+    const lessonNow = await db.runTransaction(async (t) => {
+      const snap = await t.get(candidate.ref);
+      if (!snap.exists) return null;
+      const stored = snap.data() as StoredLesson;
+      if (!due(stored, Date.now())) return null;
+      if (stored.attempts >= CATEGORY_LESSON_MAX_ATTEMPTS) {
+        // Claimed that often and never settled: the process went away each time.
+        t.update(candidate.ref, { status: "failed", error: stored.error ?? `not finished after ${stored.attempts} attempts` });
+        return null;
+      }
+      const attempts = stored.attempts + 1;
+      t.update(candidate.ref, { status: "running", attempts, claimedAt: Timestamp.now() });
+      return { ...stored, attempts };
+    });
+    if (lessonNow) claimed.push({ ref: candidate.ref, lesson: lessonNow });
+  }
+  return claimed;
+}
+
+async function runStoredLessons(db: Db, userId: string): Promise<void> {
+  const claimed = await claimLessons(db, userId);
+  const batches = new Map<string, Claimed[]>();
+  for (const c of claimed) batches.set(c.lesson.batchId, [...(batches.get(c.lesson.batchId) ?? []), c]);
+  for (const batch of batches.values()) await runBatch(db, userId, batch);
+  if (claimed.length === LESSONS_PER_RUN) teachCategoryLessons(db, userId);
+}
+
+/**
+ * One request's lessons: the Partner's stored removals in order, each Partner
+ * and category pair's learning once however many rows named it, and one
+ * re-match for every Transaction that lost its category. Then each lesson is
+ * settled: gone when all of it ran, else left for a retry or kept as failed.
+ */
+async function runBatch(db: Db, userId: string, batch: Claimed[]): Promise<void> {
+  const failed = new Map<string, string>();
+  const fail = (refs: Claimed[], why: string | null) => {
+    if (why) for (const c of refs) if (!failed.has(c.ref.path)) failed.set(c.ref.path, why);
+  };
+
+  for (const c of batch) {
+    const r = c.lesson.removal;
+    if (!r) continue;
+    fail(
+      [c],
+      await lesson("partner category removal", () =>
+        r.kind === "store"
+          ? storePartnerCategoryRemoval(db, userId, r.partnerId, r.categoryId, r.transactionId, r)
+          : clearPartnerCategoryRemoval(db, userId, r.partnerId, r.categoryId, r.transactionId)
+      )
     );
   }
-  for (const pair of lessons.learn.values()) {
-    await lesson("partner category learning", () =>
-      learnPartnerCategory(userId, pair.partnerId, pair.categoryId, pair.transactionId)
-    );
+
+  const pairs = new Map<string, { pair: NonNullable<StoredLesson["learn"]>; of: Claimed[] }>();
+  for (const c of batch) {
+    const pair = c.lesson.learn;
+    if (!pair) continue;
+    const key = `${pair.partnerId}|${pair.categoryId}`;
+    pairs.set(key, { pair, of: [...(pairs.get(key)?.of ?? []), c] });
   }
-  if (lessons.rematch.size > 0) {
-    await lesson("category re-matching", () => rematchTransactions(userId, [...lessons.rematch]));
+  for (const { pair, of } of pairs.values()) {
+    fail(of, await lesson("partner category learning", () => learnPartnerCategory(userId, pair.partnerId, pair.categoryId, pair.transactionId)));
+  }
+
+  const rematch = batch.filter((c) => isDocId(c.lesson.rematch));
+  if (rematch.length > 0) {
+    const ids = [...new Set(rematch.map((c) => c.lesson.rematch as string))];
+    fail(rematch, await lesson("category re-matching", () => rematchTransactions(userId, ids)));
+  }
+
+  for (const c of batch) {
+    const why = failed.get(c.ref.path);
+    try {
+      if (!why) await c.ref.delete();
+      else if (c.lesson.attempts >= CATEGORY_LESSON_MAX_ATTEMPTS) await c.ref.update({ status: "failed", error: why });
+      else {
+        await c.ref.update({
+          status: "pending",
+          error: why,
+          claimedAt: null,
+          notBefore: Timestamp.fromMillis(Date.now() + retryDelayMs),
+        });
+      }
+    } catch (error) {
+      console.error("[categories] settling a lesson failed:", error);
+    }
   }
 }
 
@@ -398,6 +588,10 @@ export async function assignNoReceiptCategoryToTransaction(
   await assertTransactionEditable(db, userId, txBefore.data()!);
   if (!categoryBefore.exists || categoryBefore.data()?.userId !== userId) throw new Error(notFound.category);
 
+  const { lessons, own } = lessonsFor(options);
+  // Named before the transaction, so a retried callback writes the same lesson.
+  const lessonRef = lessons ? lessonsOf(db, userId).doc() : null;
+
   const written = await db.runTransaction(async (t) => {
     const [txSnap, categorySnap] = await t.getAll(txRef, categoryRef);
     if (!txSnap.exists || txSnap.data()?.userId !== userId) throw new Error(notFound.transaction);
@@ -448,21 +642,25 @@ export async function assignNoReceiptCategoryToTransaction(
     t.update(categoryRef, categoryUpdate);
     if (left) t.update(left, { transactionCount: FieldValue.increment(-1), updatedAt: now });
 
+    // What the User's own choice teaches, stored with it (see `TeachOptions`).
+    const teaches = !!lessonRef && !!lessons && !!partnerId && (matchedBy === "manual" || matchedBy === "suggestion");
+    if (teaches) {
+      t.set(lessonRef!, newLesson(userId, lessons!.batchId, now, {
+        removal: removalOf("clear", partnerId!, categoryId, transactionId, txData),
+        learn: { partnerId: partnerId!, categoryId, transactionId },
+      }));
+    }
+
     return {
-      partnerId: partnerId ?? null,
       partnerAdded,
       categoryName: categoryData.name as string,
       categoryTemplateId: (categoryData.templateId as string | undefined) ?? null,
-      tx: txData,
+      teaches,
     };
   });
 
-  const { lessons, own } = lessonsFor(options);
-  if (lessons && written.partnerId && (matchedBy === "manual" || matchedBy === "suggestion")) {
-    lessons.partnerRemovals.push({ kind: "clear", partnerId: written.partnerId, categoryId, transactionId, tx: written.tx });
-    lessons.learn.set(`${written.partnerId}|${categoryId}`, { partnerId: written.partnerId, categoryId, transactionId });
-  }
-  if (lessons && own) teachCategoryLessons(db, userId, lessons);
+  if (lessons && written.teaches) lessons.stored++;
+  if (lessons && own && lessons.stored > 0) teachCategoryLessons(db, userId);
 
   return {
     transactionId,
@@ -592,6 +790,8 @@ export async function removeNoReceiptCategoryFromTransaction(
 ): Promise<RemovedNoReceiptCategory> {
   const own = await ownTransaction(db, userId, transactionId);
   const { lessons, own: ownLessons } = lessonsFor(options);
+  // Named before the transaction, so a retried callback writes the same lesson.
+  const lessonRef = lessons ? lessonsOf(db, userId).doc() : null;
 
   const result = await db.runTransaction(async (t) => {
     const txSnap = await t.get(own.ref);
@@ -608,7 +808,7 @@ export async function removeNoReceiptCategoryFromTransaction(
       partner: (tx.partner as string | undefined) ?? null,
       name: (tx.name as string | undefined) ?? "",
     };
-    if (!categoryId) return { removed: false, ...said, isComplete: !!tx.isComplete, tx };
+    if (!categoryId) return { removed: false, ...said, isComplete: !!tx.isComplete };
 
     const categoryRef = db.collection(CATEGORIES).doc(categoryId);
     const category = await t.get(categoryRef);
@@ -641,24 +841,26 @@ export async function removeNoReceiptCategoryFromTransaction(
           : {}),
       });
     }
-    return { removed: true, ...said, isComplete: hasFiles, tx };
+    // What the removal teaches, stored with it.
+    if (lessonRef && lessons) {
+      const taught = said.matchedBy === "auto" || said.matchedBy === "suggestion" || said.matchedBy === "manual";
+      const partnerLesson = said.partnerId && taught ? said.partnerId : null;
+      t.set(lessonRef, newLesson(userId, lessons.batchId, now, {
+        ...(partnerLesson
+          ? {
+              removal: removalOf("store", partnerLesson, categoryId, transactionId, tx),
+              learn: { partnerId: partnerLesson, categoryId, transactionId },
+            }
+          : {}),
+        rematch: transactionId,
+      }));
+    }
+    return { removed: true, ...said, isComplete: hasFiles };
   });
 
-  const { tx, ...said } = result;
-  if (lessons && said.removed && said.categoryId) {
-    const taught = said.matchedBy === "auto" || said.matchedBy === "suggestion" || said.matchedBy === "manual";
-    if (said.partnerId && taught) {
-      lessons.partnerRemovals.push({ kind: "store", partnerId: said.partnerId, categoryId: said.categoryId, transactionId, tx });
-      lessons.learn.set(`${said.partnerId}|${said.categoryId}`, {
-        partnerId: said.partnerId,
-        categoryId: said.categoryId,
-        transactionId,
-      });
-    }
-    lessons.rematch.add(transactionId);
-  }
-  if (lessons && ownLessons) teachCategoryLessons(db, userId, lessons);
-  return said;
+  if (lessons && result.removed) lessons.stored++;
+  if (lessons && ownLessons && lessons.stored > 0) teachCategoryLessons(db, userId);
+  return result;
 }
 
 // ============ Many rows at once ============
@@ -729,7 +931,7 @@ export async function setNoReceiptCategoryForTransactions(
       result.errors.push({ id: String(id), error: notTheirs ? "Not found" : message });
     }
   }
-  teachCategoryLessons(db, userId, lessons);
+  if (lessons.stored > 0) teachCategoryLessons(db, userId);
   return result;
 }
 
