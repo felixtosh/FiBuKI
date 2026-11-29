@@ -7,7 +7,7 @@ import { createCallable, HttpsError } from "../utils/createCallable";
 import { checkTransactionQuota, incrementTransactionCount } from "../billing/checkTransactionQuota";
 import { toDateSafe } from "../utils/toDateSafe";
 import { normalizeTransactionType } from "./transactionType";
-import { computeDedupeHash, splitDuplicates } from "./dedupe";
+import { computeDedupeHash, createTransactions, splitDuplicates } from "./dedupe";
 import { externalRowIdsFromReferences, readExternalRowId } from "./externalRowId";
 import { readFiscalYears, splitUntracked, stretchOf } from "../fiscalYears/fiscalYears";
 
@@ -201,15 +201,11 @@ export const bulkCreateTransactionsCallable = createCallable<
       });
     };
     // A CSV column's id finds a stored line only on the same day and amount (#804).
-    const { fresh, duplicates, reusedIds: reusedIdCount } = await splitDuplicates(
-      ctx.db,
-      ctx.userId,
-      sourceId,
-      tracked,
-      importJobId,
-      { idIsLineOnlyOnSameDayAndAmount: true }
-    );
-    const duplicateCount = duplicates.length;
+    const split = (rows: typeof tracked) =>
+      splitDuplicates(ctx.db, ctx.userId, sourceId, rows, importJobId, { idIsLineOnlyOnSameDayAndAmount: true });
+    const { fresh, duplicates, reusedIds } = await split(tracked);
+    let duplicateCount = duplicates.length;
+    let reusedIdCount = reusedIds;
 
     if (fresh.length === 0) {
       await persistBalance();
@@ -225,71 +221,85 @@ export const bulkCreateTransactionsCallable = createCallable<
     const transactionIds: string[] = [];
     const overLimitTransactionIds: string[] = [];
 
-    // Process in batches
+    // Process in batches. A row whose External Row Id another Import stored since the
+    // check above is refused by the store (createTransactions, #809) and asked once
+    // more, now against that stored line: a duplicate, or, where the id is on a line of
+    // another day or amount, a row written without the id. Refused again, a duplicate.
     let globalIndex = 0;
-    for (let i = 0; i < fresh.length; i += BATCH_SIZE) {
-      const batch = ctx.db.batch();
-      const chunk = fresh.slice(i, i + BATCH_SIZE);
+    let toWrite = fresh;
+    for (let round = 0; toWrite.length > 0; round++) {
+      const refused: typeof fresh = [];
+      for (let i = 0; i < toWrite.length; i += BATCH_SIZE) {
+        const docs: Array<Record<string, unknown>> = [];
+        const chunk = toWrite.slice(i, i + BATCH_SIZE);
 
-      for (const txData of chunk) {
-        const docRef = ctx.db.collection("transactions").doc();
-        transactionIds.push(docRef.id);
+        for (const txData of chunk) {
+          const isOverLimit = globalIndex >= overLimitStartIndex;
 
-        const isOverLimit = globalIndex >= overLimitStartIndex;
-        if (isOverLimit) {
-          overLimitTransactionIds.push(docRef.id);
+          // Convert ISO date string to Timestamp
+          const date = new Date(txData.date);
+          if (isNaN(date.getTime())) {
+            throw new HttpsError(
+              "invalid-argument",
+              `Invalid date for transaction: ${txData.date}`
+            );
+          }
+
+          // Normalize to UTC midnight — safety net for any timezone drift in the incoming ISO string
+          const utcMidnight = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+
+          const transactionDoc: Record<string, unknown> = {
+            userId: ctx.userId,
+            sourceId: txData.sourceId,
+            date: Timestamp.fromDate(utcMidnight),
+            amount: txData.amount,
+            currency: txData.currency,
+            name: txData.name,
+            description: txData.description ?? null,
+            partner: txData.partner ?? null,
+            reference: txData.reference ?? null,
+            partnerIban: txData.partnerIban ?? null,
+            transactionType: normalizeTransactionType(txData.bankTransactionType),
+            dedupeHash: txData.dedupeHash,
+            ...(txData.externalRowId ? { externalRowId: txData.externalRowId } : {}),
+            importJobId: txData.importJobId,
+            csvRowIndex: txData.csvRowIndex,
+            _original: txData._original,
+            // Default values
+            fileIds: [],
+            isComplete: false,
+            partnerId: null,
+            partnerType: null,
+            partnerMatchConfidence: null,
+            partnerMatchedBy: null,
+            noReceiptCategoryId: null,
+            createdAt: now,
+            updatedAt: now,
+          };
+
+          if (isOverLimit) {
+            transactionDoc.quotaExceeded = true;
+          }
+
+          docs.push(transactionDoc);
+          globalIndex++;
         }
 
-        // Convert ISO date string to Timestamp
-        const date = new Date(txData.date);
-        if (isNaN(date.getTime())) {
-          throw new HttpsError(
-            "invalid-argument",
-            `Invalid date for transaction: ${txData.date}`
-          );
-        }
-
-        // Normalize to UTC midnight — safety net for any timezone drift in the incoming ISO string
-        const utcMidnight = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-
-        const transactionDoc: Record<string, unknown> = {
-          userId: ctx.userId,
-          sourceId: txData.sourceId,
-          date: Timestamp.fromDate(utcMidnight),
-          amount: txData.amount,
-          currency: txData.currency,
-          name: txData.name,
-          description: txData.description ?? null,
-          partner: txData.partner ?? null,
-          reference: txData.reference ?? null,
-          partnerIban: txData.partnerIban ?? null,
-          transactionType: normalizeTransactionType(txData.bankTransactionType),
-          dedupeHash: txData.dedupeHash,
-          ...(txData.externalRowId ? { externalRowId: txData.externalRowId } : {}),
-          importJobId: txData.importJobId,
-          csvRowIndex: txData.csvRowIndex,
-          _original: txData._original,
-          // Default values
-          fileIds: [],
-          isComplete: false,
-          partnerId: null,
-          partnerType: null,
-          partnerMatchConfidence: null,
-          partnerMatchedBy: null,
-          noReceiptCategoryId: null,
-          createdAt: now,
-          updatedAt: now,
-        };
-
-        if (isOverLimit) {
-          transactionDoc.quotaExceeded = true;
-        }
-
-        batch.set(docRef, transactionDoc);
-        globalIndex++;
+        (await createTransactions(ctx.db, docs)).forEach((id, index) => {
+          if (!id) {
+            refused.push(chunk[index]);
+            globalIndex--;
+            return;
+          }
+          transactionIds.push(id);
+          if (docs[index].quotaExceeded) overLimitTransactionIds.push(id);
+        });
       }
-
-      await batch.commit();
+      if (refused.length === 0) break;
+      const again = round === 0 ? await split(refused) : { fresh: [], duplicates: refused, reusedIds: 0 };
+      duplicateCount += again.duplicates.length;
+      reusedIdCount += again.reusedIds;
+      toWrite = again.fresh;
     }
 
     const quotaExceeded = overLimitTransactionIds.length > 0;

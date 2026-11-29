@@ -13,7 +13,7 @@
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import type { TrueLayerTransaction } from "@/types/truelayer";
 import { transactionTypeFromRawRow } from "@/functions/src/imports/transactionType";
-import { computeDedupeHash, splitDuplicates } from "@/functions/src/imports/dedupe";
+import { computeDedupeHash, createTransactions, splitDuplicates } from "@/functions/src/imports/dedupe";
 import { splitUntracked } from "@/functions/src/fiscalYears/settings";
 import { viennaToday } from "@/functions/src/utils/storedDay";
 import { checkTransactionQuota, incrementTransactionCount } from "@/functions/src/billing/checkTransactionQuota";
@@ -79,43 +79,48 @@ export async function importTrueLayerTransactions(
   const quota = await checkTransactionQuota(userId, fresh.length, isAdmin);
   const withinQuota = quota.allowed ? fresh.length : quota.remainingSlots;
 
+  // A line another sync stored since the check above is refused by the store and
+  // counted as skipped (createTransactions, #809).
+  let imported = 0;
+  let overLimit = 0;
   for (let i = 0; i < fresh.length; i += BATCH_SIZE) {
-    const batch = db.batch();
-    fresh.slice(i, i + BATCH_SIZE).forEach(({ tx, amount, storedDay, reference, dedupeHash, externalRowId }, j) => {
-      batch.set(db.collection("transactions").doc(), {
-        sourceId,
-        importJobId: null,
-        userId,
-        date: Timestamp.fromDate(storedDay),
-        amount,
-        currency: tx.currency,
-        name: tx.description,
-        partner: tx.merchant_name || null,
-        partnerIban: null,
-        transactionType: transactionTypeFromRawRow(tx as unknown as Record<string, unknown>),
-        description: null,
-        reference,
-        dedupeHash,
-        externalRowId,
-        _original: {
-          date: tx.timestamp,
-          amount: tx.amount.toString(),
-          rawRow: tx as unknown as Record<string, string>,
-        },
-        // The defaults every Import writer stores.
-        fileIds: [],
-        isComplete: false,
-        partnerId: null,
-        partnerType: null,
-        partnerMatchConfidence: null,
-        partnerMatchedBy: null,
-        noReceiptCategoryId: null,
-        ...(i + j >= withinQuota ? { quotaExceeded: true } : {}),
-        createdAt: now,
-        updatedAt: now,
-      });
+    const docs = fresh.slice(i, i + BATCH_SIZE).map(({ tx, amount, storedDay, reference, dedupeHash, externalRowId }, j) => ({
+      sourceId,
+      importJobId: null,
+      userId,
+      date: Timestamp.fromDate(storedDay),
+      amount,
+      currency: tx.currency,
+      name: tx.description,
+      partner: tx.merchant_name || null,
+      partnerIban: null,
+      transactionType: transactionTypeFromRawRow(tx as unknown as Record<string, unknown>),
+      description: null,
+      reference,
+      dedupeHash,
+      externalRowId,
+      _original: {
+        date: tx.timestamp,
+        amount: tx.amount.toString(),
+        rawRow: tx as unknown as Record<string, string>,
+      },
+      // The defaults every Import writer stores.
+      fileIds: [],
+      isComplete: false,
+      partnerId: null,
+      partnerType: null,
+      partnerMatchConfidence: null,
+      partnerMatchedBy: null,
+      noReceiptCategoryId: null,
+      ...(i + j >= withinQuota ? { quotaExceeded: true } : {}),
+      createdAt: now,
+      updatedAt: now,
+    }));
+    (await createTransactions(db, docs)).forEach((id, j) => {
+      if (!id) return;
+      imported++;
+      if (i + j >= withinQuota) overLimit++;
     });
-    await batch.commit();
   }
 
   await db.collection("sources").doc(sourceId).update({
@@ -123,18 +128,19 @@ export async function importTrueLayerTransactions(
     updatedAt: now,
   });
 
-  if (withinQuota > 0) {
-    incrementTransactionCount(userId, withinQuota).catch((err) =>
+  // Only rows written within the quota count, as the CSV Import.
+  if (imported - overLimit > 0) {
+    incrementTransactionCount(userId, imported - overLimit).catch((err) =>
       console.error("[importTrueLayerTransactions] Failed to increment transaction count:", err)
     );
   }
 
   return {
-    imported: fresh.length,
-    skipped: duplicates.length,
+    imported,
+    skipped: duplicates.length + fresh.length - imported,
     total: transactions.length,
     untrackedCount,
     untrackedByFiscalYear,
-    overLimitCount: fresh.length - withinQuota,
+    overLimitCount: overLimit,
   };
 }

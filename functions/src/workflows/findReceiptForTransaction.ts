@@ -37,7 +37,7 @@ import {
 import { readBankOriginalAmount } from "../fx/bankOriginalAmount";
 import type { MailSearchTerms } from "../mail/provider";
 import { searchedMailIntegrations } from "../mail/searchable";
-import { autoConnectHolds, filesForTransaction } from "../matching/matcher";
+import { autoConnectJudgements, filesForTransaction, isHeldBack } from "../matching/matcher";
 import { SCORING_CONFIG, isOutstandingMatch } from "../matching/transactionScoring";
 
 /**
@@ -192,15 +192,17 @@ function emptySources(): FindReceiptResult["sourcesChecked"] {
 /**
  * Whether the File is held back from this Transaction at the threshold: a tie
  * (#667), another uncovered Transaction of the same amount wanting it as
- * much, or an instalment without printed evidence (#615, ADR-0013). Judged on
- * the File's own matches, as the upload trigger judges them, so neither
+ * much, an instalment without printed evidence (#615, ADR-0013), or a File
+ * that already holds a File Connection to another Transaction (#669; a
+ * further instalment on printed evidence still connects). Judged by the
+ * matcher, as the upload trigger judges the File's own matches, so neither
  * connects from this side either.
  */
 async function heldBackOn(db: Firestore, userId: string, fileId: string, transactionId: string): Promise<boolean> {
   const snap = await db.collection("files").doc(fileId).get();
   if (!snap.exists || snap.data()?.userId !== userId) return false;
-  const holds = await autoConnectHolds(db, userId, [{ id: fileId, data: snap.data()! }]);
-  return holds.get(fileId)?.has(transactionId) ?? false;
+  const judgements = await autoConnectJudgements(db, userId, [{ id: fileId, data: snap.data()! }]);
+  return isHeldBack(judgements.get(fileId), transactionId);
 }
 
 export async function findReceiptForTransaction(

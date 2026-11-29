@@ -5,7 +5,6 @@
  * and assigns cost basis to sells in chronological order.
  */
 
-import { Timestamp } from "firebase-admin/firestore";
 import { InvestmentTrade, FifoLotAssignment, TradeType } from "../types/investment-trade";
 
 /**
@@ -13,7 +12,8 @@ import { InvestmentTrade, FifoLotAssignment, TradeType } from "../types/investme
  */
 export interface FifoLot {
   buyTradeId: string;
-  buyDate: Timestamp;
+  /** The buy trade's stored date, passed through as it is. */
+  buyDate: InvestmentTrade["date"];
   remainingQuantity: number;
   costPerUnitEur: number;
 }

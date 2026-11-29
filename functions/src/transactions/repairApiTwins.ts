@@ -39,6 +39,7 @@ import { connectFiles, detachTransactions, unlinkFile, type ConnectPair } from "
 import { ORIGIN_RULES } from "../fileConnections/rules";
 import { assignPartnerToTransactionInternal } from "../partners/assignPartnerToTransaction";
 import { assignNoReceiptCategoryToTransaction } from "../matching/assignNoReceiptCategory";
+import { lowerTransactionCount } from "./deleteSourceTransactions";
 import { importKind, pairTwins, planTwinMerge, type MergePlan, type TwinRow } from "./apiTwins";
 
 type Db = FirebaseFirestore.Firestore;
@@ -411,7 +412,12 @@ export async function applyTwinMerge(
 
     if (deleted === "deleted") {
       if (plan.quota === "transfer" && !slotTaken) await step("quota", () => setQuotaExceeded(db, csvId, false));
-      if (plan.quota === "decrement") await step("quota", () => decrementCount(db, userId, api.data.createdAt));
+      // Both twins were counted. The count is per month of import, so the
+      // line comes off only while the count still is the API twin's month:
+      // the same rule as a deleted Bank Account's rows (#799).
+      if (plan.quota === "decrement") {
+        await step("quota", () => lowerTransactionCount(db, userId, [{ createdAt: api.data.createdAt }]));
+      }
     }
     return null;
   } catch (err) {
@@ -435,24 +441,6 @@ async function filesOn(db: Db, userId: string, apiId: string, data: Data): Promi
   const listing = await db.collection("files").where("userId", "==", userId).where("transactionIds", "array-contains", apiId).get();
   for (const d of listing.docs) out.add(d.id);
   return [...out];
-}
-
-/**
- * Both twins were counted. The count is per month of import, so the line is
- * taken off only while the count still is the API twin's month; a later month
- * never counted it (a deviation from deleteTransactionsBySource, which takes
- * every deleted row off the current month).
- */
-async function decrementCount(db: Db, userId: string, createdAt: unknown): Promise<void> {
-  const month = dayOf(createdAt).slice(0, 7);
-  if (!month) return;
-  const ref = db.collection("subscriptions").doc(userId);
-  await db.runTransaction(async (t) => {
-    const snap = await t.get(ref);
-    if (!snap.exists || snap.data()!.transactionCountMonth !== month) return;
-    const current = (snap.data()!.transactionCountCurrentMonth as number) || 0;
-    t.update(ref, { transactionCountCurrentMonth: Math.max(0, current - 1), updatedAt: FieldValue.serverTimestamp() });
-  });
 }
 
 // ============================================================================
