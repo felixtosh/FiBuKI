@@ -16,7 +16,14 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { MODELS } from "../utils/models";
 import { connectFiles } from "../fileConnections/writer";
-import { autoConnectJudgements, fileDateRangesFor, matchableFiles, pairsAmong, type AutoConnectJudgement } from "./matcher";
+import {
+  autoConnectJudgements,
+  fileDateRangesFor,
+  isHeldBack,
+  matchableFiles,
+  pairsAmong,
+  type AutoConnectJudgement,
+} from "./matcher";
 import { isOutstandingMatch } from "./transactionScoring";
 import { SCORING_CONFIG } from "./transactionScoring";
 import { toDateSafe } from "../utils/toDateSafe";
@@ -364,11 +371,12 @@ export async function matchFilesForPartnerInternal(
       continue;
     }
 
-    const tied = ties.get(match.fileId)?.has(match.transactionId) ?? false;
+    const tied = isHeldBack(judgements.get(match.fileId), match.transactionId);
     if (match.confidence >= SCORING_CONFIG.AUTO_MATCH_THRESHOLD && tied) {
       console.log(
         `Suggestion only for ${match.fileId} on ${match.transactionId} at ${match.confidence}% ` +
-          "(a tie at the threshold, or an instalment without printed evidence)"
+          "(a tie at the threshold, an instalment without printed evidence, " +
+          "or a File already connected to another Transaction)"
       );
       suggested++;
     } else if (match.confidence >= SCORING_CONFIG.AUTO_MATCH_THRESHOLD) {

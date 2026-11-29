@@ -4,7 +4,8 @@
 
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { createCallable, HttpsError } from "../utils/createCallable";
-import { detachTransactions } from "../fileConnections/writer";
+import { deleteSourceTransactions } from "../transactions/deleteSourceTransactions";
+import { deleteTransactionLeftovers } from "../transactions/deleteTransactionLeftovers";
 import { assertNotClosed } from "../fiscalYears/fiscalYears";
 import { toDateSafe } from "../utils/toDateSafe";
 import { bankConnectionOf, isBankConnectionStillUsed, ownTrueLayerConnection } from "../banking/bankConnectionUse";
@@ -134,34 +135,11 @@ export async function deleteSourceInternal(
     }
   }
 
-  // 3. Delete all transactions for this source
-  const transactionsQuery = await dbRef
-    .collection("transactions")
-    .where("userId", "==", userId)
-    .where("sourceId", "==", sourceId)
-    .get();
-
-  if (!transactionsQuery.empty) {
-    for (let i = 0; i < transactionsQuery.docs.length; i += BATCH_SIZE) {
-      const chunk = transactionsQuery.docs.slice(i, i + BATCH_SIZE);
-
-      // First, take every File off them, through the File Connection writer
-      // (#612), so no File keeps listing a deleted Transaction.
-      await detachTransactions(
-        dbRef,
-        userId,
-        chunk.map((d) => ({ id: d.id, data: d.data() }))
-      );
-
-      // Then delete the transactions
-      const txBatch = dbRef.batch();
-      for (const txDoc of chunk) {
-        txBatch.delete(txDoc.ref);
-        deletedTransactions++;
-      }
-      await txBatch.commit();
-    }
-  }
+  // 3. Delete all transactions for this source, through the shared delete
+  // (#825): Files detached, each No-document Category's count and the quota
+  // lowered as for deleting the Bank Account's Transactions alone.
+  // What the rows keep under their own documents goes last (step 8).
+  deletedTransactions = (await deleteSourceTransactions(dbRef, userId, sourceId, {}, { leftovers: false })).deleted;
 
   // 4. Clean up API provider connections if this was an API source, unless
   // another of the User's Bank Accounts still syncs through it (#815): then
@@ -311,6 +289,16 @@ export async function deleteSourceInternal(
 
   // 7. Delete the source document itself
   await sourceRef.delete();
+
+  // 8. The deleted Transactions' edit history and receipt searches. Last and
+  // best effort: with the Bank Account gone no document id of theirs is taken
+  // again (#809), so nothing reads them, and a long cleanup or a failure here
+  // must not leave the Bank Account half deleted. Nothing else removes them.
+  try {
+    await deleteTransactionLeftovers(dbRef, ownRows.docs.map((d) => d.id));
+  } catch (err) {
+    console.warn(`[deleteSource] Failed to delete the Transactions' history and searches:`, err);
+  }
 
   console.log(`[deleteSource] Deleted source ${sourceId}`, {
     userId,
