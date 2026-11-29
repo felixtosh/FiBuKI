@@ -16,15 +16,20 @@
  *   that now matches one (#551: one name, one preset). A stored pattern with
  *   the same text as one of the list's is replaced by the list's.
  * - VAT id, website, country: the list's value is written when the stored
- *   one is empty or is the value the sync last wrote. A stored value that
- *   differs from both is left and reported as a conflict. A field the list
- *   leaves empty is never written.
+ *   one is empty or is the value the sync last wrote, so a value the list
+ *   dropped since is cleared. A stored value that differs from both is left
+ *   and reported as a conflict, except a website or country the list has
+ *   none for, which is the admin's and left quietly.
  * - First run on a deployment (no `presetList` yet): nothing tells a stale
  *   list entry from an addition, so every stored extra stays, except one
  *   that is now another preset's name or alias, a pattern that matches one,
  *   and the entries the list dropped from every preset
- *   (`RETIRED_PRESET_ALIASES`, `RETIRED_PRESET_PATTERNS`). A stored VAT id,
- *   website or country that differs from the list is a conflict.
+ *   (`RETIRED_PRESET_ALIASES`, `RETIRED_PRESET_PATTERNS`). A stored VAT id
+ *   that is exactly the one #361 removed or corrected for that preset
+ *   (`RETIRED_PRESET_VAT_IDS`) takes the list's value; any other stored VAT
+ *   id, website or country that differs from the list is a conflict.
+ * - A pattern on the allow-list of `preset-partner-names.test.ts`
+ *   (`ALLOWED_PATTERN_MATCHES`) may match the other preset it names.
  *
  * Name is always the list's. A preset the list has and the deployment lacks
  * is created; a stored preset the list no longer has is left as it is and
@@ -43,6 +48,8 @@ import {
   PRESET_PARTNERS,
   RETIRED_PRESET_ALIASES,
   RETIRED_PRESET_PATTERNS,
+  RETIRED_PRESET_VAT_IDS,
+  ALLOWED_PATTERN_MATCHES,
   generatePresetId,
   type PresetPartner,
   type PresetPattern,
@@ -64,7 +71,8 @@ export interface PresetConflict {
   preset: string;
   field: ScalarField;
   stored: string;
-  list: string;
+  /** Null when the list has no value for the field. */
+  list: string | null;
 }
 
 export interface SyncPresetPartnersResponse {
@@ -139,11 +147,18 @@ export function mergeAliases(
   return [...list, ...additions];
 }
 
+/** Whether the guard's allow-list lets this preset's pattern match that text. */
+const allowed = (owner: string, p: PresetPattern, text: string) =>
+  ALLOWED_PATTERN_MATCHES.some(
+    (a) => a.owner === owner && a.pattern === p.pattern && key(a.matches) === key(text)
+  );
+
 export function mergePatterns(
   stored: PresetPattern[],
   list: PresetPattern[],
   last: PresetPattern[] | undefined,
-  others: string[]
+  others: string[],
+  owner: string
 ): PresetPattern[] {
   const baseline = new Set((last ?? []).map(canonical));
   const listTexts = new Set(list.map((p) => p.pattern));
@@ -153,7 +168,7 @@ export function mergePatterns(
       !baseline.has(canonical(p)) &&
       !listTexts.has(p.pattern) &&
       !retired.has(p.pattern) &&
-      !others.some((text) => claims(p, text))
+      !others.some((text) => claims(p, text) && !allowed(owner, p, text))
   );
   return [...list, ...additions];
 }
@@ -244,16 +259,20 @@ export const syncPresetPartnersCallable = createCallable<Record<string, never> |
       const next: Record<string, unknown> = {
         name: preset.name,
         aliases: mergeAliases((data.aliases as string[]) ?? [], list.aliases, last?.aliases, others.get(preset)!),
-        patterns: mergePatterns((data.patterns as PresetPattern[]) ?? [], list.patterns, last?.patterns, others.get(preset)!),
+        patterns: mergePatterns((data.patterns as PresetPattern[]) ?? [], list.patterns, last?.patterns, others.get(preset)!, preset.name),
       };
       for (const field of SCALAR_FIELDS) {
         const listValue = list[field];
         const storedValue = emptyToNull(data[field]);
-        if (listValue === null || storedValue === listValue) continue;
-        if (storedValue === null || (last !== undefined && storedValue === emptyToNull(last[field]))) {
+        if (storedValue === listValue) continue;
+        const lastWritten = last === undefined ? undefined : emptyToNull(last[field]);
+        const retired = last === undefined && field === "vatId" && storedValue === RETIRED_PRESET_VAT_IDS[preset.name];
+        if (storedValue === null || storedValue === lastWritten || retired) {
+          // Empty, what the sync wrote, or a VAT id #361 removed: the list's value, null included.
           next[field] = listValue;
-        } else {
-          result.conflicts.push({ preset: preset.name, field, stored: storedValue, list: listValue });
+        } else if (listValue !== null || field === "vatId") {
+          // Only a VAT id is reported when the list has none: it routes invoices.
+          result.conflicts.push({ preset: preset.name, field, stored: storedValue!, list: listValue });
         }
       }
 

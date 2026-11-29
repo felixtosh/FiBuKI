@@ -12,7 +12,12 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { getFirestore, Timestamp, __resetFirestoreShim } from "./firestore-shim";
 import { drainTriggers, __resetTriggerShim } from "./trigger-shim";
-import { PRESET_PARTNERS, generatePresetId } from "../partners/presetPartners";
+import {
+  PRESET_PARTNERS,
+  RETIRED_PRESET_VAT_IDS,
+  ALLOWED_PATTERN_MATCHES,
+  generatePresetId,
+} from "../partners/presetPartners";
 import { syncPresetPartnersCallable, type SyncPresetPartnersResponse } from "../admin/syncPresetPartners";
 import { PARTNER_CATALOG_DOC } from "../matching/partnerCatalogVersion";
 
@@ -157,7 +162,7 @@ describe("syncPresetPartners (#836)", () => {
       ibans: ["DE00 0000 0000 0000 0000 01"],
       address: { street: "Teststraße 1", city: "Köln", country: "DE" },
       externalIds: { justizOnline: "FN-TEST-1" },
-      // The list has no VAT id for Lufthansa: the admin's stays, no conflict.
+      // The list has no VAT id for Lufthansa: the admin's stays (and is reported, below).
       vatId: "DE000000001",
       createdAt: OLD_UPDATED_AT,
     });
@@ -197,7 +202,41 @@ describe("syncPresetPartners (#836)", () => {
 
     expect((await read(ALPHABET.name)).vatId).toBe(ALPHABET.vatId);
     expect((await read(POST.name)).vatId).toBe("ATU99999999");
-    expect(result.conflicts).toEqual([{ preset: POST.name, field: "vatId", stored: "ATU99999999", list: POST.vatId }]);
+    expect((await read(LUFTHANSA.name)).vatId).toBe("DE000000001");
+    expect(result.conflicts).toEqual([
+      { preset: POST.name, field: "vatId", stored: "ATU99999999", list: POST.vatId },
+      { preset: LUFTHANSA.name, field: "vatId", stored: "DE000000001", list: null },
+    ]);
+  });
+
+  it("a VAT id #361 removed or corrected goes on the first run; one the sync wrote and the list dropped goes later", async () => {
+    await seedEnabledDeployment();
+    const NETFLIX = preset("Netflix, Inc.");
+    const MAGENTA = preset("Magenta Telekom");
+    expect(NETFLIX.vatId).toBeUndefined();
+    // As seeded before #361.
+    await presetDoc(NETFLIX.name).update({ vatId: RETIRED_PRESET_VAT_IDS[NETFLIX.name] });
+    await presetDoc(MAGENTA.name).update({ vatId: "ATU62895668" });
+    // Synced once with a VAT id the list has dropped since.
+    const DROPPED = PRESET_PARTNERS.find((p) => !p.vatId && !SEEDED_SPECIALLY.has(p) && p !== NETFLIX)!;
+    await presetDoc(DROPPED.name).update({ vatId: "XX000000001", presetList: provenanceOf(DROPPED, { vatId: "XX000000001" }) });
+    const result = await sync(ADMIN);
+
+    expect((await read(NETFLIX.name)).vatId).toBeNull();
+    expect((await read(MAGENTA.name)).vatId).toBe("ATU45011703");
+    expect((await read(DROPPED.name)).vatId).toBeNull();
+    expect(result.updatedNames).toEqual(expect.arrayContaining([NETFLIX.name, MAGENTA.name, DROPPED.name]));
+    expect(result.conflicts.map((c) => c.preset)).not.toEqual(expect.arrayContaining([NETFLIX.name]));
+    expect(result.conflicts).toContainEqual({ preset: LUFTHANSA.name, field: "vatId", stored: "DE000000001", list: null });
+  });
+
+  it("keeps a pattern the names guard allows: Twilio's migration pattern that matches 'Twilio SendGrid'", async () => {
+    await seedEnabledDeployment();
+    const TWILIO = preset("Twilio Inc.");
+    const pattern = ALLOWED_PATTERN_MATCHES.find((a) => a.owner === TWILIO.name)!.pattern;
+    await presetDoc(TWILIO.name).update({ patterns: [{ pattern, field: "name", confidence: 92 }] });
+    await sync(ADMIN);
+    expect((await read(TWILIO.name)).patterns).toEqual([...(TWILIO.patterns ?? []), { pattern, field: "name", confidence: 92 }]);
   });
 
   it("an alias a promotion adds survives two runs, and a run with nothing new writes nothing", async () => {

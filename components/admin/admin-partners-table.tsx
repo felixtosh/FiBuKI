@@ -376,7 +376,7 @@ function AdminPartnersTableInner(
                 <ul className="list-disc pl-4">
                   {syncResult.conflicts.map((c) => (
                     <li key={`${c.preset}-${c.field}`}>
-                      {t("conflict", { preset: c.preset, field: c.field, stored: c.stored, list: c.list })}
+                      {t("conflict", { preset: c.preset, field: t(`fields.${c.field}`), stored: c.stored, list: c.list ?? t("listEmpty") })}
                     </li>
                   ))}
                 </ul>
