@@ -150,6 +150,7 @@ export function usePartnerBillingCycle(
   }, [userId, partnerId, isRecurring]);
 
   return useMemo(() => {
+    // eslint-disable-next-line react-hooks/purity -- today as of when the charges or cycle last changed; the coverage window is month-sized
     const now = Date.now();
     const rangeStart = new Date(now);
     rangeStart.setMonth(rangeStart.getMonth() - DEFAULT_COVERAGE_MONTHS);
