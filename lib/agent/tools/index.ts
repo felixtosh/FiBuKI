@@ -80,7 +80,9 @@ export const CHAT_ONLY_TOOLS: Record<string, string> = {
   validateVatId: "The VIES lookup callable; candidate for an MCP tool.",
   matchTransactionPartners: "Runs the Partner matcher on a set; candidate for an MCP tool.",
   // Writes with their own callable and no MCP twin yet
-  bulkUpdateTransactions: "The bulk edit callable; MCP has update_transaction one at a time.",
+  bulkUpdateTransactions:
+    "Description, completion and Partner go through the bulk edit callable (MCP has update_transaction one at a time); " +
+    "its category part already runs MCP's set_no_receipt_category_for_transactions through runTool.",
   rollbackTransaction: "The rollback callable; MCP has no history tools.",
   getTransactionHistory: "Reads a Transaction's edit history; MCP has no history tools.",
 };

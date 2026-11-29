@@ -41,6 +41,18 @@ export function isAgentWorkerType(value: unknown): value is AgentWorkerType {
   return typeof value === "string" && (AGENT_WORKER_TYPES as readonly string[]).includes(value);
 }
 
+/**
+ * The activity log's actor for a write this caller makes (#752, #838): an
+ * external client and the chat agent are both the assistant.
+ */
+export function actorOf(caller: ToolCaller): "ai" {
+  switch (caller.kind) {
+    case "mcp":
+    case "agent":
+      return "ai";
+  }
+}
+
 /** The chat agent, running as itself or as one worker. */
 export function agentCaller(workerType: AgentWorkerType | null): ToolCaller {
   return Object.freeze({ kind: "agent", workerType });

@@ -130,7 +130,7 @@ import { KNOWN_AUSTRIAN_RATES } from "../uva/rateSet";
 import { runUvaForPeriod } from "../reports/uvaPeriodRun";
 import type { PlanId, PlanFeatures } from "../billing/config";
 import { CLEAR_TX_PROVENANCE } from "../matching/partnerProvenance";
-import { MCP_CALLER, type ToolCaller } from "./caller";
+import { MCP_CALLER, actorOf, type ToolCaller } from "./caller";
 import {
   agentConfidence,
   agentConnectRefusal,
@@ -402,9 +402,8 @@ export async function handleTool(
     case "remove_no_receipt_category":
       return removeNoReceiptCategory(userId, args.transactionId as string);
     case "set_no_receipt_category_for_transactions":
-      // MCP and the chat agent alike are the assistant (#838): the actor is
-      // which surface this is, never an argument.
-      return setNoReceiptCategoryForTransactions(db, userId, { ids: args.transactionIds, categoryId: args.categoryId }, "ai");
+      // Who made the rows' writes is the caller's (#838, #665), never an argument.
+      return setNoReceiptCategoryForTransactions(db, userId, { ids: args.transactionIds, categoryId: args.categoryId }, actorOf(caller));
 
     // UVA (read-only)
     case "get_uva_report":

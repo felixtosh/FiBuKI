@@ -30,8 +30,13 @@ import {
   __pauseCategoryTeachingForTest,
   whenCategoryTeachingSettles,
 } from "../noReceiptCategories/categories";
-import { assignNoReceiptCategoryCallable, removeNoReceiptCategoryCallable } from "../noReceiptCategories/callables";
+import {
+  assignNoReceiptCategoryCallable,
+  removeNoReceiptCategoryCallable,
+  setNoReceiptCategoryForTransactionsCallable,
+} from "../noReceiptCategories/callables";
 import { processCategoryLessons } from "../noReceiptCategories/lessons";
+import { deleteUserData } from "../user/deleteUserAccountCallable";
 
 const db = getFirestore();
 const USER = "lessons-user";
@@ -219,6 +224,130 @@ describe("a lesson is stored with its write and run once (#848)", () => {
     expect(await lessons()).toHaveLength(0);
     for (const c of await counts()) expect(c.stored, c.id).toBe(c.actual);
   });
+});
+
+describe("an older lesson cannot undo a newer choice (#848 review)", () => {
+  const removals = async () => ((await partner("p-1")).categoryManualRemovals ?? []) as Array<{ transactionId: string }>;
+
+  it("a removal's retry does not store the removal again after the User put the row back", async () => {
+    await db.collection("transactions").doc("t2").update({ noReceiptCategoryId: "c-fees", noReceiptCategoryMatchedBy: "auto", isComplete: true });
+    await db.collection("noReceiptCategories").doc("c-fees").update({ transactionCount: 1 });
+    learn.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    setCategoryLessonTimeoutForTest(50);
+    setCategoryLessonRetryDelayForTest(0);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    // The removal's lesson stores the Partner's removal, then its learning times out.
+    await call(removeNoReceiptCategoryCallable, { transactionId: "t2" });
+    await whenCategoryTeachingSettles();
+    const [older] = await lessons();
+    expect(older.data()).toMatchObject({ status: "pending", removal: { kind: "store" } });
+    // The User puts it back: the removal goes again.
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t2", categoryId: "c-fees" });
+    await whenCategoryTeachingSettles();
+    expect(await removals()).toEqual([]);
+
+    // The older lesson's retry, also one that slipped past being replaced, stores nothing.
+    await db.collection(`users/${USER}/categoryLessons`).doc("older-copy").set({ ...older.data(), status: "pending", notBefore: null });
+    await processCategoryLessons.run();
+    expect(await removals()).toEqual([]);
+    expect(await tx("t2")).toMatchObject({ noReceiptCategoryId: "c-fees", noReceiptCategoryMatchedBy: "manual" });
+    errors.mockRestore();
+  });
+
+  it("an assign's retry does not take back a removal the User made after it", async () => {
+    learn.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    setCategoryLessonTimeoutForTest(50);
+    setCategoryLessonRetryDelayForTest(0);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t1", categoryId: "c-fees" });
+    await whenCategoryTeachingSettles();
+    const [older] = await lessons();
+    expect(older.data()).toMatchObject({ status: "pending", removal: { kind: "clear" } });
+    await call(removeNoReceiptCategoryCallable, { transactionId: "t1" });
+    await whenCategoryTeachingSettles();
+    expect((await removals()).map((r) => r.transactionId)).toEqual(["t1"]);
+
+    await db.collection(`users/${USER}/categoryLessons`).doc("older-copy").set({ ...older.data(), status: "pending", notBefore: null });
+    await processCategoryLessons.run();
+    expect((await removals()).map((r) => r.transactionId)).toEqual(["t1"]);
+    errors.mockRestore();
+  });
+});
+
+describe("what a lesson leaves behind (#848 review)", () => {
+  it("the account deletion deletes the User's lessons", async () => {
+    __pauseCategoryTeachingForTest(true);
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t1", categoryId: "c-fees" });
+    expect(await lessons()).toHaveLength(1);
+
+    await deleteUserData(db as never, USER);
+
+    expect(await lessons()).toHaveLength(0);
+  });
+
+  it("a lesson whose Partner is gone is done, not retried", async () => {
+    __pauseCategoryTeachingForTest(true);
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t1", categoryId: "c-fees" });
+    await db.collection("partners").doc("p-1").delete();
+    __pauseCategoryTeachingForTest(false);
+
+    await processCategoryLessons.run();
+
+    expect(learn).not.toHaveBeenCalled();
+    expect(await lessons()).toHaveLength(0);
+  });
+
+  it("a failed lesson is dropped by the sweep once it expired", async () => {
+    const col = db.collection(`users/${USER}/categoryLessons`);
+    const failed = { userId: USER, batchId: "b", writeId: "w", status: "failed", attempts: 3, createdAt: Timestamp.now() };
+    await col.doc("expired").set({ ...failed, expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    await col.doc("kept").set({ ...failed, expiresAt: Timestamp.fromMillis(Date.now() + 60_000) });
+
+    await processCategoryLessons.run();
+
+    expect((await lessons()).map((d) => d.id)).toEqual(["kept"]);
+  });
+});
+
+describe("a request's lessons are claimed when they run (#848 review)", () => {
+  it("a later request waits unclaimed while an earlier one teaches", async () => {
+    await db.collection("partners").doc("p-2").set({ userId: USER, name: "Bawag" });
+    await db.collection("transactions").doc("t2").update({ partnerId: "p-2" });
+    let release!: () => void;
+    learn.mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve(answer))));
+
+    // Two requests' lessons, both waiting when the run starts.
+    __pauseCategoryTeachingForTest(true);
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t1", categoryId: "c-fees" });
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t2", categoryId: "c-fees" });
+    __pauseCategoryTeachingForTest(false);
+    const sweep = processCategoryLessons.run();
+    await vi.waitFor(() => expect(learn).toHaveBeenCalledTimes(1));
+
+    // The first request teaches; the second is not claimed until its turn.
+    const statuses = Object.fromEntries((await lessons()).map((d) => [d.id, d.data().status]));
+    expect(Object.values(statuses).sort()).toEqual(["pending", "running"]);
+
+    release();
+    await sweep;
+    await whenCategoryTeachingSettles();
+    expect(learn).toHaveBeenCalledTimes(2);
+    expect(await lessons()).toHaveLength(0);
+  });
+
+  it("a bulk edit above 500 rows learns each Partner and category once", async () => {
+    const ids = Array.from({ length: 600 }, (_, i) => `bulk-${String(i).padStart(3, "0")}`);
+    for (const id of ids) await seedTransaction(id);
+
+    const result = await call(setNoReceiptCategoryForTransactionsCallable, { ids, categoryId: "c-fees" });
+    await whenCategoryTeachingSettles();
+
+    expect(result).toMatchObject({ success: 600, failed: 0 });
+    expect(learn).toHaveBeenCalledTimes(1);
+    expect(await lessons()).toHaveLength(0);
+  }, 300_000);
 });
 
 describe("automatic assigns to one category do not contend (#848)", () => {

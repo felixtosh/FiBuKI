@@ -286,6 +286,8 @@ export async function deleteUserData(
   console.log("[DeleteAccount] Deleting user settings and notifications...");
   await deleteSubcollection(db, `users/${userId}/notifications`);
   await deleteSubcollection(db, `users/${userId}/fiscalYearChanges`);
+  // Stored category lessons (#848) carry bank-line text (partner, name, reference).
+  await deleteSubcollection(db, `users/${userId}/categoryLessons`);
   await deleteDocById(db, `users/${userId}/settings`, "fiscalYears");
   await deleteDocById(db, `users/${userId}/settings`, "untrackedFilesHint");
   await deleteDocById(db, `users/${userId}/settings`, "userData");
