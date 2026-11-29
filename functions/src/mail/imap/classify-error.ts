@@ -90,7 +90,12 @@ export function classifyImapError(error: unknown): ImapErrorClassification {
   if (/self.signed|certificate|SSL|TLS|DEPTH_ZERO/i.test(msg)) {
     return { code: "tls_failed", message: IMAP_ERROR_MESSAGES.tls_failed };
   }
-  if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|ECONNRESET|getaddrinfo/i.test(msg)) {
+  // imapflow's own timeout is "Socket timeout" with code ETIMEOUT, not Node's ETIMEDOUT.
+  const errno = (error as { code?: unknown } | null)?.code;
+  if (
+    /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|ECONNRESET|getaddrinfo|Socket timeout/i.test(msg) ||
+    errno === "ETIMEOUT"
+  ) {
     return { code: "unreachable", message: IMAP_ERROR_MESSAGES.unreachable };
   }
   if (/Mailbox|NONEXISTENT|does not exist/i.test(msg)) {

@@ -252,7 +252,11 @@ export async function closeSearchedMailboxes(
         ...(mailbox.filesCreated > 0
           ? { receiptSearchFilesCreated: FieldValue.increment(mailbox.filesCreated) }
           : {}),
-        ...(mailbox.failure ? {} : { receiptSearchLastError: null, receiptSearchLastErrorAt: null }),
+        // A search that read the mailbox clears what an earlier failure left,
+        // the classified code included: only a credentials save cleared it before.
+        ...(mailbox.failure
+          ? {}
+          : { receiptSearchLastError: null, receiptSearchLastErrorAt: null, lastSyncErrorCode: null }),
         updatedAt: now,
       });
   }

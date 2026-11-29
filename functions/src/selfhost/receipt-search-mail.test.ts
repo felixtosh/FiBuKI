@@ -487,6 +487,21 @@ describe("#746: the receipt search reads IMAP Mail Integrations", () => {
     expect(record.receiptSearchLastError ?? null).toBeNull();
   });
 
+  it("clears the error code an earlier failed search left once a search reads the mailbox", async () => {
+    await imapMailbox("imap-1");
+    await db.collection("emailIntegrations").doc("imap-1").update({
+      lastSyncErrorCode: "connect_failed",
+      receiptSearchLastError: "Socket timeout",
+    });
+    useFakeImap({ "imap-1": new FakeImapMailbox([ACME_JULY]) });
+
+    await importCharge();
+
+    const record = await integration("imap-1");
+    expect(record.receiptSearchLastError ?? null).toBeNull();
+    expect(record.lastSyncErrorCode ?? null).toBeNull();
+  });
+
   it("searches an IMAP and a Gmail Mail Integration for the same Transaction", async () => {
     await imapMailbox("imap-1");
     await gmailMailbox("gmail-1");

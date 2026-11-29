@@ -224,6 +224,8 @@ async function scanMailbox(
   await db.collection("emailIntegrations").doc(integrationId).update({
     [HEADER_SCAN_CURSOR]: Timestamp.fromDate(now),
     headerScanLastCount: headers.length,
+    // The scan logged in and read the mailbox, so an earlier failure's code is stale.
+    lastSyncErrorCode: null,
     updatedAt: Timestamp.fromDate(now),
   });
 }
