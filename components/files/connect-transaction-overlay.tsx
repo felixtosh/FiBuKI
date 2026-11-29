@@ -279,7 +279,7 @@ export function ConnectTransactionOverlay({
       return next;
     });
   }, []);
-  const fileDateMs = extractedDateValue?.getTime() ?? null;
+  const fileDateMs = extractedDateMs ?? null;
   const filePartnerId = file?.partnerId ?? null;
 
   // Applied on top of the search result above, client-side over the

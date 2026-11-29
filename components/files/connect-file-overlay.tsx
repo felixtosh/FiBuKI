@@ -344,9 +344,10 @@ export function ConnectFileOverlay({
     return map;
   }, [integrations]);
 
+  const transactionPartnerId = transaction?.partnerId ?? null;
   const partner = useMemo(
-    () => (transaction?.partnerId ? partners.find((p) => p.id === transaction.partnerId) : null),
-    [partners, transaction?.partnerId]
+    () => (transactionPartnerId ? partners.find((p) => p.id === transactionPartnerId) : null),
+    [partners, transactionPartnerId]
   );
 
   // Upload and connect, in one step (#246). The Connection goes through the
@@ -500,7 +501,6 @@ export function ConnectFileOverlay({
     });
   }, []);
   const transactionDateMs = transaction?.date.toMillis() ?? null;
-  const transactionPartnerId = transaction?.partnerId ?? null;
 
   const visibleFiles = useMemo(() => {
     const candidates = allFiles
@@ -806,14 +806,15 @@ export function ConnectFileOverlay({
   }, [emails, emailSignals, transactionDate]);
 
   // Best learned pattern
+  const partnerFileSourcePatterns = partner?.fileSourcePatterns;
   const bestLearnedPattern = useMemo(() => {
-    if (!partner?.fileSourcePatterns?.length) return null;
-    const sorted = [...partner.fileSourcePatterns].sort((a, b) => {
+    if (!partnerFileSourcePatterns?.length) return null;
+    const sorted = [...partnerFileSourcePatterns].sort((a, b) => {
       if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
       return b.confidence - a.confidence;
     });
     return sorted[0];
-  }, [partner?.fileSourcePatterns]);
+  }, [partnerFileSourcePatterns]);
 
   // Simple search fallback
   const simpleSearch = useMemo(() => {
@@ -925,6 +926,8 @@ export function ConnectFileOverlay({
     [strategyMode, partnerStrategies.localPatterns]
   );
 
+  const transactionName = transaction?.name;
+  const transactionReference = transaction?.reference;
   /**
    * The searches one typed term is worth, each in provider-neutral terms (#240).
    *
@@ -973,8 +976,8 @@ export function ConnectFileOverlay({
 
     const tokenSources = [searchWith];
     if (includeTransactionTokens) {
-      if (transaction?.name) tokenSources.push(transaction.name);
-      if (transaction?.reference) tokenSources.push(transaction.reference);
+      if (transactionName) tokenSources.push(transactionName);
+      if (transactionReference) tokenSources.push(transactionReference);
     }
 
     const filenameTokens = new Set<string>();
@@ -999,7 +1002,7 @@ export function ConnectFileOverlay({
     }
 
     return variants;
-  }, [transaction?.name, transaction?.reference]);
+  }, [transactionName, transactionReference]);
 
   // Helper to search one mailbox for a specific set of terms
   const searchMail = useCallback(async (
@@ -1400,19 +1403,20 @@ export function ConnectFileOverlay({
     });
   }, [gmailAuthIssues, integrations]);
 
+  const transactionId = transaction?.id;
   const reconnectReturnTo = useMemo(() => {
     if (typeof window === "undefined") return "/settings/integrations";
     const pathname = window.location.pathname;
     const searchParams = new URLSearchParams(window.location.search);
-    if (transaction?.id) {
+    if (transactionId) {
       // Always set the current transaction ID (overwrite any stale ID from previous transaction)
-      searchParams.set("id", transaction.id);
+      searchParams.set("id", transactionId);
       if (searchParams.get("connect") !== "true") {
         searchParams.set("connect", "true");
       }
     }
     return `${pathname}?${searchParams.toString()}`;
-  }, [transaction?.id]);
+  }, [transactionId]);
 
   // Handle saving Gmail attachment
   const handleSaveAttachment = async () => {
