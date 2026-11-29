@@ -45,6 +45,7 @@ import {
   setNoReceiptCategoryForTransactionsCallable,
 } from "../noReceiptCategories/callables";
 import { handleTool } from "../tools/handlers";
+import { runToolCallable } from "../tools/runToolCallable";
 
 const db = getFirestore();
 const USER = "learn-chain-user";
@@ -138,6 +139,11 @@ describe("an assign teaches the Partner, and the lesson matches its other Transa
   });
 
   it("from the chat agent's bulk edit", async () => {
+    await call(runToolCallable, { tool: "set_no_receipt_category_for_transactions", arguments: { transactionIds: ["fee-1"], categoryId: "c-fees" } });
+    await expectLearnedAndRematched();
+  });
+
+  it("from the User's bulk edit", async () => {
     await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["fee-1"], categoryId: "c-fees" });
     await expectLearnedAndRematched();
   });
@@ -189,7 +195,7 @@ describe("a removal teaches the Partner, and the lesson takes the automatic ones
   });
 
   it("from the chat agent's bulk edit", async () => {
-    await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["fee-2"], categoryId: null });
+    await call(runToolCallable, { tool: "set_no_receipt_category_for_transactions", arguments: { transactionIds: ["fee-2"], categoryId: null } });
     await expectUnlearned();
   });
 });

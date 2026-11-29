@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks every VAT id in lib/data/preset-partners.ts against VIES, the EU's
+// Checks every VAT id in functions/src/partners/presetPartners.ts against VIES, the EU's
 // VAT registry (#361). A preset VAT id keys matching and Global Partner
 // promotion, so a number that does not exist, or belongs to another company,
 // routes other people's invoices to the wrong Partner. Run after adding or
@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(fileURLToPath(import.meta.url), "..", "..");
-const source = readFileSync(join(ROOT, "lib", "data", "preset-partners.ts"), "utf8");
+const source = readFileSync(join(ROOT, "functions", "src", "partners", "presetPartners.ts"), "utf8");
 const presets = [...source.matchAll(/\{\s*name:\s*"([^"]+)"[^\n]*?vatId:\s*"([A-Z]{2}[A-Z0-9]+)"/g)].map(
   (m) => ({ name: m[1], vatId: m[2] })
 );

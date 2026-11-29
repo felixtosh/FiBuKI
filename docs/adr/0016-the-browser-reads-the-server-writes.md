@@ -53,4 +53,5 @@ route breaks the day its table locks. It moves to the admin SDK with its table.
   browser wrote, go through Partner email learning (`functions/src/partners/emailLearning.ts`).
   With that no domain table is owner-writable; what is left for the browser is what
   this ADR names (notifications' `readAt`, chat sessions, the admin tables) and worker
-  jobs, which lock with #633.
+  jobs, which lock with #633. #849 then removed `owner` as a write level: the policy
+  type no longer allows it, and the data plane refuses a write that names it.

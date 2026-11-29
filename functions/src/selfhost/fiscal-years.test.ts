@@ -674,6 +674,15 @@ describe("every other writer of a closed Transaction refuses too (review round 1
     for (const [tool, args] of tools) {
       await expect(handleTool(USER, tool, args), tool).rejects.toThrow(LOCK);
     }
+    // The bulk category tool reports each refused row instead of throwing (#838).
+    for (const categoryId of ["c-1", null]) {
+      const bulk = (await handleTool(USER, "set_no_receipt_category_for_transactions", { transactionIds: ["tx-closed"], categoryId })) as {
+        success: number;
+        failed: number;
+        errors: Array<{ id: string; error: string }>;
+      };
+      expect(bulk, String(categoryId)).toMatchObject({ success: 0, failed: 1, errors: [{ id: "tx-closed", error: expect.stringMatching(LOCK) }] });
+    }
     expect(await row()).toMatchObject({ partnerId: "p-1", noReceiptCategoryId: "c-1" });
   });
 

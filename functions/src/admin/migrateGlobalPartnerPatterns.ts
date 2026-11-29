@@ -13,8 +13,9 @@ const db = getFirestore();
 
 /**
  * Pattern definitions for global partners
- * Matches preset-partners.ts in the client; `preset-partner-names.test.ts`
- * holds both lists to one name per preset (#551)
+ * A second copy of the preset list's patterns (`../partners/presetPartners.ts`,
+ * #836; `syncPresetPartners` applies that list, not this one);
+ * `preset-partner-names.test.ts` holds both lists to one name per preset (#551)
  */
 export const GLOBAL_PARTNER_PATTERNS: Record<string, Array<{ pattern: string; field: "partner" | "name"; confidence: number; exclude?: string[] }>> = {
   // Big Tech

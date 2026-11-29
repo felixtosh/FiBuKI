@@ -11,22 +11,7 @@
  * here we assert the CLIENT half.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
-
-// No domain table is writable by the browser any more (ADR-0016), so the write
-// mechanics the data plane still has for an owner-scoped table (the userId
-// stamp, ownership on the existing row, sentinels, merge, batches) run on a
-// table only this test's policy knows. data-policy.test.ts holds the real policy.
-vi.mock("./data-policy", async (original) => {
-  const actual = await original<typeof import("./data-policy")>();
-  return {
-    ...actual,
-    TOP_LEVEL_POLICIES: {
-      ...actual.TOP_LEVEL_POLICIES,
-      ownerRows: { read: "owner", create: "owner", update: "owner", delete: "owner" },
-    },
-  };
-});
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import express from "express";
 import {
   getFirestore as getServerDb,
@@ -73,6 +58,9 @@ const db = getFirestore(); // client-shim Firestore handle
 const USER = "stefan-test";
 const OTHER = "someone-else";
 const GOOD_TOKEN = "tok-stefan";
+// The write mechanics run on the User's own chat sessions: no domain table is
+// writable by the browser (ADR-0016), the chat sessions still are.
+const CHATS = `users/${USER}/chatSessions`;
 
 let server: TestServer;
 let baseUrl = "";
@@ -213,12 +201,11 @@ describe("reads", () => {
 describe("writes", () => {
   it("addDoc returns a ref, decodes sentinels, fires the trigger bus", async () => {
     const fired: string[] = [];
-    onDocumentCreated({ document: "ownerRows/{id}" }, async (e) => {
+    onDocumentCreated({ document: "users/{uid}/chatSessions/{id}" }, async (e) => {
       fired.push(e.params.id);
     });
 
-    const ref = await addDoc(collection(db, "ownerRows"), {
-      userId: USER,
+    const ref = await addDoc(collection(db, CHATS), {
       name: "Hetzner",
       createdAt: serverTimestamp(),
       tags: arrayUnion("hosting"),
@@ -228,73 +215,73 @@ describe("writes", () => {
     await drainTriggers();
     expect(fired).toEqual([ref.id]);
 
-    const stored = (await serverDb.collection("ownerRows").doc(ref.id).get()).data()!;
+    const stored = (await serverDb.collection(CHATS).doc(ref.id).get()).data()!;
     expect(stored.name).toBe("Hetzner");
     expect(stored.createdAt).toBeInstanceOf(ServerTimestamp);
     expect(stored.tags).toEqual(["hosting"]);
   });
 
   it("updateDoc applies increment / arrayRemove / deleteField", async () => {
-    await seed("ownerRows/c1", {
-      userId: USER, name: "Fees", useCount: 2, examples: ["a", "b"], stale: true,
+    await seed(`${CHATS}/c1`, {
+      name: "Fees", useCount: 2, examples: ["a", "b"], stale: true,
     });
     await drainTriggers();
 
-    await updateDoc(doc(db, "ownerRows", "c1"), {
+    await updateDoc(doc(db, CHATS, "c1"), {
       useCount: increment(1),
       examples: arrayRemove("a"),
       stale: deleteField(),
     });
 
-    const stored = (await serverDb.collection("ownerRows").doc("c1").get()).data()!;
+    const stored = (await serverDb.collection(CHATS).doc("c1").get()).data()!;
     expect(stored.useCount).toBe(3);
     expect(stored.examples).toEqual(["b"]);
     expect("stale" in stored).toBe(false);
   });
 
-  it("setDoc merge patches; a foreign update is refused like a missing one", async () => {
-    await seed("ownerRows/s1", { userId: USER, name: "N26", isActive: true });
+  it("setDoc merge patches; a missing update is not-found, another user's is permission-denied", async () => {
+    await seed(`${CHATS}/s1`, { name: "N26", isActive: true });
     await drainTriggers();
-    await setDoc(doc(db, "ownerRows", "s1"), { name: "N26 v2" }, { merge: true });
-    const stored = (await serverDb.collection("ownerRows").doc("s1").get()).data()!;
+    await setDoc(doc(db, CHATS, "s1"), { name: "N26 v2" }, { merge: true });
+    const stored = (await serverDb.collection(CHATS).doc("s1").get()).data()!;
     expect(stored.name).toBe("N26 v2");
     expect(stored.isActive).toBe(true);
 
-    await seed("ownerRows/fx", { userId: OTHER, fileName: "x.pdf" });
+    await seed(`users/${OTHER}/chatSessions/fx`, { name: "x" });
     await drainTriggers();
-    await expect(updateDoc(doc(db, "ownerRows", "fx"), { fileName: "mine.pdf" })).rejects.toMatchObject({
+    await expect(updateDoc(doc(db, "users", OTHER, "chatSessions", "fx"), { name: "mine" })).rejects.toMatchObject({
+      code: "permission-denied",
+    });
+    await expect(updateDoc(doc(db, CHATS, "no-such"), { name: "mine" })).rejects.toMatchObject({
       code: "not-found",
     });
-    await expect(updateDoc(doc(db, "ownerRows", "no-such"), { fileName: "mine.pdf" })).rejects.toMatchObject({
-      code: "not-found",
-    });
-    expect((await serverDb.collection("ownerRows").doc("fx").get()).data()!.fileName).toBe("x.pdf");
+    expect((await serverDb.doc(`users/${OTHER}/chatSessions/fx`).get()).data()!.name).toBe("x");
   });
 
   it("deleteDoc works through a query snapshot's .ref", async () => {
-    await seed("ownerRows/p1", { userId: USER, name: "A" });
-    await seed("ownerRows/p2", { userId: USER, name: "B" });
+    await seed(`${CHATS}/p1`, { name: "A" });
+    await seed(`${CHATS}/p2`, { name: "B" });
     await drainTriggers();
 
-    const snap = await getDocs(collection(db, "ownerRows"));
+    const snap = await getDocs(collection(db, CHATS));
     const p1 = snap.docs.find((d) => d.id === "p1")!;
     await deleteDoc(p1.ref);
 
-    const after = await getDocs(collection(db, "ownerRows"));
+    const after = await getDocs(collection(db, CHATS));
     expect(after.docs.map((d) => d.id)).toEqual(["p2"]);
   });
 
   it("writeBatch commits multiple ops atomically", async () => {
-    await seed("ownerRows/s1", { userId: USER, name: "N26" });
+    await seed(`${CHATS}/s1`, { name: "N26" });
     await drainTriggers();
 
     const batch = writeBatch(db);
-    batch.update(doc(db, "ownerRows", "s1"), { name: "N26 Business" });
-    batch.set(doc(db, "ownerRows", "s2"), { userId: USER, name: "Wise" });
+    batch.update(doc(db, CHATS, "s1"), { name: "N26 Business" });
+    batch.set(doc(db, CHATS, "s2"), { name: "Wise" });
     await batch.commit();
 
-    expect((await serverDb.collection("ownerRows").doc("s1").get()).data()!.name).toBe("N26 Business");
-    expect((await serverDb.collection("ownerRows").doc("s2").get()).data()!.name).toBe("Wise");
+    expect((await serverDb.collection(CHATS).doc("s1").get()).data()!.name).toBe("N26 Business");
+    expect((await serverDb.collection(CHATS).doc("s2").get()).data()!.name).toBe("Wise");
   });
 });
 
@@ -341,24 +328,24 @@ describe("runTransaction (worker-claim seam)", () => {
 describe("onSnapshot (poll)", () => {
   it("fires on initial load and on subsequent changes, stops on unsubscribe", async () => {
     process.env.NEXT_PUBLIC_FIBUKI_POLL_MS = "40";
-    await seed("ownerRows/p1", { userId: USER, name: "A" });
+    await seed(`${CHATS}/p1`, { name: "A" });
     await drainTriggers();
 
     const seen: string[][] = [];
-    const unsub = onSnapshot(collection(db, "ownerRows"), (snap) => {
+    const unsub = onSnapshot(collection(db, CHATS), (snap) => {
       seen.push(snap.docs.map((d: any) => d.id).sort());
     });
 
     await waitFor(() => seen.length >= 1);
     expect(seen[0]).toEqual(["p1"]);
 
-    await addDoc(collection(db, "ownerRows"), { userId: USER, name: "B" });
+    await addDoc(collection(db, CHATS), { name: "B" });
     await waitFor(() => seen.some((s) => s.length === 2));
     expect(seen[seen.length - 1].length).toBe(2);
 
     unsub();
     const countAfterUnsub = seen.length;
-    await seed("ownerRows/p3", { userId: USER, name: "C" });
+    await seed(`${CHATS}/p3`, { name: "C" });
     // Pull the (now unsubscribed) listen forward and let it finish: anything
     // it delivered would show up below.
     pokePollers();

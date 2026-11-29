@@ -43,6 +43,8 @@ export {
   seedNoReceiptCategoriesCallable as seedNoReceiptCategories,
   setNoReceiptCategoryForTransactionsCallable as setNoReceiptCategoryForTransactions,
 } from "./noReceiptCategories/callables";
+// Stored category lessons a restart left, and their retries (#848)
+export { processCategoryLessons } from "./noReceiptCategories/lessons";
 
 // Export user data update/create triggers (re-calculates file counterparties & syncs identity partners)
 export { onUserDataUpdate, onUserDataCreated } from "./matching/onUserDataUpdate";
@@ -56,6 +58,7 @@ export {
 
 // Export admin functions
 export { generatePromotionCandidates } from "./admin/generatePromotionCandidates";
+export { syncPresetPartnersCallable as syncPresetPartners } from "./admin/syncPresetPartners";
 export { fixIsCompleteFlagCallable as fixIsCompleteFlag } from "./admin/fixIsCompleteFlag";
 export {
   aggregateGlobalInsightsCallable as aggregateGlobalInsights,
