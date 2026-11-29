@@ -94,6 +94,22 @@ It refuses a connect (reason `closed`), an Unlink, a Rejection with it and the C
 when the Transaction is in the Closed stretch (#801, ADR-0018), reading the settings inside
 its Firestore transaction; a row the same plan creates is an insert and passes.
 
+**A File Connection records what it taught its Partner** (`taught` on the record, #606):
+the Partner, the email domain only if this connect added it, and the file source
+patterns it created or counted (an automated connect has none). A plain Unlink keeps
+the domain and lowers the record's search pattern as before. An Unlink with a Rejection
+takes back exactly what was taught: the domain goes unless another File Connection of
+that Partner has a File from the same sender, and the other taught patterns lose one
+use. Only what the connect itself added is taken back: a domain File Partner matching
+learned from the File before the connect stays, and so does a pattern another File
+Connection on the same Transaction counted. The record is written with `taught` pending,
+so it is never read as one from before #606, and a Rejection that lands before the
+lesson is honoured once the lesson has. After a Partner merge the lesson is taken back on
+the Partner that stays. A record from before #606 falls back to the File's sender domain
+and the Transaction's Partner. `listEmailDomainSuspectsCallable` (`listEmailDomainSuspects`,
+admins only) lists one domain on several Partners and a domain on a Partner with no
+File from that sender; it writes nothing.
+
 A File dated in the Closed stretch (#801) keeps its facts: the one File-facts applier
 refuses the panel's and MCP's corrections and the not-invoice ruling, and a correction that
 would date a File there. The recipient ruling and marking the File as a Copy are refused too:
@@ -106,6 +122,9 @@ and tools. Deleting or splitting a Closed File, or a File on a Closed Transactio
 the folder sync leaves such a File. Lifting a Rejection refuses a Closed Transaction.
 - `updateFileCallable` - Update file metadata
 - `assignPartnerToFileCallable` / `removePartnerFromFileCallable` - A File's Partner, through `functions/src/files/filePartner.ts`, the path MCP's `assign_partner_to_file` / `remove_partner_from_file` use too: the User's own or a Global Partner, the Partner worker cancelled on a manual assign, a removed automatic assignment recorded on the Partner (#627)
+- **Partner email learning** (`functions/src/partners/emailLearning.ts`, #631) is the only writer of a Partner's `emailDomains` and `emailSearchPatterns`. Each change is one transaction on the Partner, a pattern is found by its text (never its position), and a domain change stamps `emailDomainsUpdatedAt`; the changed list re-runs File matching for the Partner. Only the User's own Partner learns. What a File Connection teaches, File Partner matching and the Gmail learn-pattern and disconnect routes all go through it; `partners/__tests__/emailLearning-one-writer.test.ts` fails on a writer outside it. The Partners table is read-only for the browser. Its two callables:
+  - `addEmailDomainToPartnerCallable` (`addEmailDomainToPartner`) - The connect overlay's "add this domain": `{ partnerId, domain }`; refuses anything that is not a host name
+  - `removeEmailPatternFromPartnerCallable` (`removeEmailPatternFromPartner`) - The Partner panel's "remove this pattern": `{ partnerId, pattern }`, by the pattern's text
 - `deleteFileCallable` - Delete a file: hides it, undone by `restoreFile`, never touches the stored bytes. Refuses a FiBuKI-generated invoice document (ADR-0006)
 - `purgeFilesCallable` - Purge deleted files: destroys the stored bytes (verified) and reduces the record to dedup keys. Deleted-files view only; never on the MCP/tool surface
 - `splitFileCallable` / `dismissSplitSuggestionCallable` - Split a PDF holding several invoices or Receipts into one File per range (parts take over the File Connections, the original is deleted and cannot be restored while a part lives), and "not a bundle" for the Extraction's split suggestion (#550)

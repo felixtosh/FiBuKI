@@ -102,7 +102,14 @@ export async function seedAccounts(): Promise<void> {
     newValues: { description: CANARY },
   });
   await db.doc(`transactions/${V.transaction}/searches/v-search-1`).set({ triggeredBy: CANARY, status: "completed", createdAt: now });
-  await db.doc(`partners/${V.partner}`).set({ ...owned, name: CANARY, aliases: [CANARY], isActive: true });
+  await db.doc(`partners/${V.partner}`).set({
+    ...owned,
+    name: CANARY,
+    aliases: [CANARY],
+    isActive: true,
+    emailDomains: ["victim.test"],
+    emailSearchPatterns: [{ pattern: "from:victim.test", integrationIds: [V.integration], confidence: 60, usageCount: 1 }],
+  });
   await db.doc(`noReceiptCategories/${V.category}`).set({ ...owned, name: CANARY, templateId: "bank-fees", isActive: true });
   await db.doc(`imports/${V.import}`).set({ ...owned, fileName: CANARY, sourceId: V.source });
   await db.doc(`emailIntegrations/${V.integration}`).set({ ...owned, email: `${CANARY}@mail.test`, isActive: true, provider: "gmail" });
