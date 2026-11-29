@@ -217,6 +217,7 @@ export default function SourceDetailPage({ params }: SourceDetailPageProps) {
 
   // Days until expiry
   const daysUntilExpiry = expiresAt
+    // eslint-disable-next-line react-hooks/purity -- days left as of this render; a re-render may tick it down, which is right
     ? Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24)))
     : null;
 

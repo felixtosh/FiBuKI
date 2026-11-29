@@ -399,6 +399,7 @@ function FolderPicker({
     if (!open) return;
     let cancelled = false;
     // Reset while loading, so a slow answer never shows the previous level.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
     setFolders(null);
     setFailed(false);
     hook

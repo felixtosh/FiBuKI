@@ -13,7 +13,7 @@
  */
 
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import type { ActivityLevel } from "./activityLevel";
+import { deriveActivityLevel, type ActivityLevel } from "./activityLevel";
 
 /** Who made the change. The chat agent and external AI clients are `ai`. */
 export type ActivityActor = "auto" | "ai" | "manual" | "suggestion";
@@ -40,13 +40,6 @@ export interface ActivityInput {
   workerRunId?: string | null;
 }
 
-/** Suggestion and telemetry entries are info; anything else an algorithm or AI did is an outcome; a person's is a decision. */
-export function activityLevelFor(input: Pick<ActivityInput, "type" | "actor" | "level">): ActivityLevel {
-  if (input.level) return input.level;
-  if (input.type.endsWith("_suggested") || input.type === "suggestions_updated") return "info";
-  return input.actor === "auto" || input.actor === "ai" ? "outcome" : "decision";
-}
-
 /** One log entry, ready for `automationHistory`. Absent fields are left out, never written as undefined. */
 export function activityEntry(input: ActivityInput, at: Timestamp = Timestamp.now()): Record<string, unknown> {
   const entry: Record<string, unknown> = {
@@ -55,7 +48,8 @@ export function activityEntry(input: ActivityInput, at: Timestamp = Timestamp.no
     summary: input.summary,
     status: input.status ?? "completed",
     ranAt: at,
-    level: activityLevelFor(input),
+    // The one level rule (#844), the same the activity log derives.
+    level: deriveActivityLevel(input),
   };
   for (const key of [
     "partnerName",

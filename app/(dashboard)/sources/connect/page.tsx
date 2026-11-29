@@ -196,12 +196,14 @@ function ConnectBankContent() {
 
   // Fetch finAPI connections on mount and when an error occurs
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
     fetchFinapiConnections();
   }, [fetchFinapiConnections]);
 
   // Also refetch when we hit an error (to show orphaned connections in error state)
   useEffect(() => {
     if (state.step === "error" && state.error?.toLowerCase().includes("already connected")) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
       fetchFinapiConnections();
     }
   }, [state.step, state.error, fetchFinapiConnections]);
@@ -892,6 +894,7 @@ function AccountSelectionView({
   // Pre-select all available accounts by default (only once on mount)
   useEffect(() => {
     if (!initialized && availableAccounts.length > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-selects the available accounts once, when they arrive
       setSelectedAccountIds(new Set(availableAccounts.map(a => a.accountId)));
       setInitialized(true);
     }
@@ -900,6 +903,7 @@ function AccountSelectionView({
   // Remove already-connected accounts from selection when sources load/change
   useEffect(() => {
     if (connectedAccountIds.size > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- drops accounts from the selection once they turn out to be connected
       setSelectedAccountIds(prev => {
         const filtered = new Set([...prev].filter(id => !connectedAccountIds.has(id)));
         return filtered.size !== prev.size ? filtered : prev;
@@ -1229,6 +1233,7 @@ function ExistingConnectionAccountsView({
   // Pre-select all available accounts by default
   useEffect(() => {
     if (!initialized && availableAccounts.length > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-selects the available accounts once, when they arrive
       setSelectedAccountIds(new Set(availableAccounts.map(a => a.accountId)));
       setInitialized(true);
     }
@@ -1237,6 +1242,7 @@ function ExistingConnectionAccountsView({
   // Remove already-connected accounts from selection when sources load/change
   useEffect(() => {
     if (connectedAccountIds.size > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- drops accounts from the selection once they turn out to be connected
       setSelectedAccountIds(prev => {
         const filtered = new Set([...prev].filter(id => !connectedAccountIds.has(id)));
         return filtered.size !== prev.size ? filtered : prev;

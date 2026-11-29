@@ -1,8 +1,6 @@
 import type { Timestamp } from "firebase/firestore";
-import { PLANS } from "@/functions/src/billing/plans";
 import type {
   PlanId,
-  PlanFeatureKey,
   BillingPeriod,
   StripeSubscriptionStatus,
 } from "@/functions/src/billing/plans";
@@ -153,35 +151,9 @@ export interface SwitchPlanResponse {
 // Feature Helpers
 // =============================================================================
 
-/**
- * Check if a plan has a specific feature.
- * For legacy plans with grandfathering, checks the grandfatheredUntil date.
- * Accepts optional addons to check addon-based feature access.
- *
- * Not the backend's `hasFeature` (`functions/src/billing/config.ts`): that one
- * applies the environment's plan lever first (`resolvePlanId`), this one reads
- * the plan it is given. The two stay separate until that difference is decided.
- */
-export function hasFeature(
-  planId: PlanId,
-  feature: PlanFeatureKey,
-  grandfatheredUntil?: Date | null,
-  addons?: { bmdExport?: { active?: boolean } } | null
-): boolean {
-  const plan = PLANS[planId];
-  if (!plan) return false;
-
-  // Check addon-based feature access
-  if (feature === "bmdExport" && addons?.bmdExport?.active) {
-    return true;
-  }
-
-  // Legacy starter users get AI features during grandfathering period
-  if (planId === "starter" && grandfatheredUntil) {
-    if (new Date() < grandfatheredUntil) {
-      return PLANS.smart.planFeatures[feature];
-    }
-  }
-
-  return plan.planFeatures[feature];
-}
+// `hasFeature` has one copy, server and browser (#843): billing/plans.ts. The
+// plan the browser passes is its subscription document's, which the server
+// re-points at the self-host plan lever (FIBUKI_PLAN) on a User's first verified
+// request per process. A later write to the stored plan (an admin override,
+// switchPlan) leaves browser and server apart until the next restart.
+export { hasFeature } from "@/functions/src/billing/plans";
