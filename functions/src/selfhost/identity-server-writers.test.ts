@@ -21,7 +21,7 @@ import { getStorage, _resetStorageForTests } from "./storage-shim";
 import "../matching/onUserDataUpdate";
 import "../user-import/processUserImportQueue";
 import { saveIdentityCallable } from "../identity/saveIdentityCallable";
-import { linkIdentityPartners, restoreIdentity } from "../identity/identity";
+import { deleteIdentity, linkIdentityPartners } from "../identity/identity";
 
 const db = getFirestore();
 /** The shim, as the module takes it. */
@@ -158,7 +158,7 @@ describe("an account import keeps what the server keeps in the identity document
       archive.on("error", reject);
       archive.pipe(out);
       for (const [name, content] of Object.entries(files)) {
-        archive.append(JSON.stringify(content), { name: `fibuki-export/${name}` });
+        archive.append(typeof content === "string" ? content : JSON.stringify(content), { name: `fibuki-export/${name}` });
       }
       void archive.finalize();
     });
@@ -200,14 +200,21 @@ describe("an account import keeps what the server keeps in the identity document
     expect(after.finanzonline).toEqual(FINANZONLINE);
   });
 
-  it("takes the import's FinanzOnline status when it carries one", async () => {
+  it("an older export does not change the FinanzOnline status (#840)", async () => {
     await identityRef().set({ ...STORED, finanzonline: FINANZONLINE, createdAt: CREATED, updatedAt: CREATED });
     await drainTriggers();
 
-    const carried = { ...FINANZONLINE, teilnehmerId: "T-999", connectionStatus: "untested" };
-    await runImport({ ...RESTORED, finanzonline: carried });
+    // The export copies the whole document, so an old one carries the status of its day.
+    const stale = { ...FINANZONLINE, teilnehmerId: "T-999", connectionStatus: "untested" };
+    await runImport({ ...RESTORED, finanzonline: stale });
 
-    expect((await identity())!.finanzonline).toEqual(carried);
+    expect((await identity())!.finanzonline).toEqual(FINANZONLINE);
+  });
+
+  it("an export's FinanzOnline status is not taken into an account that has none (#840)", async () => {
+    await runImport({ ...RESTORED, finanzonline: FINANZONLINE });
+
+    expect((await identity())!.finanzonline).toBeUndefined();
   });
 
   it("keeps the status and drops the old identity when the import has no identity", async () => {
@@ -246,15 +253,97 @@ describe("an account import keeps what the server keeps in the identity document
     expect(after.personalEntity).toBeUndefined();
   });
 
-  it("puts the kept fields back beside a document that reappeared, without replacing anything in it", async () => {
-    await identityRef().set({ country: "AT", taxNumber: "111111111" });
-    await restoreIdentity(adminDb, USER, null, { finanzonline: FINANZONLINE });
-    expect(await identity()).toMatchObject({ taxNumber: "111111111", finanzonline: FINANZONLINE });
+  it("the wipe leaves the FinanzOnline status in the document, so a job killed after it loses nothing (#840)", async () => {
+    await identityRef().set({ ...STORED, finanzonline: FINANZONLINE, createdAt: CREATED, updatedAt: CREATED });
 
-    const newer = { ...FINANZONLINE, connectionStatus: "invalid" };
-    await identityRef().set({ country: "AT", finanzonline: newer });
-    await restoreIdentity(adminDb, USER, null, { finanzonline: FINANZONLINE });
-    expect((await identity())!.finanzonline).toEqual(newer);
+    // What a process stopped hard between the wipe and the restore leaves behind.
+    await deleteIdentity(adminDb, USER);
+
+    const after = (await identity())!;
+    expect(after.finanzonline).toEqual(FINANZONLINE);
+    expect(after.personalEntity).toBeUndefined();
+    expect(after.taxNumber).toBeUndefined();
+  });
+
+  it("the wipe deletes a document that holds nothing the server keeps", async () => {
+    await identityRef().set({ ...STORED, createdAt: CREATED, updatedAt: CREATED });
+
+    await deleteIdentity(adminDb, USER);
+
+    expect((await identityRef().get()).exists).toBe(false);
+  });
+
+  it("drops a reference to another User's Partner from the exported identity (#840)", async () => {
+    await db.collection("partners").doc("p-foreign").set({ userId: "someone-else", name: "Fremd GmbH", isActive: true });
+
+    await runImport({
+      ...RESTORED,
+      personalEntity: { ...PERSON, partnerId: "p-foreign" },
+      companies: [{ ...COMPANY, partnerId: "p-foreign" }],
+      markedAsMe: ["p-foreign"],
+      identityPartnerIds: { companyName: "p-foreign" },
+    });
+
+    const after = (await identity())!;
+    expect(after.personalEntity.name).toBe("Max Muster");
+    expect(after.personalEntity.partnerId).not.toBe("p-foreign");
+    expect(after.companies[0].partnerId).not.toBe("p-foreign");
+    expect(after.markedAsMe ?? []).not.toContain("p-foreign");
+    expect(after.identityPartnerIds?.companyName).not.toBe("p-foreign");
+    expect((await db.collection("partners").doc("p-foreign").get()).data()).toMatchObject({ userId: "someone-else" });
+  });
+
+  it("keeps a reference to a Partner the import brings along", async () => {
+    const done = await startImport({
+      "userData.json": { ...RESTORED, companies: [{ ...COMPANY, partnerId: "p-own" }] },
+      "partners.csv": "id,name,isActive\np-own,Muster GmbH,true\n",
+    });
+    expect(done.status).toBe("completed");
+
+    expect((await identity())!.companies[0].partnerId).toBe("p-own");
+  });
+
+  it("an identity a save would refuse fails the import before anything is wiped", async () => {
+    await identityRef().set({ ...STORED, finanzonline: FINANZONLINE, createdAt: CREATED, updatedAt: CREATED });
+    await drainTriggers();
+
+    const done = await startImport({ "userData.json": { ...RESTORED, ownEmails: "not-a-list" } });
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/ownEmails/);
+    expect(await identity()).toMatchObject({ taxNumber: "111111111", finanzonline: FINANZONLINE });
+  });
+
+  it("normalises the exported identity like a save (#840)", async () => {
+    await runImport({
+      country: "at",
+      taxNumber: "12-345/6789",
+      ownEmails: [" Max@Example.COM ", ""],
+      personalEntity: {
+        ...PERSON,
+        name: "  Max Muster ",
+        vatId: " atu 1234-5678 ",
+        ibans: ["at61 1904 3002 3457 3201"],
+        aliases: [" Maxi ", ""],
+        address: { street: " Gasse 1 ", city: "", country: "at" },
+        // An export's JSON holds a stored entity's clock as a plain object.
+        createdAt: { _seconds: 1, _nanoseconds: 0 },
+      },
+      companies: [],
+      createdAt: { _seconds: 1, _nanoseconds: 0 },
+    });
+
+    const after = (await identity())!;
+    expect(after.taxNumber).toBe("123456789");
+    expect(after.ownEmails).toEqual(["max@example.com"]);
+    expect(after.personalEntity).toMatchObject({
+      name: "Max Muster",
+      vatId: "ATU12345678",
+      ibans: ["AT611904300234573201"],
+      aliases: ["Maxi"],
+      address: { street: "Gasse 1", country: "AT" },
+    });
+    expect(after.createdAt).toBeInstanceOf(Timestamp);
   });
 
   it("restores the identity into an account that has none", async () => {

@@ -445,40 +445,84 @@ function serverKeptFields(data: Doc | undefined): Doc {
 }
 
 /**
- * The account import's wipe: delete the identity document and return what the
- * server kept in it, for `restoreIdentity` to put back.
+ * The account import's wipe: take the identity out of the document. What the
+ * server keeps beside it (the FinanzOnline status) stays where it is, so a job
+ * stopped between the wipe and the restore loses none of it (#840); a document
+ * holding nothing else is deleted.
  */
-export async function deleteIdentity(db: Db, userId: string): Promise<Doc> {
+export async function deleteIdentity(db: Db, userId: string): Promise<void> {
   const ref = db.doc(identityDocPath(userId));
-  return db.runTransaction(async (tx) => {
+  await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
-    if (!snap.exists) return {};
-    tx.delete(ref);
-    return serverKeptFields(snap.data() as Doc);
+    if (!snap.exists) return;
+    const kept = serverKeptFields(snap.data() as Doc);
+    if (Object.keys(kept).length === 0) tx.delete(ref);
+    else tx.set(ref, kept);
   });
 }
 
 /**
- * The account import's restore: the exported document as it was, on top of
- * what the server kept (`kept` from the wipe, and anything written since).
- * A field the export carries wins; one it does not carry survives. With no
- * exported identity, only the kept fields are put back, beside whatever the
- * document holds by then.
+ * The identity an export's userData.json holds, as a form, or null when it
+ * holds none. The export copies the whole document, so only the fields a form
+ * takes are read, and of each entity only what a form sends: the FinanzOnline
+ * status is the deployment's, never the export's (#840), and the clocks are the
+ * store's. Pure, and refuses (invalid-argument) what a save would refuse, so
+ * the import can check it before it wipes anything.
  */
-export async function restoreIdentity(db: Db, userId: string, restored: Doc | null, kept: Doc = {}): Promise<void> {
-  const ref = db.doc(identityDocPath(userId));
-  await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const stored = snap.exists ? (snap.data() as Doc) : undefined;
-    if (!restored) {
-      const missing = Object.fromEntries(Object.entries(kept).filter(([key]) => !stored || !(key in stored)));
-      if (Object.keys(missing).length === 0) return;
-      if (stored) tx.update(ref, missing);
-      else tx.set(ref, { ...missing, updatedAt: Timestamp.now() });
-      return;
+export function identityFormFromExport(raw: unknown): IdentityForm | null {
+  if (!isObject(raw)) return null;
+  const pickEntity = (e: unknown) =>
+    isObject(e) ? Object.fromEntries(Object.entries(e).filter(([key]) => ENTITY_KEYS.has(key))) : e;
+  const picked: Doc = {};
+  for (const key of FORM_KEYS) {
+    if (raw[key] !== undefined) picked[key] = raw[key];
+  }
+  if (Object.keys(picked).length === 0) return null;
+  if (picked.personalEntity !== undefined) picked.personalEntity = pickEntity(picked.personalEntity);
+  if (Array.isArray(picked.companies)) picked.companies = picked.companies.map(pickEntity);
+  return parseIdentityForm(picked);
+}
+
+/** `form` without the Partner references outside `own`. */
+function withOnlyOwnPartners(form: IdentityForm, own: Set<string>): IdentityForm {
+  const entity = <E extends IdentityEntityForm>(e: E): E => {
+    if (!e.partnerId || own.has(e.partnerId)) return e;
+    const { partnerId: _dropped, ...rest } = e;
+    return rest as E;
+  };
+  const next: IdentityForm = { ...form };
+  if (form.personalEntity) next.personalEntity = entity(form.personalEntity);
+  if (form.companies) next.companies = form.companies.map(entity);
+  if (form.markedAsMe) next.markedAsMe = form.markedAsMe.filter((id) => own.has(id));
+  if (form.identityPartnerIds) {
+    const ids: { name?: string; companyName?: string } = {};
+    for (const key of ["name", "companyName"] as const) {
+      const id = form.identityPartnerIds[key];
+      if (id && own.has(id)) ids[key] = id;
     }
-    tx.set(ref, { ...kept, ...serverKeptFields(stored), ...restored, updatedAt: Timestamp.now() });
-  });
+    if (Object.keys(ids).length > 0) next.identityPartnerIds = ids;
+    else delete next.identityPartnerIds;
+  }
+  return next;
+}
+
+/**
+ * The account import's restore: the exported identity (`identityFormFromExport`)
+ * written like a save, normalised and merged into the document, so what the
+ * server keeps there stays (#840). A Partner it names that is not the User's
+ * own (one the import did not bring along) is dropped rather than refused, so
+ * an export never fails half-imported over it; the identity sync links that
+ * entity to a Partner of the User's own. The write checks ownership again.
+ */
+export async function restoreIdentity(db: Db, userId: string, form: IdentityForm | null): Promise<void> {
+  if (!form) return;
+  const own = new Set<string>();
+  for (const id of new Set(identityPartnerIds(form as Doc))) {
+    const partner = await db.collection("partners").doc(id).get();
+    if (partner.exists && partner.data()?.userId === userId) own.add(id);
+  }
+  const restored = withOnlyOwnPartners(form, own);
+  await writeIdentity(db, userId, () => restored);
 }
 
 // ============================================================================
