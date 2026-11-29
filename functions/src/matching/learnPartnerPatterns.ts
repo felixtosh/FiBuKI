@@ -7,6 +7,7 @@ import { matchPatternFlexible } from "../utils/pattern-utils";
 import { learnPatterns, TxSample, CollisionTxSample } from "./patternEngine";
 import { CLEAR_TX_PROVENANCE } from "./partnerProvenance";
 import { automationScope } from "../fiscalYears/settings";
+import { activityEntry, logActivity } from "../utils/activity";
 
 const GEMINI_MODEL = MODELS.geminiLite;
 const VERTEX_LOCATION = process.env.VERTEX_LOCATION || "europe-west1";
@@ -247,16 +248,14 @@ async function cascadeUnassignTransactions(
       partnerMatchedBy: null,
       partnerMatchConfidence: null,
       updatedAt: FieldValue.serverTimestamp(),
-      automationHistory: FieldValue.arrayUnion({
+      // The one level rule decides (#844): a machine removal is an outcome.
+      ...logActivity(activityEntry({
         type: "partner_removed",
-        ranAt: Timestamp.now(),
-        status: "completed",
         actor: "auto",
-        level: "decision",
         forPartnerId: partnerId,
         partnerName: partnerName || null,
         summary: `Partner "${partnerName || partnerId}" auto-removed (pattern change)`,
-      }),
+      })),
     });
     unassignedCount++;
   }

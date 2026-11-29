@@ -170,7 +170,11 @@ export interface ConnectFileArgs {
 export interface FindReceiptDeps {
   db: Firestore;
   searchGmail: (args: SearchGmailArgs) => Promise<{ messages: GmailSearchMessage[]; failed?: SourceFailure[] }>;
-  connectFileToTransaction: (args: ConnectFileArgs) => Promise<{ fileId: string }>;
+  /**
+   * `connected: false` when the writer refused the File because another run
+   * connected it to another Transaction since it was judged here (#841).
+   */
+  connectFileToTransaction: (args: ConnectFileArgs) => Promise<{ fileId: string; connected?: boolean }>;
 }
 
 function toDate(value: unknown): Date | null {
@@ -516,7 +520,7 @@ export async function findReceiptForTransaction(
     // (the holds refuse one without it), so it is stamped as an instalment
     // like Partner matching and the upload trigger stamp it (#716).
     const topMatch = storedMatchOf.get(top.fileId);
-    await connectFileToTransaction({
+    const outcome = await connectFileToTransaction({
       userId,
       transactionId,
       fileId: top.fileId,
@@ -524,13 +528,17 @@ export async function findReceiptForTransaction(
       connectionType: "auto_matched",
       ...(topMatch && isOutstandingMatch(topMatch) ? { autoConnectReason: "instalment" as const } : {}),
     });
-    return {
-      status: "connected",
-      fileId: top.fileId,
-      confidence: top.score,
-      sourcesChecked,
-      ...failed,
-    };
+    // Refused when another run put the File on another Transaction first
+    // (#841): it stays a candidate for the User, like a held one.
+    if (outcome.connected !== false) {
+      return {
+        status: "connected",
+        fileId: top.fileId,
+        confidence: top.score,
+        sourcesChecked,
+        ...failed,
+      };
+    }
   }
 
   const surfaced = candidates.slice(0, maxCandidates);

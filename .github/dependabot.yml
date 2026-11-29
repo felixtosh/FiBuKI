@@ -67,6 +67,16 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@simplewebauthn/*"
         update-types: ["version-update:semver-major"]
+      # From imapflow 1.7.4 on (a minor of 1.x, and all of 2.x) the date-only
+      # strings ImapProvider passes are turned into a Date and a different
+      # search command is sent, so the absolute SINCE / BEFORE of a Vienna
+      # calendar day is lost (see the comment on imapDate in
+      # functions/src/mail/imap/ImapProvider.ts). The 2.x types also changed.
+      # Today only the lockfile holds it at 1.6.5 (package.json says ^1.4.7);
+      # this ignore keeps Dependabot from proposing 1.7.4 or later, minor or
+      # major, until the search is fixed (#847).
+      - dependency-name: "imapflow"
+        versions: [">=1.7.4"]
     open-pull-requests-limit: 2
 
   # GitHub Actions
