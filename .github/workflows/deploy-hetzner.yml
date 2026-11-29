@@ -82,6 +82,30 @@ jobs:
           FIBUKI_BACKEND: selfhost
           NEXT_TELEMETRY_DISABLED: 1
 
+  # The root tsconfig excludes functions/, and the self-host suite below runs
+  # through vitest, which strips types without checking them. So this is the
+  # only place the gate typechecks functions/, with the command ci.yml's
+  # "Cloud Functions" job runs. A pull request is checked against the main it
+  # branched from: two green ones that cross on merge fail here, not on the next
+  # unrelated pull request (#767). A job of its own, so it runs beside the
+  # others and adds nothing to the time a push needs to reach fibuki.com.
+  gate-functions:
+    name: Gate (functions typecheck)
+    if: ${{ !inputs.skip_gate }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+
   # Four runners, one shard of the suite each (see ci.yml): whole, this gate
   # took eight of the eleven minutes a push needed to reach fibuki.com.
   gate-selfhost:
@@ -113,13 +137,14 @@ jobs:
 
   deploy:
     name: Deploy to fibuki.com
-    needs: [gate-app, gate-selfhost]
+    needs: [gate-app, gate-functions, gate-selfhost]
     # `always()` so the skip_gate path still reaches this job: a skipped need
     # counts as unmet otherwise. Index syntax on the job ids because a hyphen in
     # a property path parses as subtraction in an expression.
     if: >-
       ${{ always() && (inputs.skip_gate ||
-      (needs['gate-app'].result == 'success' && needs['gate-selfhost'].result == 'success')) }}
+      (needs['gate-app'].result == 'success' && needs['gate-functions'].result == 'success'
+      && needs['gate-selfhost'].result == 'success')) }}
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 30
@@ -224,7 +249,7 @@ jobs:
   # (a newer push superseded them) are normal and stay quiet.
   notify-failure:
     name: Tell the dev group
-    needs: [gate-app, gate-selfhost, deploy]
+    needs: [gate-app, gate-functions, gate-selfhost, deploy]
     if: ${{ failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
