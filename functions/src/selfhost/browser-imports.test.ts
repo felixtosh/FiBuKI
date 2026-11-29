@@ -125,7 +125,6 @@ const ROUTE = /^app\/(?:.*\/)?route\.(?:tsx?|jsx?|mjs|cjs)$/;
  * writes through the Admin SDK and the callables. The list only shrinks.
  */
 const ROUTE_CLIENT_SDK_ALLOWED: Record<string, string> = {
-  "app/api/browser/log/route.ts": "browser debug log, not a domain table",
   "app/api/banking/providers/route.ts":
     "lists the provider registry; lib/banking is shared with the browser and builds client Timestamps there, the route reaches no table",
   "app/api/gmail/attachment/route.ts":

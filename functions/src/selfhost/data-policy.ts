@@ -41,11 +41,14 @@ const adminOnly: CollectionPolicy = { read: "admin", create: "admin", update: "a
 const denied: CollectionPolicy = { read: "none", create: "none", update: "none", delete: "none" };
 
 export const TOP_LEVEL_POLICIES: Readonly<Record<string, CollectionPolicy>> = {
-  sources: ownerCrud,
+  // Bank Accounts: the routes write through the server (#813) and the browser's last
+  // writer is gone (#634).
+  sources: ownerReadOnly,
   // Read-only since #794: a Transaction in the Closed stretch refuses every change, and only
   // the callables check that. browser-writes.test.ts holds no browser writer remains.
   transactions: ownerReadOnly,
-  files: ownerCrud,
+  // Files: every change is a callable; the browser's last writer is gone (#635).
+  files: ownerReadOnly,
   partners: ownerCrud,
   noReceiptCategories: ownerCrud,
   // File Connections are written only by their one writer on the server (#612).

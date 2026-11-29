@@ -25,6 +25,7 @@ import {
   assertVictimUntouched,
   assertNoLeak,
 } from "./victim";
+import { NextRequest } from "next/server";
 import { asUser, anonymous, enableInternalAuth } from "./routes";
 
 vi.mock("@/lib/gmail/resolve-integration", () => {
@@ -123,6 +124,8 @@ vi.mock("@/lib/truelayer", () => ({
     refreshToken: async () => {
       throw new Error("no refresh in tests");
     },
+    exchangeCode: async () => ({ access_token: "fresh", refresh_token: "fresh", expires_in: 3600 }),
+    getAccounts: async () => [{ account_id: "acc-1" }],
   }),
 }));
 
@@ -341,6 +344,50 @@ describe("worker trigger context", () => {
   });
 });
 
+// The extension's debug log is switched off (#635): the route answers a
+// signed-in caller and stores nothing, for them or for anyone.
+describe("the browser debug log stores nothing", () => {
+  const stored = async () => (await getFirestore().collection("browser_debug_logs").get()).docs.map((d) => d.id);
+
+  it("a post is discarded, a read is empty, and nobody's rows change", async () => {
+    const { POST, GET } = await import("@/app/api/browser/log/route");
+
+    const posted = await POST(
+      asUser(ATTACKER, "/api/browser/log", { body: { url: "https://mine.test", userId: VICTIM, pageSnapshot: { bodyHTML: "<html>bank</html>" } } }),
+    );
+    expect(posted.status).toBe(204);
+    expect(await posted.text()).toBe("");
+    expect(await stored()).toEqual([]);
+
+    const listed = await GET(asUser(ATTACKER, "/api/browser/log?limit=50"));
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toEqual({ ok: true, logs: [], count: 0 });
+    expect(await stored()).toEqual([]);
+    await assertVictimUntouched(before, "browser/log");
+  });
+
+  it("a row someone else has there is neither listed nor touched", async () => {
+    await getFirestore().doc("browser_debug_logs/v-log-1").set({ userId: VICTIM, url: `https://${CANARY}.test`, type: "debug", createdAt: Timestamp.now() });
+    const mine = await victimRows();
+    const { POST, GET } = await import("@/app/api/browser/log/route");
+
+    await POST(asUser(ATTACKER, "/api/browser/log", { body: { url: "https://mine.test" } }));
+    const text = await (await GET(asUser(ATTACKER, "/api/browser/log"))).text();
+
+    assertNoLeak(text, "browser/log");
+    expect(JSON.parse(text).logs).toEqual([]);
+    expect(await stored()).toEqual(["v-log-1"]);
+    await assertVictimUntouched(mine, "browser/log");
+  });
+
+  it("refuses a request with no identity", async () => {
+    const { POST, GET } = await import("@/app/api/browser/log/route");
+    expect((await POST(anonymous("/api/browser/log", { url: "https://x.test" }))).status).toBe(401);
+    expect((await GET(anonymous("/api/browser/log"))).status).toBe(401);
+    expect(await stored()).toEqual([]);
+  });
+});
+
 describe("TrueLayer routes check source and connection ownership", () => {
   let snapshot: Map<string, string>;
   const future = () => Timestamp.fromMillis(Date.now() + 3_600_000);
@@ -396,6 +443,65 @@ describe("TrueLayer routes check source and connection ownership", () => {
     );
     before = snapshot;
     await expectRefused(res, "truelayer/accounts(victim source)");
+  });
+
+  // The callback takes a Bank Account id in its state. It only notes it on the
+  // caller's own new connection; the accounts route above is what links, and
+  // it checks the Bank Account (#634).
+  it("the callback stores the connection as the caller's, whatever Bank Account the state names", async () => {
+    const { POST } = await import("@/app/api/truelayer/callback/route");
+    const state = Buffer.from(JSON.stringify({ sourceId: V.source, providerId: "tl-bank", providerName: "Bank" })).toString("base64url");
+    const form = new FormData();
+    form.set("code", "code-1");
+    form.set("state", state);
+    const identity = asUser(ATTACKER, "/api/truelayer/callback").headers;
+    const res = await POST(
+      new NextRequest(new URL("/api/truelayer/callback", "https://web.test"), {
+        method: "POST",
+        headers: {
+          "X-Internal-Secret": identity.get("X-Internal-Secret")!,
+          "X-Internal-User-Id": identity.get("X-Internal-User-Id")!,
+        },
+        body: form,
+      }),
+    );
+    const location = res.headers.get("location") ?? "";
+    assertNoLeak(location, "truelayer/callback(victim source)");
+    const connectionId = new URL(location).searchParams.get("connectionId");
+    expect(connectionId, location).toBeTruthy();
+    const stored = (await getFirestore().doc(`truelayerConnections/${connectionId}`).get()).data();
+    expect(stored?.userId).toBe(ATTACKER);
+    await assertVictimUntouched(snapshot, "truelayer/callback(victim source)");
+  });
+
+  it("the callback refuses a request with no identity", async () => {
+    const { POST } = await import("@/app/api/truelayer/callback/route");
+    const form = new FormData();
+    form.set("code", "code-1");
+    const res = await POST(new NextRequest(new URL("/api/truelayer/callback", "https://web.test"), { method: "POST", body: form }));
+    expect(res.status).toBe(401);
+    const all = await getFirestore().collection("truelayerConnections").get();
+    expect(all.docs.map((d) => d.id).sort()).toEqual(["a-tl-1", "v-tl-1"]);
+  });
+
+  // delete-orphans takes no id: it must reach only the caller's own rows. The
+  // victim has a Bank Account the route calls broken (no account kind), a
+  // connection nothing references and a Transaction without a Bank Account.
+  it("delete-orphans deletes the caller's orphans and none of another user's", async () => {
+    const db = getFirestore();
+    await db.doc(`truelayerConnections/v-tl-orphan`).set({ userId: VICTIM, accessToken: CANARY, refreshToken: CANARY, tokenExpiresAt: future(), providerId: CANARY });
+    await db.doc(`transactions/v-tx-orphan`).set({ userId: VICTIM, sourceId: "gone", name: CANARY, amount: -1, currency: "EUR", date: Timestamp.now() });
+    const mine = await victimRows();
+    const { POST } = await import("@/app/api/sources/delete-orphans/route");
+    const res = await POST(asUser(ATTACKER, "/api/sources/delete-orphans", { body: {}, headers: { Authorization: `Bearer ${ATTACKER}` } }));
+    const text = await res.text();
+    assertNoLeak(text, "delete-orphans");
+    expect(res.status, text).toBe(200);
+    const body = JSON.parse(text) as { sources: Array<{ id: string }>; connections: Array<{ id: string }> };
+    expect(body.sources.map((s) => s.id)).toEqual([A.source]);
+    expect(body.connections.map((c) => c.id)).toEqual(["a-tl-1"]);
+    expect((await db.doc(`truelayerConnections/a-tl-1`).get()).exists).toBe(false);
+    await assertVictimUntouched(mine, "delete-orphans");
   });
 });
 
