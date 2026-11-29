@@ -681,11 +681,12 @@ export interface DeleteCashPaymentResult {
 }
 
 /**
- * Deletes one Cash Payment the User added by hand (ADR-0017): its File
- * Connections are taken apart through the File Connection writer, logged on
- * each File, and no File keeps suggesting it; the Files stay. Then the row
- * goes. The plan's transaction count is not lowered: the row was counted
- * when it was added, as an imported row is.
+ * Deletes one Cash Payment the User added by hand (ADR-0017), through the
+ * shared delete (`deleteTransactionDocs`, #839): its File Connections are
+ * taken apart through the File Connection writer, logged on each File, and no
+ * File keeps suggesting it; the Files stay. Then the row goes, its
+ * No-document Category's count goes down with it, and the quota gives back
+ * the slot adding it took, if the quota counted it in the month it tracks.
  */
 export async function deleteCashPayment(
   db: Db,
@@ -697,12 +698,14 @@ export async function deleteCashPayment(
   await assertNotClosed(db, userId, [toDateSafe(row.data()!.date)], "This Cash Payment");
   await refuseInFiledPeriod(db, userId, row.data()!.date as Timestamp, "delete");
 
-  const { detachTransactions } = await import("../fileConnections/writer");
-  const { filesUpdated } = await detachTransactions(db, userId, [{ id: row.id, data: row.data()! }], {
-    why: "by the User, a Cash Payment added by hand",
-    actor: AUTHORS[author].actor,
-  });
-  await row.ref.delete();
+  const { deleteTransactionDocs } = await import("./deleteSourceTransactions");
+  const { filesUpdated } = await deleteTransactionDocs(
+    db,
+    userId,
+    [row as FirebaseFirestore.QueryDocumentSnapshot],
+    "This Cash Payment",
+    { why: "by the User, a Cash Payment added by hand", actor: AUTHORS[author].actor }
+  );
   return { deleted: true, filesDisconnected: filesUpdated };
 }
 
