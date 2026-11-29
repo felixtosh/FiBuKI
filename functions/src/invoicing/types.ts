@@ -1,11 +1,21 @@
-import { Timestamp } from "firebase-admin/firestore";
+import type { StructuralTimestamp as Timestamp } from "../utils/structuralTimestamp";
+
+/**
+ * The Invoice types and the invoice money math. One copy (#690): the frontend
+ * re-exports this module (`types/invoice.ts`), so the stored PDF, the in-app
+ * preview and the public view compute the same totals. Browser-safe: type-only
+ * imports. `Timestamp` here is the structural type both SDKs' `Timestamp`
+ * satisfy, so neither side converts anything.
+ */
 
 export type InvoiceStatus = "draft" | "issued" | "sent" | "paid" | "cancelled";
 
+/** A postal address as an Invoice freezes it; the shape of a Partner's address. */
 export interface InvoicePartnerAddress {
   street?: string;
   city?: string;
   postalCode?: string;
+  /** ISO 3166-1 alpha-2 country code */
   country: string;
 }
 
@@ -48,42 +58,59 @@ export interface InvoiceCorrectionRef {
 export interface Invoice {
   id: string;
   userId: string;
+
   number: string;
   status: InvoiceStatus;
-  /** Optional user prefix used to compose the display name (e.g. "INV"). */
+
+  /**
+   * Optional short user-defined prefix used to compose the display name, e.g.
+   * "INV" -> "INV-2026-0007". When absent, the composed name falls back to a
+   * 3-letter uppercase abbreviation of the recipient's name.
+   */
   namePrefix?: string;
-  /** Integer sequence used to compose the display name (zero-padded). */
+  /**
+   * The integer sequence number for this invoice within its
+   * (year, namePrefix) bucket. Persisted from draft time so the user can see
+   * and edit the upcoming number. Zero-padded to 4 digits at display time.
+   */
   numberSeq?: number;
+
   issuer: InvoiceIssuerSnapshot;
   recipient: InvoiceRecipientSnapshot;
+
   issueDate: Timestamp;
   paymentTerms: string;
   dueDate: Timestamp;
+
   lineItems: InvoiceLineItem[];
   notes?: string;
   currency: string;
-  subtotal: number;
-  vatAmount: number;
-  total: number;
-  fileId?: string;
-  shareToken?: string;
-  shareTokenCreatedAt?: Timestamp;
-  issuedAt?: Timestamp;
-  sentAt?: Timestamp;
-  sentVia?: "gmail_draft" | "gmail_sent" | "manual";
-  paidByTransactionId?: string;
-  paidAt?: Timestamp;
-  cancelledAt?: Timestamp;
   /**
    * "Service, place of supply abroad (§ 3a Abs 6)" (#565): every line at 0%,
    * the reverse-charge or not-taxable note printed, and the kind recorded on
    * the Invoice's File for the UVA.
    */
   supplyAbroad?: boolean;
+
+  subtotal: number;
+  vatAmount: number;
+  total: number;
+
+  fileId?: string;
+  shareToken?: string;
+  shareTokenCreatedAt?: Timestamp;
+
+  issuedAt?: Timestamp;
+  sentAt?: Timestamp;
+  sentVia?: "gmail_draft" | "gmail_sent" | "manual";
+  paidByTransactionId?: string;
+  paidAt?: Timestamp;
+  cancelledAt?: Timestamp;
   /** Set on an Invoice Correction: the Invoice it cancels (#133). */
   correctsInvoice?: InvoiceCorrectionRef;
   /** Set on a cancelled Invoice: the Invoice Correction that cancels it (#133). */
   correctedByInvoiceId?: string;
+
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -130,6 +157,11 @@ export function computeInvoiceTotals(lineItems: InvoiceLineItem[]): {
   return { subtotal, vatAmount, total: subtotal + vatAmount };
 }
 
+/**
+ * Build a 3-letter uppercase abbreviation from a recipient name. Strips
+ * non-letter characters (so "P.H. Häusler" -> "PHH") and pads with "X" if the
+ * name is shorter than 3 alphabetic characters.
+ */
 export function partnerAbbrev(name?: string): string {
   if (!name) return "XXX";
   const letters = name.replace(/[^A-Za-zÄÖÜäöüß]/g, "");
@@ -138,6 +170,12 @@ export function partnerAbbrev(name?: string): string {
   return upper.slice(0, 3).padEnd(3, "X");
 }
 
+/**
+ * Compose the human-readable invoice name from its parts. The shape is:
+ *   {namePrefix || partnerAbbrev(recipient)}-{year}-{padded numberSeq}
+ *
+ * Falls back to "(Entwurf)" when there's no year or sequence yet.
+ */
 export function composeInvoiceName(parts: {
   namePrefix?: string;
   recipientName?: string;
