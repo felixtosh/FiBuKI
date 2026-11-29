@@ -1,5 +1,6 @@
 import type { Timestamp } from "firebase/firestore";
 import { FinanzOnlineConfig } from "./finanzonline";
+import type { TaxCountryCode } from "@/functions/src/types/capital-gains-summary";
 
 /**
  * User data for classification and extraction prompts.
@@ -7,8 +8,8 @@ import { FinanzOnlineConfig } from "./finanzonline";
  * Collection: /users/{userId}/settings/userData
  */
 
-/** ISO 3166-1 alpha-2 country codes supported for tax reporting */
-export type TaxCountryCode = "AT" | "DE" | "CH";
+/** ISO 3166-1 alpha-2 country codes supported for tax reporting; one copy, in the backend module (#690). */
+export type { TaxCountryCode };
 
 /**
  * Postal address used on issued invoices. All parts optional so

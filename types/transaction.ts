@@ -474,45 +474,10 @@ export interface Transaction {
 export type TransactionUpdate = Partial<Pick<Transaction, "foreignSupplyKind" | "saleSupplyKind">>;
 
 /**
- * Derive the activity level from an automation history entry's type and actor.
- * Used for backward compatibility with entries that don't have `level` set,
- * and as the single source of truth for level classification.
+ * The activity level of an automation history entry: the stored `level`, or
+ * the one derived from its type and actor. One copy, in the backend module (#689).
  */
-export function deriveActivityLevel(
-  entry: Pick<AutomationHistoryEntry, "type" | "actor" | "level">
-): "decision" | "outcome" | "info" {
-  // Use persisted level if available
-  if (entry.level) return entry.level;
-
-  const { type, actor } = entry;
-
-  // Process telemetry types are always info
-  if (
-    type === "receipt_search" ||
-    type === "file_matching" ||
-    type === "partner_matching" ||
-    type === "company_check"
-  ) {
-    return "info";
-  }
-
-  // category_matched is always an automation outcome
-  if (type === "category_matched") {
-    return "outcome";
-  }
-
-  // Removal types are always user decisions
-  if (type === "partner_removed" || type === "file_disconnected" || type === "category_removed") {
-    return "decision";
-  }
-
-  // Assignment types: decision if manual/suggestion, outcome if auto/ai
-  if (actor === "auto" || actor === "ai") {
-    return "outcome";
-  }
-
-  return "decision";
-}
+export { deriveActivityLevel } from "@/functions/src/utils/activityLevel";
 
 /**
  * Filters for querying transactions
