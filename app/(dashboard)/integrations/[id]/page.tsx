@@ -98,6 +98,7 @@ export default function IntegrationDetailPage({ params }: IntegrationDetailPageP
     if (!shouldReconnect) return;
     reconnectTriggeredRef.current = true;
     if (getProviderPresentation(integration.provider).reconnectKind === "credentials") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time action on arrival, guarded by a ref
       setCredentialsDialogOpen(true);
       return;
     }

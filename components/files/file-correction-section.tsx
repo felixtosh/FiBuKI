@@ -61,6 +61,7 @@ export function FileCorrectionSection({ file }: { file: TaxFile }) {
   }, [linkKey, relevant]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
     load();
   }, [load]);
 

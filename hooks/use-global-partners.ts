@@ -17,6 +17,8 @@ import {
   togglePresetPartners,
 } from "@/lib/operations";
 import { useAuth } from "@/components/auth";
+import { callFunction } from "@/lib/firebase/callable";
+import type { SyncPresetPartnersResponse } from "@/functions/src/admin/syncPresetPartnersTypes";
 
 const GLOBAL_PARTNERS_COLLECTION = "globalPartners";
 
@@ -55,6 +57,7 @@ export function useGlobalPartners() {
 
   // Realtime listener for global partners
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: shows loading again while it resubscribes
     setLoading(true);
 
     const q = query(
@@ -96,6 +99,7 @@ export function useGlobalPartners() {
   }, [ctx, isAdmin]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
     loadPromotionCandidates();
   }, [loadPromotionCandidates]);
 
@@ -173,6 +177,13 @@ export function useGlobalPartners() {
     [ctx]
   );
 
+  // Apply the current preset list to the stored presets, keeping what an admin added (#836)
+  const syncPresets = useCallback(
+    (): Promise<SyncPresetPartnersResponse> =>
+      callFunction<Record<string, never>, SyncPresetPartnersResponse>("syncPresetPartners", {}),
+    []
+  );
+
   return {
     globalPartners,
     promotionCandidates,
@@ -189,5 +200,6 @@ export function useGlobalPartners() {
     presetPartnersEnabled,
     presetPartnersLoading,
     togglePresetPartners: togglePreset,
+    syncPresetPartners: syncPresets,
   };
 }

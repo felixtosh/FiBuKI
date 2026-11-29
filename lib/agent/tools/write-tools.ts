@@ -292,10 +292,16 @@ export const bulkUpdateTransactionsTool = tool(
       );
     }
     if (categoryId !== undefined) {
+      // The shared tool through runTool, so the server logs the rows as the
+      // assistant's because runTool is the agent's way in, not because this
+      // request says so (#838, #665).
       collect(
-        await callFirebaseFunction<{ ids: string[]; categoryId: string | null }, BulkUpdateTransactionsResponse>(
-          "setNoReceiptCategoryForTransactions",
-          { ids: transactionIds, categoryId },
+        await callFirebaseFunction<
+          { tool: string; arguments: { transactionIds: string[]; categoryId: string | null } },
+          BulkUpdateTransactionsResponse
+        >(
+          "runTool",
+          { tool: "set_no_receipt_category_for_transactions", arguments: { transactionIds, categoryId } },
           authHeader
         )
       );

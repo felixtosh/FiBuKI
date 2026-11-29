@@ -46,6 +46,7 @@ export function useSyncStatus(sourceId: string | null): UseSyncStatusReturn {
   // Subscribe to source document for real-time updates
   useEffect(() => {
     if (!sourceId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: with nothing to subscribe to, it clears its state instead
       setStatus(null);
       setIsApiSource(false);
       setProvider(null);

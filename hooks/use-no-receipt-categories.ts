@@ -34,6 +34,7 @@ export function useNoReceiptCategories() {
   // Realtime listener for user categories
   useEffect(() => {
     if (!userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: with nothing to subscribe to, it clears its state instead
       setCategories([]);
       setLoading(false);
       return;
@@ -118,15 +119,9 @@ export function useNoReceiptCategories() {
     async (
       transactionId: string,
       categoryId: string,
-      matchedBy: "manual" | "suggestion" = "manual",
-      confidence?: number
+      matchedBy: "manual" | "suggestion" = "manual"
     ): Promise<void> => {
-      await assignCategoryToTransaction(
-        transactionId,
-        categoryId,
-        matchedBy,
-        confidence
-      );
+      await assignCategoryToTransaction(transactionId, categoryId, matchedBy);
     },
     []
   );

@@ -46,6 +46,7 @@ import { NO_RECEIPT_CATEGORY_TEMPLATES } from "../noReceiptCategories/templates"
 import { bulkUpdateTransactionsCallable } from "../transactions/bulkUpdateTransactions";
 import { matchCategoriesForUser } from "../matching/matchCategories";
 import { handleTool } from "../tools/handlers";
+import { runToolCallable } from "../tools/runToolCallable";
 
 const db = getFirestore();
 const USER = "cat-user";
@@ -54,6 +55,9 @@ const OTHER = "cat-other";
 type Callable = { run: (r: never) => Promise<unknown> };
 const call = (callable: unknown, data: Record<string, unknown>, uid = USER) =>
   (callable as Callable).run({ data, auth: { uid, token: {} } } as never);
+/** The chat agent's bulk edit: the shared tool, through runTool (#838). */
+const agentBulk = (transactionIds: string[], categoryId: string | null) =>
+  call(runToolCallable, { tool: "set_no_receipt_category_for_transactions", arguments: { transactionIds, categoryId } });
 
 const tx = async (id: string) => (await db.collection("transactions").doc(id).get()).data()!;
 const category = async (id: string) => (await db.collection("noReceiptCategories").doc(id).get()).data()!;
@@ -168,7 +172,10 @@ describe("assign", () => {
   });
 
   it("an accepted suggestion counts and teaches, without linking the Partner", async () => {
-    await call(assignNoReceiptCategoryCallable, { transactionId: "t1", categoryId: "c-fees", matchedBy: "suggestion", confidence: 72 });
+    await db.collection("transactions").doc("t1").update({
+      categorySuggestions: [{ categoryId: "c-fees", templateId: "bank-fees", confidence: 72, source: "partner" }],
+    });
+    await call(assignNoReceiptCategoryCallable, { transactionId: "t1", categoryId: "c-fees", matchedBy: "suggestion" });
     await whenCategoryTeachingSettles();
 
     expect(await tx("t1")).toMatchObject({ noReceiptCategoryMatchedBy: "suggestion", noReceiptCategoryConfidence: 72 });
@@ -486,7 +493,7 @@ describe("every other origin goes through the module (#630)", () => {
     await seedTransaction("t2");
     await seedTransaction("t-other", {}, OTHER);
 
-    const assignedRows = await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["t1", "t2", "t-other", "t-none"], categoryId: "c-fees" });
+    const assignedRows = await agentBulk(["t1", "t2", "t-other", "t-none"], "c-fees");
     await whenCategoryTeachingSettles();
 
     expect(assignedRows).toEqual({
@@ -500,7 +507,7 @@ describe("every other origin goes through the module (#630)", () => {
     expect(await category("c-fees")).toMatchObject({ transactionCount: 2, matchedPartnerIds: ["p-1"] });
     expect(learn).toHaveBeenCalledTimes(1);
 
-    const removedRows = await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["t1", "t2"], categoryId: null });
+    const removedRows = await agentBulk(["t1", "t2"], null);
     await whenCategoryTeachingSettles();
     expect(removedRows).toMatchObject({ success: 2, failed: 0 });
     expect(await tx("t2")).toMatchObject({ noReceiptCategoryId: null, isComplete: false });
@@ -592,13 +599,15 @@ describe("every other origin goes through the module (#630)", () => {
     await handleTool(USER, "assign_no_receipt_category", { transactionId: "m1", categoryId: "c-private" });
     await handleTool(USER, "assign_no_receipt_category", { transactionId: "m2", categoryId: "c-fees" });
     // The chat agent.
-    await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["a1", "a2", "a3"], categoryId: "c-private" });
+    await agentBulk(["a1", "a2", "a3"], "c-private");
     // Automatic matching.
     await matchCategoriesForUser(USER, ["x1", "x2"], false);
     // And changes of mind, from each surface.
     await call(removeNoReceiptCategoryCallable, { transactionId: "u1" });
     await handleTool(USER, "remove_no_receipt_category", { transactionId: "m1" });
-    await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["a1"], categoryId: null });
+    await agentBulk(["a1"], null);
+    // And the User's own bulk edit from a screen.
+    await call(setNoReceiptCategoryForTransactionsCallable, { ids: ["a3"], categoryId: "c-fees" });
     await call(assignNoReceiptCategoryCallable, { transactionId: "a2", categoryId: "c-fees" });
     await call(assignReceiptLostCategoryCallable, { transactionId: "m2", reason: "lost too" });
     await call(removeNoReceiptCategoryCallable, { transactionId: "x1" });
@@ -606,7 +615,7 @@ describe("every other origin goes through the module (#630)", () => {
 
     const now = await counts();
     for (const c of now) expect(c.stored, c.id).toBe(c.actual);
-    expect(Object.fromEntries(now.map((c) => [c.id, c.actual]))).toEqual({ "c-fees": 2, "c-private": 2, "c-lost": 2 });
+    expect(Object.fromEntries(now.map((c) => [c.id, c.actual]))).toEqual({ "c-fees": 3, "c-private": 1, "c-lost": 2 });
   });
 });
 

@@ -133,6 +133,15 @@ export interface ConnectOptions {
    * refused instead (the agent's receipt search).
    */
   replaceAutomated?: boolean;
+  /**
+   * Refuse a File that already holds a File Connection to another
+   * Transaction, decided inside the transaction from the File as stored, so
+   * a run that judged the File unconnected cannot connect it once another
+   * run has (#841). A further instalment (#615) and a paired connect (#571)
+   * are exempt, as the matcher exempts them; pairs written in the same
+   * Firestore transaction do not count against each other.
+   */
+  onlyUnconnectedFile?: boolean;
 }
 
 export type RefusalReason =
@@ -261,11 +270,6 @@ export interface NewTransaction {
   data: Data;
 }
 
-export interface ConnectNewOptions extends ConnectOptions {
-  /** Refuse a File already connected to any Transaction, decided inside the transaction. */
-  onlyUnconnectedFile?: boolean;
-}
-
 export const FILE_ALREADY_CONNECTED_MESSAGE =
   "This File is already connected to a Transaction; one receipt does not become two payments.";
 
@@ -278,7 +282,7 @@ export async function connectFileToNewTransaction(
   db: Db,
   userId: string,
   pair: Omit<ConnectPair, "transactionId"> & { transaction: NewTransaction },
-  options: ConnectNewOptions
+  options: ConnectOptions
 ): Promise<Extract<ConnectOutcome, { status: "connected" }>> {
   const { transaction, ...rest } = pair;
   const connectPair: ConnectPair = { ...rest, transactionId: transaction.ref.id };
@@ -477,7 +481,7 @@ async function planConnects(
   db: Db,
   userId: string,
   pairs: ConnectPair[],
-  options: ConnectNewOptions,
+  options: ConnectOptions,
   prepared: Prepared,
   fresh?: NewTransaction
 ): Promise<ConnectPlan> {
@@ -492,6 +496,8 @@ async function planConnects(
   const fileSnaps = await tx.getAll(...fileIds.map((id) => db.collection("files").doc(id)));
   const txSnaps = await tx.getAll(...txIds.map((id) => db.collection("transactions").doc(id)));
   const files = new Map(fileSnaps.filter((s) => s.exists).map((s) => [s.id, new DocView(s.ref, { ...s.data() })]));
+  // The Transactions each File is on as stored, before this plan adds any (#841).
+  const storedTransactionIds = new Map([...files].map(([id, view]) => [id, view.ids("transactionIds")]));
   const txs = new Map(txSnaps.filter((s) => s.exists).map((s) => [s.id, new DocView(s.ref, { ...s.data() })]));
   // A row this plan creates: read as it will be written, never as stored.
   const freshView = fresh ? new DocView(fresh.ref, { ...fresh.data }) : undefined;
@@ -644,7 +650,9 @@ async function planConnects(
       continue;
     }
 
-    if (options.onlyUnconnectedFile && file.ids("transactionIds").length > 0) {
+    const exempt = pair.autoConnectReason === "instalment" || pair.autoConnectReason === "paired";
+    const onAnother = (storedTransactionIds.get(fileId) ?? []).some((id) => id !== transactionId);
+    if (options.onlyUnconnectedFile && !exempt && onAnother) {
       outcomes.push(refusal(fileId, transactionId, "locked", "failed-precondition", FILE_ALREADY_CONNECTED_MESSAGE));
       continue;
     }

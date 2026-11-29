@@ -117,6 +117,7 @@ export function MfaChallengeDialog({
     // Reset when dialog closes
     if (!open) {
       autoTriggerRef.current = false;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- re-arms the passkey auto-trigger when the dialog closes
       setPasskeyAutoTriggered(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
