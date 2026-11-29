@@ -80,13 +80,13 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
   const fileSnap = await db.collection("files").doc(invoice.fileId).get();
   if (!fileSnap.exists) return notFound("file-missing", token);
   const file = fileSnap.data() as TaxFile | undefined;
-  // Only the invoice owner's File, pointing at its own object: anything else
-  // answers exactly as a missing File does.
-  if (file && !(file.userId === invoice.userId && isOwnObject(file.userId, file.storagePath))) {
-    return notFound("file-missing", token);
-  }
   const storagePath = file?.storagePath;
   if (!file || !storagePath) return notFound("file-without-storage-path", token);
+  // Only the invoice owner's File, pointing at its own object: anything else
+  // answers exactly as a missing File does.
+  if (!(file.userId === invoice.userId && isOwnObject(file.userId, storagePath))) {
+    return notFound("file-missing", token);
+  }
 
   try {
     const [data] = await getAdminBucket().file(storagePath).download();
