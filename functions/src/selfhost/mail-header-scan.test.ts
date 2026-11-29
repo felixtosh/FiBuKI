@@ -197,6 +197,16 @@ describe("scanMailHeaders", () => {
     expect(report.mailboxes).toBe(0);
   });
 
+  it("clears the error code an earlier failure left once it reads the mailbox again", async () => {
+    await integration("i1", { provider: "imap", lastSyncErrorCode: "connect_failed" });
+    const { provider } = mailbox([]);
+
+    await scanMailHeaders(deps(provider));
+
+    const after = (await db.collection("emailIntegrations").doc("i1").get()).data()!;
+    expect(after.lastSyncErrorCode ?? null).toBeNull();
+  });
+
   it("keeps the cursor when a mailbox fails, so the window is read again", async () => {
     await integration();
     const broken: MailProvider = {
