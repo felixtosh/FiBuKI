@@ -539,6 +539,14 @@ async function addStorageFiles(
 
     const storagePath = file.storagePath as string;
     if (!storagePath) continue;
+    // Only blobs in the exporting User's own folders (the Files are theirs):
+    // files/<uid>/, and users/<uid>/files/ for split parts and the upload tool's.
+    if (
+      typeof storagePath !== "string" ||
+      !(storagePath.startsWith(`files/${file.userId}/`) || storagePath.startsWith(`users/${file.userId}/files/`))
+    ) {
+      continue;
+    }
 
     try {
       const storageFile = bucket.file(storagePath);
