@@ -218,6 +218,7 @@ export const CALLABLE_NAMES = [
   "syncFinapiTransactions",
   "syncFolderIntegration",
   "syncOnboarding",
+  "syncPresetPartners",
   "testFinanzOnlineConnection",
   "triggerFileMatchingWorker",
   "triggerLearningNow",

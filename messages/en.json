@@ -1271,6 +1271,13 @@
         "rejected": "rejected {ids}"
       }
     },
+    "presets": {
+      "apply": "Apply preset list",
+      "applying": "Applying…",
+      "applyHint": "Writes the current list's names, aliases and patterns onto the stored presets. IBANs, addresses, ids and other fields an admin added stay. Transactions already assigned keep their Partner.",
+      "applied": "{updated} updated, {created} added, {unchanged} unchanged",
+      "failed": "Could not apply the preset list"
+    },
     "chatTraces": {
       "navLabel": "Chat traces",
       "title": "Chat traces",

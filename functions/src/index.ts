@@ -44,6 +44,7 @@ export {
 
 // Export admin functions
 export { generatePromotionCandidates } from "./admin/generatePromotionCandidates";
+export { syncPresetPartnersCallable as syncPresetPartners } from "./admin/syncPresetPartners";
 export { fixIsCompleteFlagCallable as fixIsCompleteFlag } from "./admin/fixIsCompleteFlag";
 export {
   aggregateGlobalInsightsCallable as aggregateGlobalInsights,

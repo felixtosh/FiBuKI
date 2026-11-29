@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import { useState, useMemo, forwardRef } from "react";
+import { useTranslations } from "next-intl";
+import type { SyncPresetPartnersResponse } from "@/functions/src/admin/syncPresetPartners";
 import { GlobalPartner, PromotionCandidate } from "@/types/partner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +52,12 @@ interface AdminPartnersTableProps {
   presetPartnersEnabled?: boolean;
   presetPartnersLoading?: boolean;
   onTogglePresetPartners?: (enable: boolean) => Promise<{ enabled: boolean; count: number }>;
+  /** Apply the current preset list to the stored presets (#836); shown while presets are enabled. */
+  onSyncPresetPartners?: SyncPresets;
+}
+
+interface SyncPresets {
+  (): Promise<SyncPresetPartnersResponse>;
 }
 
 export interface AdminPartnersTableHandle {
@@ -74,11 +82,15 @@ function AdminPartnersTableInner(
     presetPartnersEnabled,
     presetPartnersLoading,
     onTogglePresetPartners,
+    onSyncPresetPartners,
   }: AdminPartnersTableProps,
   ref: React.ForwardedRef<AdminPartnersTableHandle>
 ) {
+  const t = useTranslations("admin.presets");
   const [isGenerating, setIsGenerating] = useState(false);
   const tableRef = React.useRef<DataTableHandle>(null);
+  /** The last preset-list result, or "" before one. */
+  const [syncMessage, setSyncMessage] = useState("");
 
   // Forward ref
   React.useImperativeHandle(ref, () => ({
@@ -90,6 +102,18 @@ function AdminPartnersTableInner(
   const handleTogglePresetPartners = async () => {
     if (!onTogglePresetPartners) return;
     await onTogglePresetPartners(!presetPartnersEnabled);
+  };
+
+  const handleSyncPresetPartners = async () => {
+    if (!onSyncPresetPartners) return;
+    setSyncMessage("");
+    try {
+      const result = await onSyncPresetPartners();
+      setSyncMessage(t("applied", { updated: result.updated, created: result.created, unchanged: result.unchanged }));
+    } catch (error) {
+      console.error("Failed to apply the preset list:", error);
+      setSyncMessage(t("failed"));
+    }
   };
 
   const handleGenerateCandidates = async () => {
@@ -286,6 +310,23 @@ function AdminPartnersTableInner(
               {isGenerating ? "Scanning..." : "Find Suggestions"}
             </Button>
           )}
+
+          {syncMessage ? (
+            <span className="text-xs text-muted-foreground">{syncMessage}</span>
+          ) : null}
+
+          {onSyncPresetPartners && presetPartnersEnabled ? (
+            <Button
+              onClick={handleSyncPresetPartners}
+              size="sm"
+              variant="outline"
+              disabled={presetPartnersLoading}
+              title={t("applyHint")}
+            >
+              <RefreshCw className={cn("h-4 w-4 mr-2", presetPartnersLoading && "animate-spin")} />
+              {presetPartnersLoading ? t("applying") : t("apply")}
+            </Button>
+          ) : null}
 
           {onTogglePresetPartners && (
             <Button

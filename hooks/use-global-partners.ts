@@ -17,6 +17,8 @@ import {
   togglePresetPartners,
 } from "@/lib/operations";
 import { useAuth } from "@/components/auth";
+import { callFunction } from "@/lib/firebase/callable";
+import type { SyncPresetPartnersResponse } from "@/functions/src/admin/syncPresetPartners";
 
 const GLOBAL_PARTNERS_COLLECTION = "globalPartners";
 
@@ -173,6 +175,16 @@ export function useGlobalPartners() {
     [ctx]
   );
 
+  // Apply the current preset list to the stored presets, keeping what an admin added (#836)
+  const syncPresets = useCallback(async (): Promise<SyncPresetPartnersResponse> => {
+    setPresetPartnersLoading(true);
+    try {
+      return await callFunction<Record<string, never>, SyncPresetPartnersResponse>("syncPresetPartners", {});
+    } finally {
+      setPresetPartnersLoading(false);
+    }
+  }, []);
+
   return {
     globalPartners,
     promotionCandidates,
@@ -189,5 +201,6 @@ export function useGlobalPartners() {
     presetPartnersEnabled,
     presetPartnersLoading,
     togglePresetPartners: togglePreset,
+    syncPresetPartners: syncPresets,
   };
 }

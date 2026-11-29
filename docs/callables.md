@@ -139,6 +139,9 @@ the folder sync leaves such a File. Lifting a Rejection refuses a Closed Transac
 **Inbound email addresses (#626):**
 - `createInboundEmailAddressCallable` / `updateInboundEmailAddressCallable` / `regenerateInboundEmailAddressCallable` / `deleteInboundEmailAddressCallable` - The table's only writers. The User sets the display name, allowed domains and active/paused; the daily limit and the counters are the server's, and a request naming them is refused. One active address per User: create returns the active one if there is one, and resuming or regenerating while another is active is refused (decided in a transaction on `users/{uid}/settings/inboundEmail`)
 
+**Preset Partners (#836):**
+- `syncPresetPartnersCallable` (`syncPresetPartners`) - Admins only, decided from the verified token. Applies the preset list (`functions/src/partners/presetPartners.ts`, which the browser imports through `lib/data/preset-partners.ts`) to a deployment whose presets are enabled: writes a stored preset's name, aliases and patterns and no other field, so what an admin added survives; creates a preset the deployment lacks; leaves and counts a stored preset the list no longer has. Writes no User Partner and no Transaction: the catalog version it raises re-matches unassigned Transactions on each User's next catch-up, and an assigned Transaction keeps its Partner. Refuses a deployment with no preset (`failed-precondition`)
+
 **Imports:**
 - `bulkCreateTransactionsCallable` - Bulk create transactions from CSV. Skips rows before Tracked From and returns `untrackedCount` and `untrackedByFiscalYear`, as `import_transactions` and the bank syncs do (#794)
 - `createImportRecordCallable` - Create import record

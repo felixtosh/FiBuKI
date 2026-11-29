@@ -1271,6 +1271,13 @@
         "rejected": "abgelehnt {ids}"
       }
     },
+    "presets": {
+      "apply": "Preset-Liste anwenden",
+      "applying": "Wird angewendet…",
+      "applyHint": "Schreibt Namen, Aliasse und Muster der aktuellen Liste in die gespeicherten Presets. IBANs, Adressen, Kennungen und andere Felder, die ein Admin ergänzt hat, bleiben. Bereits zugeordnete Transaktionen behalten ihren Partner.",
+      "applied": "{updated} aktualisiert, {created} hinzugefügt, {unchanged} unverändert",
+      "failed": "Die Preset-Liste konnte nicht angewendet werden"
+    },
     "chatTraces": {
       "navLabel": "Chat-Verläufe",
       "title": "Chat-Verläufe",
