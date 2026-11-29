@@ -176,14 +176,11 @@ export function useGlobalPartners() {
   );
 
   // Apply the current preset list to the stored presets, keeping what an admin added (#836)
-  const syncPresets = useCallback(async (): Promise<SyncPresetPartnersResponse> => {
-    setPresetPartnersLoading(true);
-    try {
-      return await callFunction<Record<string, never>, SyncPresetPartnersResponse>("syncPresetPartners", {});
-    } finally {
-      setPresetPartnersLoading(false);
-    }
-  }, []);
+  const syncPresets = useCallback(
+    (): Promise<SyncPresetPartnersResponse> =>
+      callFunction<Record<string, never>, SyncPresetPartnersResponse>("syncPresetPartners", {}),
+    []
+  );
 
   return {
     globalPartners,

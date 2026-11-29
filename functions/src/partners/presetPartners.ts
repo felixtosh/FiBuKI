@@ -563,6 +563,26 @@ export const PRESET_SOURCE = "preset" as const;
 export const PRESET_PARTNERS_COUNT = PRESET_PARTNERS.length;
 
 /**
+ * Entries the list dropped from every preset, which the first sync of a
+ * deployment (`syncPresetPartners`, #836) removes from a stored preset. On a
+ * first run nothing else tells a stale list entry from one an admin added:
+ * a stored entry that is now another preset's name or alias goes too, every
+ * other one stays. Later runs know what they last wrote and need no list.
+ * Add here whatever a change to the list drops without moving it to another
+ * preset.
+ */
+export const RETIRED_PRESET_ALIASES: string[] = [
+  // #551: could mean the insurer or REWE's former chain; belongs to neither.
+  "Merkur",
+];
+
+/** Patterns the list dropped from every preset (see above), by pattern text. */
+export const RETIRED_PRESET_PATTERNS: string[] = [
+  // #551: the pattern list's broad AWS pattern matched "Lawson".
+  "*aws*",
+];
+
+/**
  * Generate a deterministic document ID for a preset partner.
  * Used for idempotent seeding: same partner always gets the same ID.
  *

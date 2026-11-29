@@ -1274,7 +1274,12 @@
     "presets": {
       "apply": "Apply preset list",
       "applying": "Applying…",
-      "applyHint": "Writes the current list's names, aliases and patterns onto the stored presets. IBANs, addresses, ids and other fields an admin added stay. Transactions already assigned keep their Partner.",
+      "applyHint": "Writes the current list onto the stored presets. Aliases, patterns, IBANs, addresses and ids an admin or a promotion added stay. A VAT id, website or country that differs from the list stays and is listed as a conflict. On the first run, entries that now belong to another preset, or that the list dropped everywhere, are removed. Transactions already assigned keep their Partner.",
+      "created": "Added: {names}",
+      "updated": "Updated: {names}",
+      "notInList": "Not in the list, left as they are: {names}",
+      "conflicts": "Kept, differs from the list:",
+      "conflict": "{preset}: {field} {stored} (list: {list})",
       "applied": "{updated} updated, {created} added, {unchanged} unchanged",
       "failed": "Could not apply the preset list"
     },

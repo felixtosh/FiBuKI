@@ -58,8 +58,12 @@ const FUNCTIONS = /^firebase-functions(?:\/|$)/;
 /** The two homes of `httpsCallable` (#647 decision 3). */
 const CALLABLE_HOMES = ["lib/firebase/callable.ts", "lib/selfhost/functions-client.ts"];
 
-/** Shared modules that may import types only (#691), by path from the repo root. */
-const IMPORT_FREE = ["functions/src/tools/definitions.ts"];
+/**
+ * Shared modules that may import types only, by path from the repo root: the
+ * tool definitions (#691) and the preset list, which the browser and the
+ * preset sync both read (#836).
+ */
+const IMPORT_FREE = ["functions/src/tools/definitions.ts", "functions/src/partners/presetPartners.ts"];
 
 interface Pinned {
   /** References to `httpsCallable` outside its import. */
