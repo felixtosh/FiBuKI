@@ -134,11 +134,11 @@ describe("normalizeCompanyName", () => {
     expect(normalizeCompanyName("Österreichische Post AG")).toBe("oesterreichische post");
   });
 
-  // characterization: suffixes are applied sequentially, so after "KG" and
-  // "& Co." are stripped, the "mbh" suffix rule eats the tail of "GmbH",
-  // leaving a dangling "g".
-  it("'Müller GmbH & Co. KG' → 'mueller g' (mbh rule eats GmbH tail)", () => {
-    expect(normalizeCompanyName("Müller GmbH & Co. KG")).toBe("mueller g");
+  // characterization: the suffix rules run until nothing changes, so once
+  // "& Co. KG" is stripped, "GmbH" goes on the next pass. Before #842 one
+  // pass left a dangling "g" (the "mbh" rule ate the tail of "GmbH").
+  it("'Müller GmbH & Co. KG' → 'mueller' (suffixes stripped until nothing changes)", () => {
+    expect(normalizeCompanyName("Müller GmbH & Co. KG")).toBe("mueller");
   });
 
   // characterization: the e.u. suffix rule runs BEFORE s.a.r.l. in list

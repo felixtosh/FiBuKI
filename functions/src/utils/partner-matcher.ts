@@ -157,7 +157,7 @@ const COMPANY_SUFFIXES = [
   /\s*kg\s*$/i,
   /\s*ohg\s*$/i,
   /\s*og\s*$/i,
-  /\s*e\.?u\.?\s*$/i,
+  /\s*e\.u\.?\s*$/i, // dotted only: "EU" in "Amazon EU" is no legal form
   /\s*&\s*co\.?\s*(kg|ohg)?\s*$/i,
   /\s*mbh\s*$/i,
   /\s*ltd\.?\s*$/i,
@@ -183,13 +183,39 @@ const COMPANY_SUFFIXES = [
   /\s*n\.?v\.?\s*$/i,
 ];
 
+const WORD_CHAR = /[a-z0-9äöüß]/;
+
+/**
+ * Strip one legal suffix when it is a word of its own (#842): "Cisco",
+ * "Tesco", "BAWAG", "KELAG", "Costco" and "PostHog" stay whole instead of
+ * losing a "co", "ag" or "og" off the word. A dotted form ("s.a.",
+ * "ges.m.b.h.") is a suffix even run onto the word before it
+ * ("Schuhvertriebsges.m.b.H.").
+ */
+function stripSuffix(text: string, suffix: RegExp): string {
+  const match = suffix.exec(text);
+  if (!match) return text;
+  const suffixText = match[0].trimStart();
+  const ownWord =
+    match.index === 0 ||
+    suffixText.length < match[0].length ||
+    !WORD_CHAR.test(suffixText[0]) ||
+    !WORD_CHAR.test(text[match.index - 1]);
+  const dotted = /\.[a-z]/.test(suffixText);
+  return ownWord || dotted ? text.slice(0, match.index) : text;
+}
+
 export function normalizeCompanyName(name: string): string {
   if (!name) return "";
 
   let normalized = name.toLowerCase().trim();
 
-  for (const suffix of COMPANY_SUFFIXES) {
-    normalized = normalized.replace(suffix, "");
+  // Until nothing changes: "Müller GmbH & Co. KG" loses "& Co. KG", then "GmbH".
+  for (let previous = ""; previous !== normalized; ) {
+    previous = normalized;
+    for (const suffix of COMPANY_SUFFIXES) {
+      normalized = stripSuffix(normalized, suffix);
+    }
   }
 
   normalized = normalized.replace(/[^a-z0-9äöüß\s]/g, " ");
@@ -201,6 +227,64 @@ export function normalizeCompanyName(name: string): string {
   normalized = normalized.replace(/\s+/g, " ").trim();
 
   return normalized;
+}
+
+/**
+ * A normalised name at most this long matches a text only as whole words
+ * (#842): "aws" is not found in "lawson", "spar" not in "sparkasse". Longer
+ * names are still found inside a word, as card descriptors run words
+ * together ("PAYPAL *NETFLIXCOM").
+ */
+export const SHORT_NAME_MAX_LENGTH = 5;
+
+/**
+ * Whether a normalised name may only match as whole words: a short one, or
+ * one holding a single letter between separators ("H&M" -> "h m", "C&A"),
+ * which would otherwise match any text with those letters a space apart.
+ */
+function matchesOnlyAsWholeWords(normalizedName: string): boolean {
+  return (
+    normalizedName.length <= SHORT_NAME_MAX_LENGTH ||
+    normalizedName.split(" ").some((word) => word.length === 1)
+  );
+}
+
+/**
+ * Card schemes the bank line names for how a payment was made, not who was
+ * paid ("VISA BILLA DANKT 0123", "VISA-Kartenumsatz Hotel Sacher"). Such a
+ * name is no evidence inside a longer line: a Partner named so matches by
+ * name only when the whole line, or its partner field, is that name (#842).
+ */
+export const PAYMENT_SCHEME_NAMES: readonly string[] = ["visa", "mastercard", "maestro", "v pay", "vpay"];
+
+/** A text spelled like a normalised name, without stripping legal suffixes. */
+function normalizeMatchText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9äöüß\s]/g, " ")
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/ß/g, "ss")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** A letter run into digits is two words for the whole-word rule: "billa0123" -> "billa 0123". */
+function splitDigits(text: string): string {
+  return text.replace(/([a-z])(?=[0-9])/g, "$1 ").replace(/([0-9])(?=[a-z])/g, "$1 ");
+}
+
+/** Whether `words` (normalised) are words of `normalizedText`, in order and next to each other. */
+function containsWholeWords(normalizedText: string, words: string): boolean {
+  return ` ${splitDigits(normalizedText)} `.includes(` ${splitDigits(words)} `);
+}
+
+/** Whether a normalised text contains a normalised name, by the whole-word rule above. */
+function containsName(normalizedText: string, normalizedName: string): boolean {
+  return matchesOnlyAsWholeWords(normalizedName)
+    ? containsWholeWords(normalizedText, normalizedName)
+    : normalizedText.includes(normalizedName);
 }
 
 // ============ Similarity Calculation ============
@@ -286,7 +370,7 @@ export function calculateCompanyNameSimilarity(name1: string, name2: string): nu
     return PHONETIC_MATCH_SIMILARITY;
   }
 
-  if (normalized1.includes(normalized2) || normalized2.includes(normalized1)) {
+  if (containsName(normalized1, normalized2) || containsName(normalized2, normalized1)) {
     const shorter = normalized1.length < normalized2.length ? normalized1 : normalized2;
     const longer = normalized1.length >= normalized2.length ? normalized1 : normalized2;
     const coverage = shorter.length / longer.length;
@@ -467,9 +551,10 @@ function matchSinglePartner(
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
+  const txWords = normalizeMatchText(txCombinedText);
 
   const namesToCheck = [partner.name, ...(partner.aliases || [])];
-  const matchedNames: { name: string; similarity: number; isAlias: boolean }[] = [];
+  const matchedNames: { name: string; similarity: number; isAlias: boolean; scheme?: boolean }[] = [];
 
   for (let i = 0; i < namesToCheck.length; i++) {
     const name = namesToCheck[i];
@@ -479,8 +564,22 @@ function matchSinglePartner(
       continue;
     }
 
-    // Check if this name/alias appears in transaction text
-    if (txCombinedText.includes(normalizedName) && normalizedName.length >= 3) {
+    if (PAYMENT_SCHEME_NAMES.includes(normalizedName)) {
+      // A card scheme counts only as the whole line or partner field (#842).
+      const fields = [transaction.partner, transaction.name].filter(Boolean) as string[];
+      if (fields.some((field) => normalizeCompanyName(field) === normalizedName)) {
+        matchedNames.push({ name, similarity: 100, isAlias, scheme: true });
+      }
+      continue;
+    }
+
+    // Check if this name/alias appears in transaction text, as before #842;
+    // a short one also only as whole words. Anything else falls through to
+    // the similarity, which scores an equal name 100 as before.
+    const appears =
+      txCombinedText.includes(normalizedName) &&
+      (!matchesOnlyAsWholeWords(normalizedName) || containsWholeWords(txWords, normalizedName));
+    if (appears) {
       matchedNames.push({ name, similarity: 95, isAlias });
     } else if (transaction.partner) {
       const similarity = calculateCompanyNameSimilarity(transaction.partner, name);
@@ -500,11 +599,19 @@ function matchSinglePartner(
     const hasAliasMatch = matchedNames.some(m => m.isAlias);
     const bestSimilarity = Math.max(...matchedNames.map(m => m.similarity));
 
+    let confidence = nameMatchConfidence(bestSimilarity, hasNameMatch && hasAliasMatch, partnerType);
+    // A line that is only a card scheme's name is a card settlement: the money
+    // goes to the card issuer, not to the scheme. A preset scheme is at most a
+    // suggestion, at the same cap as approximate evidence for a Global Partner
+    // (#842). A User's own Partner so named keeps its score.
+    if (partnerType === "global" && matchedNames.every((m) => m.scheme)) {
+      confidence = Math.min(confidence, GLOBAL_APPROXIMATE_NAME_CAP);
+    }
     candidates.push({
       partnerId: partner.id,
       partnerType,
       partnerName: partner.name,
-      confidence: nameMatchConfidence(bestSimilarity, hasNameMatch && hasAliasMatch, partnerType),
+      confidence,
       source: "name",
     });
   }
