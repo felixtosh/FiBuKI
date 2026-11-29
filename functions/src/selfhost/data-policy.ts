@@ -10,7 +10,7 @@
  *           filter INJECTED server-side — the rules trusted the client to
  *           add where("userId","==",uid) on list; we don't). A read level
  *           only: see WriteAccess.
- *   uidKey  doc id === auth.uid (subscriptions/{uid})
+ *   uidKey  doc id === auth.uid (subscriptions/{uid}). A read level only too.
  *   authed  any authenticated user
  *   admin   auth token carries admin: true
  *   none    denied for the client (Cloud-Functions-only in the rules)
@@ -33,8 +33,12 @@ export type Access = "owner" | "uidKey" | "authed" | "admin" | "none";
  * userId. A table that needs owner writes again brings that path back, with
  * its cross-user tests, in the same change; the data plane refuses a write
  * that names `owner` (data-plane.test.ts).
+ *
+ * Not `uidKey` either: the data plane's doc-id check keys off the READ level,
+ * so as a write level beside another read level it would check nothing and
+ * let anyone write any id. No table writes at it (subscriptions are read-only).
  */
-export type WriteAccess = Exclude<Access, "owner">;
+export type WriteAccess = "authed" | "admin" | "none";
 
 export interface CollectionPolicy {
   read: Access;

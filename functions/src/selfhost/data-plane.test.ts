@@ -27,6 +27,9 @@ vi.mock("./data-policy", async (original) => {
     TOP_LEVEL_POLICIES: {
       ...actual.TOP_LEVEL_POLICIES,
       strayOwnerRows: { read: "owner", create: "owner", update: "owner", delete: "owner" },
+      // Same for uidKey: its id check keys off the READ level, so as a write
+      // level beside another read level it would check nothing.
+      strayUidKeyRows: { read: "authed", create: "uidKey", update: "uidKey", delete: "uidKey" },
     },
   };
 });
@@ -239,6 +242,27 @@ describe("data plane: write", () => {
     expect(doc.name).toBe("Hetzner");
     expect(doc.createdAt).toBeInstanceOf(Timestamp);
     expect(doc.tags).toEqual(["hosting"]);
+  });
+
+  it("uidKey is a read level only: a write a policy grants as uidKey is refused, at any id (#849)", async () => {
+    await db.collection("strayUidKeyRows").doc(OTHER).set({ name: "theirs" });
+    await db.collection("strayUidKeyRows").doc(USER).set({ name: "mine" });
+    await drainTriggers();
+
+    for (const id of [OTHER, USER]) {
+      for (const op of [
+        { type: "set", path: `strayUidKeyRows/${id}`, data: { name: "changed" }, merge: true },
+        { type: "update", path: `strayUidKeyRows/${id}`, data: { name: "changed" } },
+        { type: "delete", path: `strayUidKeyRows/${id}` },
+      ]) {
+        const r = await call("write", { ops: [op] });
+        expect(r.status, `${op.type} ${op.path}`).toBe(403);
+      }
+    }
+    const add = await call("write", { ops: [{ type: "add", path: "strayUidKeyRows", data: { name: "new" } }] });
+    expect(add.status).toBe(403);
+    const rows = await db.collection("strayUidKeyRows").get();
+    expect(rows.docs.map((d) => [d.id, d.data().name]).sort()).toEqual([[USER, "mine"], [OTHER, "theirs"]].sort());
   });
 
   it("owner is a read level only: a write a policy grants as owner is refused, own row included (#849)", async () => {

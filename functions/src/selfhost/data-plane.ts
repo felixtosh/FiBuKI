@@ -17,8 +17,8 @@
  * All routes require a valid Bearer token (the data plane has no
  * anonymous surface). Owner-scoped queries get where("userId","==",uid)
  * injected server-side. One write request = one shim transaction: the
- * validation-phase reads (ownership, `ifUnchanged` preconditions) are
- * re-checked under lock at commit, so a precondition holds against every
+ * validation-phase reads (an owned parent, the existing document, `ifUnchanged`
+ * preconditions) are re-checked under lock at commit, so a precondition holds against every
  * other writer, in this process or another (#503).
  *
  * Errors use the callable wire shape ({ error: { message, status } }) so
@@ -180,12 +180,14 @@ function requireAccess(access: Access, auth: AuthData, what: string): void {
 }
 
 /**
- * A write is granted only at a write level. `owner` is not one (WriteAccess,
- * #849): no write path here checks a row's userId any more, so a policy that
- * names it anyway (a cast, a plain-JS edit) is refused, never let through.
+ * A write is granted only at a write level (WriteAccess, #849). `owner` and
+ * `uidKey` are not ones: no write path here checks a row's userId, and the
+ * doc-id check keys off the read level. A policy that names either for a write
+ * anyway (a cast, a plain-JS edit) is refused, never let through unchecked.
  */
 function requireWriteAccess(access: WriteAccess, auth: AuthData, what: string): void {
-  if ((access as Access) === "owner") {
+  const level = access as Access;
+  if (level === "owner" || level === "uidKey") {
     throw new DataPlaneError("permission-denied", `${what} denied by data policy`);
   }
   requireAccess(access, auth, what);
@@ -483,8 +485,9 @@ export function createDataPlane(
         | { kind: "update"; ref: DocRef; data: Record<string, unknown>; id: string }
         | { kind: "delete"; ref: DocRef; id: string }
         | { kind: "skip"; id: string };
-      // One transaction for the whole request: the reads that decide policy,
-      // ownership and every ifUnchanged precondition are re-checked under lock
+      // One transaction for the whole request: the reads that decide policy
+      // (the existing document, an owned parent) and every ifUnchanged
+      // precondition are re-checked under lock
       // at commit, and the callback runs again on fresh reads when one moved,
       // so a precondition cannot pass against a value another writer has
       // already changed (#503).

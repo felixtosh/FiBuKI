@@ -262,6 +262,12 @@ describe("data plane: writes", () => {
     ["add with victim userId", { type: "add", path: "transactions", data: { userId: VICTIM, name: "planted", date: ts } }],
     ["set new doc with victim userId", { type: "set", path: "files/planted-1", data: { userId: VICTIM, fileName: "planted" } }],
     ["add into victim subtree", { type: "add", path: `users/${VICTIM}/notifications`, data: { message: "planted" } }],
+    // Chat sessions and worker jobs take a client create (authed), so here it is
+    // the path's uid, not the level, that refuses the victim's subtree.
+    ["add into victim chat sessions", { type: "add", path: `users/${VICTIM}/chatSessions`, data: { title: "planted" } }],
+    ["set new victim chat session", { type: "set", path: `users/${VICTIM}/chatSessions/planted`, data: { title: "planted" } }],
+    ["add into victim worker jobs", { type: "add", path: `users/${VICTIM}/workerRequests`, data: { status: "pending" } }],
+    ["set new victim worker job", { type: "set", path: `users/${VICTIM}/workerRequests/planted`, data: { status: "pending" } }],
     ["set victim user doc", { type: "set", path: `users/${VICTIM}`, data: { email: "taken" }, merge: true }],
     ["set victim settings", { type: "set", path: `users/${VICTIM}/settings/userData`, data: { companyName: "taken" } }],
     ["plant victim history", { type: "add", path: `transactions/${V.transaction}/history`, data: { previousValues: { description: "planted" } } }],
@@ -290,6 +296,21 @@ describe("data plane: writes", () => {
       expect(r.status, label).toBeGreaterThanOrEqual(400);
     });
   }
+
+  it("a create in a client-writable subtree is refused by the path's uid: the attacker's own goes through, the victim's does not", async () => {
+    for (const sub of ["chatSessions", "workerRequests"]) {
+      const own = await call("write", { ops: [{ type: "add", path: `users/${ATTACKER}/${sub}`, data: { title: "mine" } }] });
+      expect(own.status, `${sub}: ${own.text}`).toBe(200);
+      for (const op of [
+        { type: "add", path: `users/${VICTIM}/${sub}`, data: { title: "planted" } },
+        { type: "set", path: `users/${VICTIM}/${sub}/planted`, data: { title: "planted" } },
+      ]) {
+        const r = await expectHarmless("write", { ops: [op] });
+        expect(r.status, `${op.type} ${op.path}`).toBe(403);
+        expect(r.body.error.message, `${op.type} ${op.path}`).toBe("cannot access another user's subtree");
+      }
+    }
+  });
 
   it("deleting another user's document answers exactly like deleting a missing one, and changes nothing", async () => {
     // A different answer would confirm the id exists; doing it would be the breach.
