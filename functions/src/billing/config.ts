@@ -1,221 +1,40 @@
 /**
  * Server-side billing config.
- * Contains plan definitions, Stripe mapping, and shared billing types.
+ * Contains the Stripe mapping and the server-side plan helpers.
  *
- * NOTE: Types and PLANS are duplicated from /types/billing.ts for the frontend.
- * Keep both in sync when making changes.
+ * The plans themselves (ids, feature flags, limits, the plan table) live in
+ * `./plans`, the one copy the frontend imports too (#689); they are re-exported
+ * here so backend code keeps one import.
  */
 
 import { envPlanOverride } from "./planSource";
+import { PLANS, TRIAL_DURATION_DAYS, TRIAL_TRANSACTION_LIMIT } from "./plans";
+import type { PlanId, PlanFeatureKey, BillingPeriod } from "./plans";
 
-// =============================================================================
-// Types (mirrored from /types/billing.ts)
-// =============================================================================
-
-// New plan IDs + legacy IDs kept during migration
-export type PlanId =
-  | "free"
-  | "data"
-  | "smart"
-  | "pro"
-  // Legacy (migration only — remove after all users migrated)
-  | "starter"
-  | "business";
-export type BillingPeriod = "monthly" | "yearly";
-export type StripeSubscriptionStatus =
-  | "active"
-  | "past_due"
-  | "canceled"
-  | "trialing"
-  | "none";
-
-export interface PlanFeatures {
-  fileUpload: boolean;
-  aiMatching: boolean;
-  aiExtraction: boolean;
-  gmailIntegration: boolean;
-  partnerIntelligence: boolean;
-  chatAssistant: boolean;
-  apiAccess: boolean;
-  mcpAccess: boolean;
-  bmdExport: boolean;
-}
-
-export type PlanFeatureKey = keyof PlanFeatures;
-
-export interface RateLimitConfig {
-  perMinute: number;
-  perHour: number;
-}
-
-export interface PlanConfig {
-  id: PlanId;
-  name: string;
-  monthlyPriceEur: number;
-  transactionLimit: number;
-  aiFairUseLimitEur: number;
-  overageAllowed: boolean;
-  features: string[];
-  planFeatures: PlanFeatures;
-  rateLimit: RateLimitConfig;
-}
-
-export interface AIBudgetCheckResult {
-  allowed: boolean;
-  source: "fair_use" | "credits" | "overage" | "none";
-  remainingEur: number;
-  paused: boolean;
-}
-
-export interface TransactionQuotaResult {
-  allowed: boolean;
-  currentCount: number;
-  limit: number;
-  remainingSlots: number;
-}
+export type {
+  PlanId,
+  BillingPeriod,
+  StripeSubscriptionStatus,
+  PlanFeatures,
+  PlanFeatureKey,
+  RateLimitConfig,
+  PlanConfig,
+  AIBudgetCheckResult,
+  TransactionQuotaResult,
+} from "./plans";
+export {
+  PLANS,
+  USER_TOKEN_RATE_PER_100K_EUR,
+  TRIAL_DURATION_DAYS,
+  TRIAL_TRANSACTION_LIMIT,
+  mapLegacyPlan,
+} from "./plans";
 
 export type AdminOverride = "free_plan" | "plan_tester" | null;
 export type AutomationMode = "active" | "passive";
 
 // Referral coupon ID in Stripe
 export const REFERRAL_COUPON_ID = "referral_20_off_yearly";
-
-/** User-facing billing rate: EUR per 100,000 total tokens */
-export const USER_TOKEN_RATE_PER_100K_EUR = 0.35;
-
-// =============================================================================
-// PLANS Config
-// =============================================================================
-
-// Feature sets for reuse
-const NO_AI_FEATURES: PlanFeatures = {
-  fileUpload: false,
-  aiMatching: false,
-  aiExtraction: false,
-  gmailIntegration: false,
-  partnerIntelligence: false,
-  chatAssistant: false,
-  apiAccess: true,
-  mcpAccess: true,
-  bmdExport: false,
-};
-
-const SMART_FEATURES: PlanFeatures = {
-  fileUpload: true,
-  aiMatching: true,
-  aiExtraction: true,
-  gmailIntegration: true,
-  partnerIntelligence: true,
-  chatAssistant: true,
-  apiAccess: true,
-  mcpAccess: true,
-  bmdExport: false,
-};
-
-const PRO_FEATURES: PlanFeatures = {
-  ...SMART_FEATURES,
-  bmdExport: true,
-};
-
-export const PLANS: Record<PlanId, PlanConfig> = {
-  free: {
-    id: "free",
-    name: "Free",
-    monthlyPriceEur: 0,
-    transactionLimit: 50,
-    aiFairUseLimitEur: 0,
-    overageAllowed: false,
-    features: [
-      "50 transactions/month",
-      "Bank data access",
-    ],
-    planFeatures: NO_AI_FEATURES,
-    rateLimit: { perMinute: 10, perHour: 100 },
-  },
-  data: {
-    id: "data",
-    name: "Data",
-    monthlyPriceEur: 9.99,
-    transactionLimit: 200,
-    aiFairUseLimitEur: 0,
-    overageAllowed: false,
-    features: [
-      "200 transactions/month",
-      "Bank data API & MCP access",
-      "CSV/JSON export",
-      "2 bank accounts",
-    ],
-    planFeatures: NO_AI_FEATURES,
-    rateLimit: { perMinute: 60, perHour: 1000 },
-  },
-  smart: {
-    id: "smart",
-    name: "Smart",
-    monthlyPriceEur: 19,
-    transactionLimit: 500,
-    aiFairUseLimitEur: 8.0,
-    overageAllowed: true,
-    features: [
-      "500 transactions/month",
-      "Everything in Data",
-      "AI matching & extraction",
-      "Gmail integration",
-      "Partner intelligence",
-      "Chat assistant",
-      "8.00 EUR AI budget",
-    ],
-    planFeatures: SMART_FEATURES,
-    rateLimit: { perMinute: 120, perHour: 5000 },
-  },
-  pro: {
-    id: "pro",
-    name: "Pro",
-    monthlyPriceEur: 39,
-    transactionLimit: 1000,
-    aiFairUseLimitEur: 20.0,
-    overageAllowed: true,
-    features: [
-      "1000 transactions/month",
-      "Everything in Smart",
-      "BMD/NTCS export",
-      "20.00 EUR AI budget",
-      "Priority support",
-    ],
-    planFeatures: PRO_FEATURES,
-    rateLimit: { perMinute: 120, perHour: 5000 },
-  },
-  // Legacy tiers (migration only)
-  starter: {
-    id: "starter",
-    name: "Starter (Legacy)",
-    monthlyPriceEur: 9,
-    transactionLimit: 100,
-    aiFairUseLimitEur: 3.0,
-    overageAllowed: true,
-    features: [
-      "100 transactions/month",
-      "Partner intelligence",
-      "3.00 EUR AI budget",
-    ],
-    planFeatures: NO_AI_FEATURES,
-    rateLimit: { perMinute: 60, perHour: 1000 },
-  },
-  business: {
-    id: "business",
-    name: "Business (Legacy)",
-    monthlyPriceEur: 19,
-    transactionLimit: 200,
-    aiFairUseLimitEur: 8.0,
-    overageAllowed: true,
-    features: [
-      "200 transactions/month",
-      "Gmail integration",
-      "8.00 EUR AI budget",
-    ],
-    planFeatures: SMART_FEATURES,
-    rateLimit: { perMinute: 120, perHour: 5000 },
-  },
-};
 
 // =============================================================================
 // Stripe Price ID Mapping
@@ -302,15 +121,6 @@ export function getStripeProducts(secretKey: string) {
 export const STRIPE_PRICE_IDS = STRIPE_PRICES_TEST;
 
 // =============================================================================
-// Trial Constants
-// =============================================================================
-
-/** Trial duration in days */
-export const TRIAL_DURATION_DAYS = 60; // ~2 months
-/** Max transactions before trial expires */
-export const TRIAL_TRANSACTION_LIMIT = 200;
-
-// =============================================================================
 // Feature Helpers
 // =============================================================================
 
@@ -393,17 +203,6 @@ export function getTrialStatus(sub: {
     trialTransactionsRemaining: txRemaining,
     trialExpired: expired,
   };
-}
-
-/**
- * Map legacy plan IDs to their new equivalents.
- */
-export function mapLegacyPlan(planId: PlanId): PlanId {
-  switch (planId) {
-    case "starter": return "data";
-    case "business": return "smart";
-    default: return planId;
-  }
 }
 
 /**

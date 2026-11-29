@@ -15,19 +15,18 @@
  *   USt                   = Σ line vat
  *   Gesamt                = Zwischensumme + USt
  *
- * The canonical arithmetic lives in `@/types/invoice` (computeLineItemTotals /
- * computeInvoiceTotals). This module re-exports it and adds the small
- * presentation helpers the renderers need, so there is one import for the app
- * side.
+ * The canonical arithmetic lives in `functions/src/invoicing/types.ts`
+ * (computeLineItemTotals / computeInvoiceTotals), the one copy the server PDF
+ * uses too (#690); `@/types/invoice` re-exports it. This module re-exports it
+ * and adds the small presentation helpers the renderers need, so there is one
+ * import for the app side.
  *
  * NOTE ON THE SERVER PDF: `functions/tsconfig.json` pins `rootDir: "src"`, so
- * the Cloud Functions build cannot import anything under this app-level `lib/`.
- * The server renderer (functions/src/invoicing/invoiceDocument.tsx) therefore
- * uses the byte-identical copy of computeLineItemTotals that already lives in
- * functions/src/invoicing/types.ts. Keep the "line column = net" rule identical
- * in both places if either ever changes;
- * functions/src/invoicing/invoice-totals.sync.test.ts fails the build if the two
- * copies (or the net-column rule) drift.
+ * the server renderer (functions/src/invoicing/invoiceDocument.tsx) cannot
+ * import this app-level module and reads the net amount from
+ * computeLineItemTotals inline. Keep the "line column = net" rule identical in
+ * both places if either ever changes;
+ * functions/src/invoicing/__tests__/netColumn.test.ts fails if it drifts.
  */
 
 import {

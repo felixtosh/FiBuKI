@@ -235,7 +235,6 @@ export const syncFinapiTransactions = onCall(
 
     // Create new transactions
     const docs: Array<Record<string, unknown>> = [];
-    let imported = 0;
     const syncJobId = `finapi_sync_${sourceId}_${Date.now()}`;
 
     // Rows before Tracked From are skipped without asking and counted per fiscal year (#794).
@@ -276,15 +275,16 @@ export const syncFinapiTransactions = onCall(
         createdAt: Timestamp.now(),
         updatedAt: Timestamp.now(),
       });
-
-      imported++;
-      if (imported >= 500) break; // Batch limit
     }
 
-    // A line another sync stored since the split is refused by the store and skipped (#809).
-    imported = (await createTransactions(db, docs)).filter(Boolean).length;
+    // Every fresh row is written, however many (#824): `createTransactions`
+    // splits them into batches itself, so nothing is left for a next sync that
+    // would start after them. A line another sync stored since the split is
+    // refused by the store and skipped (#809).
+    const imported = (await createTransactions(db, docs)).filter(Boolean).length;
 
-    // Update source
+    // Only now, with every row stored, does the last-sync time move: a sync
+    // that failed above leaves it, and the next one fetches the same range.
     await sourceRef.update({
       "apiConfig.lastSyncAt": Timestamp.now(),
       "apiConfig.lastSyncError": FieldValue.delete(),

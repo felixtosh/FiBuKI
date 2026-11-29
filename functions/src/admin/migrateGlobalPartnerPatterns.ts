@@ -13,9 +13,10 @@ const db = getFirestore();
 
 /**
  * Pattern definitions for global partners
- * Matches preset-partners.ts in the client
+ * Matches preset-partners.ts in the client; `preset-partner-names.test.ts`
+ * holds both lists to one name per preset (#551)
  */
-const GLOBAL_PARTNER_PATTERNS: Record<string, Array<{ pattern: string; field: "partner" | "name"; confidence: number }>> = {
+export const GLOBAL_PARTNER_PATTERNS: Record<string, Array<{ pattern: string; field: "partner" | "name"; confidence: number; exclude?: string[] }>> = {
   // Big Tech
   "Apple Inc.": [
     { pattern: "*apple*", field: "name", confidence: 92 },
@@ -23,12 +24,12 @@ const GLOBAL_PARTNER_PATTERNS: Record<string, Array<{ pattern: string; field: "p
     { pattern: "*icloud*", field: "name", confidence: 92 },
   ],
   "Amazon.com, Inc.": [
-    { pattern: "*amazon*", field: "name", confidence: 92 },
+    { pattern: "*amazon*", field: "name", confidence: 92, exclude: ["*amazon*web*services*", "*aws emea*"] },
     { pattern: "*amzn*", field: "name", confidence: 92 },
     { pattern: "*prime video*", field: "name", confidence: 90 },
   ],
   "Alphabet Inc.": [
-    { pattern: "*google*", field: "name", confidence: 92 },
+    { pattern: "*google*", field: "name", confidence: 92, exclude: ["*google cloud*", "*googlecloud*"] },
     { pattern: "*youtube*", field: "name", confidence: 92 },
   ],
   "Meta Platforms, Inc.": [
@@ -143,7 +144,12 @@ const GLOBAL_PARTNER_PATTERNS: Record<string, Array<{ pattern: string; field: "p
 
   // Cloud
   "Amazon Web Services, Inc.": [
-    { pattern: "*aws*", field: "name", confidence: 90 },
+    { pattern: "*amazon*web*services*", field: "name", confidence: 92 },
+    { pattern: "*aws emea*", field: "name", confidence: 92 },
+  ],
+  "Google Cloud": [
+    { pattern: "*google cloud*", field: "name", confidence: 92 },
+    { pattern: "*googlecloud*", field: "name", confidence: 92 },
   ],
   "Cloudflare, Inc.": [
     { pattern: "*cloudflare*", field: "name", confidence: 92 },
@@ -189,8 +195,8 @@ const GLOBAL_PARTNER_PATTERNS: Record<string, Array<{ pattern: string; field: "p
   ],
 
   // Retail
-  "IKEA of Sweden AB": [
-    { pattern: "*ikea*", field: "name", confidence: 92 },
+  "IKEA Austria GmbH": [
+    { pattern: "*ikea*", field: "name", confidence: 92, exclude: ["*ikea of sweden*"] },
   ],
   "Zalando SE": [
     { pattern: "*zalando*", field: "name", confidence: 92 },
