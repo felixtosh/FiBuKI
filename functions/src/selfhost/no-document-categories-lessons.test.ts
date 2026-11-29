@@ -1,6 +1,11 @@
 /**
  * No-document Category teaching as stored jobs, and automatic assigns that do
- * not contend (#848), against the self-host in-memory database.
+ * not contend (#848), against the self-host database.
+ *
+ * The contention cases only show on real Postgres (CI's "Self-host suite (real
+ * Postgres + real S3)"): there 177 of 200 rows stayed unassigned while each
+ * row's transaction read the category. The in-memory PGlite runs one statement
+ * at a time and passes either way.
  *
  * A lesson (a Partner's stored removal, the Partner's category learning, the
  * re-match) is stored with the assign or remove that causes it, in the same

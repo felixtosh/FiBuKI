@@ -1051,11 +1051,14 @@ export async function setNoReceiptCategoryForTransactions(
  * Transaction, and above the threshold the assignment itself with its log
  * line, the category's count and the Partner linked to the category.
  *
- * An assignment is its own transaction that reads the Transaction and the
- * category: it happens, and counts, only while the row still has no category
- * and no File and the category is still the User's. So a Transaction matched
+ * An assignment is its own transaction that reads the Transaction: it
+ * happens, and counts, only while the row still has no category and no File,
+ * and the category (read just before) is the User's. So a Transaction matched
  * twice, or assigned by someone else since the caller read it, is counted
- * once. Suggestions alone are batched.
+ * once. The category is only written in it, its count as an atomic increment,
+ * so assigns to one category at once do not conflict on it (#848). A category
+ * deleted meanwhile fails the update and leaves the row as it was.
+ * Suggestions alone are batched.
  *
  * `categories` is the caller's loaded list; a linked Partner is added to it,
  * so the next Transaction in the same run sees the link.
@@ -1108,37 +1111,55 @@ export function categoryMatchWriter(db: Db, categories: CategoryData[], via: str
       }
 
       const categoryRef = db.collection(CATEGORIES).doc(top.categoryId);
-      const linkedPartner = await db.runTransaction(async (t) => {
-        const [txSnap, categorySnap] = await t.getAll(ref, categoryRef);
-        if (!txSnap.exists) return undefined;
-        const tx = txSnap.data()!;
-        // Assigned, or given a File, since the caller read it: it is not automation's to change.
-        if (tx.noReceiptCategoryId || (Array.isArray(tx.fileIds) && tx.fileIds.length > 0)) return undefined;
-        if (!categorySnap.exists || categorySnap.data()?.userId !== tx.userId) return undefined;
+      // The category is read here, not in the transaction (#848): every row
+      // matched to it moves its count, so a transaction that read it would
+      // conflict with each other row's commit, and on Postgres most rows of an
+      // import gave up after the retries and stayed unassigned. In the
+      // transaction the category is only written: an atomic increment under
+      // the commit's lock, which does not conflict. The row is read there, so
+      // it is still assigned, and counted, once.
+      const categoryBefore = await categoryRef.get();
+      if (!categoryBefore.exists) return "none";
+      const known: string[] = categoryBefore.data()?.matchedPartnerIds || [];
+      let linkedPartner: string | null | undefined;
+      try {
+        linkedPartner = await db.runTransaction(async (t) => {
+          const txSnap = await t.get(ref);
+          if (!txSnap.exists) return undefined;
+          const tx = txSnap.data()!;
+          // Assigned, or given a File, since the caller read it: it is not automation's to change.
+          if (tx.noReceiptCategoryId || (Array.isArray(tx.fileIds) && tx.fileIds.length > 0)) return undefined;
+          if (categoryBefore.data()?.userId !== tx.userId) return undefined;
 
-        const updates: Data = {
-          categorySuggestions: suggestionsOf(matches),
-          noReceiptCategoryId: top.categoryId,
-          noReceiptCategoryTemplateId: top.templateId,
-          noReceiptCategoryConfidence: top.confidence,
-          noReceiptCategoryMatchedBy: "auto",
-          isComplete: true,
-          updatedAt: FieldValue.serverTimestamp(),
-        };
-        const logged = categoryMatchActivity(tx, updates, categories, via);
-        if (logged) updates.automationHistory = FieldValue.arrayUnion(logged);
-        t.update(ref, updates);
+          const updates: Data = {
+            categorySuggestions: suggestionsOf(matches),
+            noReceiptCategoryId: top.categoryId,
+            noReceiptCategoryTemplateId: top.templateId,
+            noReceiptCategoryConfidence: top.confidence,
+            noReceiptCategoryMatchedBy: "auto",
+            isComplete: true,
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          const logged = categoryMatchActivity(tx, updates, categories, via);
+          if (logged) updates.automationHistory = FieldValue.arrayUnion(logged);
+          t.update(ref, updates);
 
-        const partnerId = typeof tx.partnerId === "string" && tx.partnerId ? tx.partnerId : null;
-        const known: string[] = categorySnap.data()?.matchedPartnerIds || [];
-        const link = partnerId && !known.includes(partnerId) ? partnerId : null;
-        t.update(categoryRef, {
-          transactionCount: FieldValue.increment(1),
-          ...(link ? { matchedPartnerIds: FieldValue.arrayUnion(link) } : {}),
-          updatedAt: FieldValue.serverTimestamp(),
+          const partnerId = typeof tx.partnerId === "string" && tx.partnerId ? tx.partnerId : null;
+          // arrayUnion: linking the same Partner twice links it once.
+          const link = partnerId && !known.includes(partnerId) ? partnerId : null;
+          t.update(categoryRef, {
+            transactionCount: FieldValue.increment(1),
+            ...(link ? { matchedPartnerIds: FieldValue.arrayUnion(link) } : {}),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          return partnerId;
         });
-        return partnerId;
-      });
+      } catch (error) {
+        // The category went away since it was read: the update found nothing,
+        // and the whole transaction, row included, was not written.
+        if (!(await categoryRef.get()).exists) return "none";
+        throw error;
+      }
       if (linkedPartner === undefined) return "none";
 
       const category = categories.find((c) => c.id === top.categoryId);
