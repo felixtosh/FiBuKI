@@ -76,6 +76,7 @@ export function FileViewerOverlay({
 
   // Reset state when file changes
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state when the shown item changes
     setZoom(1);
     setRotation(0);
   }, [downloadUrl]);

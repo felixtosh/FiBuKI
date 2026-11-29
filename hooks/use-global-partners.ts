@@ -55,6 +55,7 @@ export function useGlobalPartners() {
 
   // Realtime listener for global partners
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: shows loading again while it resubscribes
     setLoading(true);
 
     const q = query(
@@ -96,6 +97,7 @@ export function useGlobalPartners() {
   }, [ctx, isAdmin]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
     loadPromotionCandidates();
   }, [loadPromotionCandidates]);
 

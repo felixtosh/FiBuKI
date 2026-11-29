@@ -34,6 +34,7 @@ export function useNoReceiptCategories() {
   // Realtime listener for user categories
   useEffect(() => {
     if (!userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: with nothing to subscribe to, it clears its state instead
       setCategories([]);
       setLoading(false);
       return;
