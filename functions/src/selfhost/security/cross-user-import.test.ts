@@ -20,6 +20,7 @@ process.env.FIBUKI_STORAGE = "memory";
 import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import { PassThrough } from "stream";
 import { ZipArchive } from "archiver";
+import * as unzipper from "unzipper";
 import { __resetFirestoreShim, getFirestore, Timestamp, __whenShimIdle } from "../firestore-shim";
 import { drainTriggers, __resetTriggerShim } from "../trigger-shim";
 import { getStorage } from "../storage-shim";
@@ -33,12 +34,14 @@ const V_CATEGORY = "v-category-1";
 
 let validateUserImport: Callable;
 let executeUserImport: Callable;
+let requestUserExport: Callable;
 
 beforeAll(async () => {
   // The whole barrel, so every trigger an import sets off is listening.
   const barrel = (await import("../../index")) as unknown as Record<string, Callable>;
   validateUserImport = barrel.validateUserImport;
   executeUserImport = barrel.executeUserImport;
+  requestUserExport = barrel.requestUserExport;
 }, 60_000);
 
 let before: Map<string, string>;
@@ -103,6 +106,17 @@ async function runImport(zip: Buffer): Promise<{ record: Record<string, any>; se
   return { record, seen: [validation, executed, record, notifications] };
 }
 
+/** The attacker's export with stored files, every entry's text, as the export job wrote it. */
+async function exportAttacker(): Promise<string[]> {
+  const { exportId } = (await requestUserExport.run({ data: { includeStorageFiles: true }, auth: ATTACKER_AUTH })) as { exportId: string };
+  expect(await withTimeout(drainTriggers(), 20_000)).not.toBe("timeout");
+  const record = (await getFirestore().doc(`userExports/${exportId}`).get()).data() as Record<string, any>;
+  expect(record.status).toBe("completed");
+  const [zip] = await getStorage().bucket().file(record.storagePath).download();
+  const dir = await unzipper.Open.buffer(zip);
+  return Promise.all(dir.files.map(async (f) => `${f.path}\n${(await f.buffer()).toString()}`));
+}
+
 /** The refused import left the attacker's own account as it was. */
 async function expectAttackerAccountWhole(): Promise<void> {
   const db = getFirestore();
@@ -146,6 +160,35 @@ describe("the account import writes only the importer's own documents", () => {
 
     await assertVictimUntouched(before, "import naming the victim's documents");
     assertNoLeak(seen, "import naming the victim's documents");
+  }, 30_000);
+
+  it("a File row naming the victim's blob points at the importer's folder, and a later export holds none of it", async () => {
+    const zip = await attackerExport({
+      "files.csv": `id,fileName,storagePath,downloadUrl,thumbnailUrl\na-file-new,x.pdf,${V.storagePath},/__storage/download/${V.storagePath},/__storage/download/${V.storagePath}\n`,
+    });
+
+    const { record, seen } = await runImport(zip);
+
+    expect(record.status).toBe("completed");
+    const file = (await getFirestore().doc("files/a-file-new").get()).data() as Record<string, any>;
+    expect(file.storagePath).toBe(`files/${ATTACKER}/v-file-1.pdf`);
+    expect(file.downloadUrl).toBe(`/__storage/download/files/${ATTACKER}/v-file-1.pdf`);
+    expect(JSON.stringify(file)).not.toContain(VICTIM);
+    assertNoLeak(seen, "import naming the victim's blob");
+
+    const exported = await exportAttacker();
+    assertNoLeak(exported, "export after the import");
+    await assertVictimUntouched(before, "import naming the victim's blob");
+  }, 30_000);
+
+  it("the export reads a blob only from the exporting User's own folder", async () => {
+    // A File row pointing elsewhere, however it got there.
+    await getFirestore().doc("files/a-file-stray").set({ userId: ATTACKER, fileName: "x.pdf", storagePath: V.storagePath, uploadedAt: Timestamp.now() });
+
+    const exported = await exportAttacker();
+
+    assertNoLeak(exported, "export of a File pointing elsewhere");
+    await assertVictimUntouched(before, "export of a File pointing elsewhere");
   }, 30_000);
 
   it("a storage entry that climbs into the victim's folder", async () => {

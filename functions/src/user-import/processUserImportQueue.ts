@@ -10,7 +10,24 @@ import * as unzipper from "unzipper";
 import { Readable } from "stream";
 
 import { UserImport, ExportManifest } from "../types/user-export";
-import { parseCsv, prepareDocForImport, isImportableDocId, importStoragePath } from "./csvParsers";
+import * as crypto from "crypto";
+import {
+  parseCsv,
+  prepareDocForImport,
+  isImportableDocId,
+  importStoragePath,
+  exportRelativeStoragePath,
+} from "./csvParsers";
+import {
+  sourcesColumns,
+  transactionsColumns,
+  filesColumns,
+  partnersColumns,
+  categoriesColumns,
+  noReceiptCategoriesColumns,
+  fileConnectionsColumns,
+} from "../user-export/csvGenerators";
+import { buildDownloadUrl } from "../utils/buildDownloadUrl";
 import { deleteIdentity, restoreIdentity } from "../identity/identity";
 
 const BATCH_SIZE = 500;
@@ -77,6 +94,7 @@ async function processImport(
     // Every id and path the import would write, checked before anything is
     // wiped: an export it cannot take fails while the account is still whole.
     const rows = parseImportRows(zipData);
+    const downloadTokens = placeFilesInImporterFolder(rows.files, userId, bucket.name);
     await assertImportable(db, userId, rows, zipData);
 
     // Update progress: wiping
@@ -108,6 +126,7 @@ async function processImport(
       userId,
       zipData,
       rows,
+      downloadTokens,
       zipContent,
       importRef,
       startTime,
@@ -292,17 +311,69 @@ interface ImportRows {
   noReceiptCategories: Row[];
 }
 
+type Columns = ReadonlyArray<{ key: string }>;
+
+/**
+ * Only the fields the export writes, per collection: a round trip carries
+ * every one of them, and a column the export never writes (a download or
+ * thumbnail URL, say) is no field of the import's to set.
+ */
+function onlyExportedFields(rows: Row[], columns: Columns): Row[] {
+  const top = new Set(["id", ...columns.map((c) => c.key.split(".")[0])]);
+  const nested = new Map<string, Set<string>>();
+  for (const { key } of columns) {
+    const [parent, child] = key.split(".");
+    if (child) nested.set(parent, (nested.get(parent) ?? new Set()).add(child));
+  }
+  return rows.map((row) => {
+    const kept: Row = {};
+    for (const [key, value] of Object.entries(row)) {
+      if (!top.has(key)) continue;
+      const children = nested.get(key);
+      kept[key] =
+        children && value && typeof value === "object"
+          ? Object.fromEntries(Object.entries(value as Row).filter(([k]) => children.has(k)))
+          : value;
+    }
+    return kept;
+  });
+}
+
 function parseImportRows(zipData: ZipData): ImportRows {
-  const parse = (csv: string | null) => (csv ? parseCsv(csv) : []);
+  const parse = (csv: string | null, columns: Columns) => (csv ? onlyExportedFields(parseCsv(csv), columns) : []);
   return {
-    sources: parse(zipData.sourcesCsv),
-    transactions: [...zipData.transactionCsvs].map(([fileName, csv]) => [fileName, parseCsv(csv)]),
-    files: parse(zipData.filesCsv),
-    fileConnections: parse(zipData.fileConnectionsCsv),
-    partners: parse(zipData.partnersCsv),
-    categories: parse(zipData.categoriesCsv),
-    noReceiptCategories: parse(zipData.noReceiptCategoriesCsv),
+    sources: parse(zipData.sourcesCsv, sourcesColumns),
+    transactions: [...zipData.transactionCsvs].map(([fileName, csv]) => [fileName, parse(csv, transactionsColumns)]),
+    files: parse(zipData.filesCsv, filesColumns),
+    fileConnections: parse(zipData.fileConnectionsCsv, fileConnectionsColumns),
+    partners: parse(zipData.partnersCsv, partnersColumns),
+    categories: parse(zipData.categoriesCsv, categoriesColumns),
+    noReceiptCategories: parse(zipData.noReceiptCategoriesCsv, noReceiptCategoriesColumns),
   };
+}
+
+/**
+ * Each File points into the importer's own folder: its stored path becomes
+ * `files/<importer>/<path the export gave it under storage/>`, which is where
+ * the import puts that blob, and its download URL is built from that path.
+ * A path that cannot be placed there refuses the import (before the wipe).
+ * Returns the download token per stored path, for the blob's metadata.
+ */
+function placeFilesInImporterFolder(files: Row[], userId: string, bucketName: string): Map<string, string> {
+  const tokens = new Map<string, string>();
+  for (const file of files) {
+    if (file.storagePath === null || file.storagePath === undefined || file.storagePath === "") continue;
+    const target =
+      typeof file.storagePath === "string"
+        ? importStoragePath(userId, exportRelativeStoragePath(file.storagePath))
+        : null;
+    if (!target) throw new Error(INVALID_PATH);
+    const token = tokens.get(target) ?? crypto.randomUUID();
+    tokens.set(target, token);
+    file.storagePath = target;
+    file.downloadUrl = buildDownloadUrl(bucketName, target, token);
+  }
+  return tokens;
 }
 
 /**
@@ -480,6 +551,7 @@ async function importData_(
   userId: string,
   zipData: ZipData,
   rows: ImportRows,
+  downloadTokens: Map<string, string>,
   zipContent: Buffer,
   importRef: FirebaseFirestore.DocumentReference,
   startTime: number,
@@ -563,7 +635,8 @@ async function importData_(
       storage,
       userId,
       zipContent,
-      importRef
+      importRef,
+      downloadTokens
     );
     counts.storageFiles = storageCount;
   }
@@ -618,7 +691,8 @@ async function importStorageFiles(
   storage: ReturnType<typeof getStorage>,
   userId: string,
   zipContent: Buffer,
-  importRef: FirebaseFirestore.DocumentReference
+  importRef: FirebaseFirestore.DocumentReference,
+  downloadTokens: Map<string, string>
 ): Promise<number> {
   const bucket = storage.bucket();
   let imported = 0;
@@ -656,6 +730,10 @@ async function importStorageFiles(
                     metadata: {
                       metadata: {
                         importedAt: new Date().toISOString(),
+                        // The token in the File's download URL (Firebase builds).
+                        ...(downloadTokens.has(storagePath)
+                          ? { firebaseStorageDownloadTokens: downloadTokens.get(storagePath) }
+                          : {}),
                       },
                     },
                   });

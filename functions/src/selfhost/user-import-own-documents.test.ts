@@ -193,6 +193,51 @@ describe("a User's own export imports as before", () => {
     const [blob] = await getStorage().bucket().file(BLOB).download();
     expect(blob.toString()).toBe("%PDF receipt");
   });
+
+  it("a File points at its blob in the importer's folder, same deployment", async () => {
+    await seedAccount();
+
+    await importZip(USER, await exportAccount(USER));
+
+    const file = (await db.doc("files/file-1").get()).data() as Record<string, any>;
+    expect(file.storagePath).toBe(BLOB);
+    expect(file.downloadUrl).toBe(`/__storage/download/${BLOB}`);
+    const [blob] = await getStorage().bucket().file(file.storagePath).download();
+    expect(blob.toString()).toBe("%PDF receipt");
+  });
+
+  it("a File points at its blob in the importer's folder, fresh deployment and another uid", async () => {
+    await seedAccount();
+    const zip = await exportAccount(USER);
+    await __whenShimIdle();
+    await __resetFirestoreShim();
+    __resetTriggerShim();
+    _resetStorageForTests();
+    const NEW_UID = "stefan-elsewhere";
+
+    const done = await importZip(NEW_UID, zip);
+
+    expect(done.status).toBe("completed");
+    const file = (await db.doc("files/file-1").get()).data() as Record<string, any>;
+    expect(file.userId).toBe(NEW_UID);
+    expect(file.storagePath).toBe(`files/${NEW_UID}/1700000000000_receipt.pdf`);
+    expect(file.downloadUrl).toBe(`/__storage/download/files/${NEW_UID}/1700000000000_receipt.pdf`);
+    const [blob] = await getStorage().bucket().file(file.storagePath).download();
+    expect(blob.toString()).toBe("%PDF receipt");
+  });
+
+  it("takes only the fields the export writes", async () => {
+    const done = await importZip(
+      USER,
+      await exportOf({ "files.csv": "id,fileName,storagePath,downloadUrl,thumbnailUrl\nfile-x,x.pdf,files/someone/1_x.pdf,https://elsewhere.test/x,https://elsewhere.test/t\n" })
+    );
+
+    expect(done.status).toBe("completed");
+    const file = (await db.doc("files/file-x").get()).data() as Record<string, any>;
+    expect(file.storagePath).toBe(`files/${USER}/1_x.pdf`);
+    expect(file.downloadUrl).toBe(`/__storage/download/files/${USER}/1_x.pdf`);
+    expect(file).not.toHaveProperty("thumbnailUrl");
+  });
 });
 
 describe("an export the import cannot take is refused before anything is wiped", () => {
@@ -245,6 +290,20 @@ describe("an export the import cannot take is refused before anything is wiped",
     expect(done.error).toMatch(/invalid/i);
     const [stray] = await getStorage().bucket().getFiles({ prefix: `files/${OTHER}` });
     expect(stray).toEqual([]);
+  });
+
+  it.each([
+    ["two dots", "files/someone/../other-user/1_x.pdf"],
+    ["an empty segment", "files/someone//1_x.pdf"],
+    ["a backslash", "files/someone/..\\1_x.pdf"],
+  ])("a File's storage path with %s", async (_label, storagePath) => {
+    await seedAccount();
+    const before = await owners();
+
+    const done = await importZip(USER, await exportOf({ "files.csv": `id,fileName,storagePath\nfile-x,x.pdf,${storagePath}\n` }));
+
+    await expectRefusedAndWhole(done, before);
+    expect(done.error).toMatch(/invalid/i);
   });
 
   it("a storage path inside the account imports", async () => {

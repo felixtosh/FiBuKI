@@ -229,6 +229,14 @@ export function importStoragePath(userId: string, relativePath: string): string 
 }
 
 /**
+ * A File's stored path as the export lays it out under `storage/`: without
+ * the `files/<uid>/` it was stored under (the export's own rule).
+ */
+export function exportRelativeStoragePath(storagePath: string): string {
+  return storagePath.replace(/^files\/[^/]+\//, "");
+}
+
+/**
  * Prepare a document for import (remove computed/system fields)
  */
 export function prepareDocForImport(
