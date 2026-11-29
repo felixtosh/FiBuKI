@@ -197,6 +197,38 @@ export function sanitizeDocId(id: string): string {
 }
 
 /**
+ * Whether an export's `id` column can be a document id as it is: the import
+ * keeps ids (other documents refer to them), so one that would have to be
+ * changed, or that names a path rather than a document, is refused instead.
+ * Firestore's rule: a non-empty string of at most 1500 bytes, no slash, not
+ * "." or "..", not of the reserved form __name__.
+ */
+export function isImportableDocId(id: unknown): id is string {
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    Buffer.byteLength(id, "utf8") <= 1500 &&
+    !id.includes("/") &&
+    id !== "." &&
+    id !== ".." &&
+    !/^__.*__$/.test(id)
+  );
+}
+
+/**
+ * Where an export's storage entry goes in the importer's own folder, or null
+ * when its path could leave that folder: every segment non-empty and neither
+ * "." nor "..", no backslash, no NUL. `relativePath` is the part after
+ * `storage/`, as the export writes it.
+ */
+export function importStoragePath(userId: string, relativePath: string): string | null {
+  if (!relativePath || relativePath.includes("\\") || relativePath.includes("\0")) return null;
+  const segments = relativePath.split("/");
+  if (segments.some((s) => s === "" || s === "." || s === "..")) return null;
+  return `files/${userId}/${relativePath}`;
+}
+
+/**
  * Prepare a document for import (remove computed/system fields)
  */
 export function prepareDocForImport(
