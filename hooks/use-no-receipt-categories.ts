@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, startTransition, useRef } from "react";
-import { collection, query, orderBy, onSnapshot, where, limit, getDocs } from "firebase/firestore";
+import { collection, query, orderBy, onSnapshot, where } from "firebase/firestore";
 import { db } from "@/lib/firebase/config";
 import {
   UserNoReceiptCategory,
@@ -10,18 +10,14 @@ import {
 } from "@/types/no-receipt-category";
 import { Transaction } from "@/types/transaction";
 import {
-  OperationsContext,
-  listUserCategories,
   initializeUserCategories,
   assignCategoryToTransaction,
   removeCategoryFromTransaction,
   assignReceiptLostCategory,
   retriggerUserCategories,
-  hasUserCategories,
-  updateUserCategory,
+  removePartnerFromCategory as removePartnerFromCategoryOp,
   triggerCategoryMatchingForAll,
 } from "@/lib/operations";
-import { CategoryLearnedPattern } from "@/types/no-receipt-category";
 import { useAuth } from "@/components/auth";
 // Category suggestions now come from transaction.categorySuggestions (computed on backend)
 // No client-side matching functions needed
@@ -35,17 +31,10 @@ export function useNoReceiptCategories() {
   const [error, setError] = useState<Error | null>(null);
   const [initializing, setInitializing] = useState(false);
 
-  const ctx: OperationsContext = useMemo(
-    () => ({
-      db,
-      userId: userId ?? "",
-    }),
-    [userId]
-  );
-
   // Realtime listener for user categories
   useEffect(() => {
     if (!userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: with nothing to subscribe to, it clears its state instead
       setCategories([]);
       setLoading(false);
       return;
@@ -94,26 +83,17 @@ export function useNoReceiptCategories() {
       // Mark that we've attempted to avoid repeated queries
       initAttemptedRef.current = true;
 
-      // First check if there's an active import - don't auto-initialize during import
       const checkAndInitialize = async () => {
         try {
-          const activeImportQuery = query(
-            collection(db, "userImports"),
-            where("userId", "==", userId),
-            where("status", "in", ["pending", "validating", "wiping", "importing"]),
-            limit(1)
-          );
-          const activeImportSnap = await getDocs(activeImportQuery);
-
-          if (!activeImportSnap.empty) {
+          // The server seeds (#629), and not while a data import is running:
+          // the import brings its own categories.
+          setInitializing(true);
+          const seeded = await initializeUserCategories();
+          if (seeded.importing) {
             console.log("[Categories] Skipping auto-init - active import in progress");
             initAttemptedRef.current = false; // Allow retry after import completes
             return;
           }
-
-          // No active import, proceed with initialization
-          setInitializing(true);
-          await initializeUserCategories(ctx);
           console.log("[Categories] Auto-initialized user categories");
         } catch (err) {
           console.error("[Categories] Failed to auto-initialize:", err);
@@ -125,7 +105,7 @@ export function useNoReceiptCategories() {
 
       checkAndInitialize();
     }
-  }, [loading, categories.length, ctx, initializing, userId]);
+  }, [loading, categories.length, initializing, userId]);
 
   // Reset init attempted flag when userId changes
   useEffect(() => {
@@ -139,18 +119,11 @@ export function useNoReceiptCategories() {
     async (
       transactionId: string,
       categoryId: string,
-      matchedBy: "manual" | "suggestion" = "manual",
-      confidence?: number
+      matchedBy: "manual" | "suggestion" = "manual"
     ): Promise<void> => {
-      await assignCategoryToTransaction(
-        ctx,
-        transactionId,
-        categoryId,
-        matchedBy,
-        confidence
-      );
+      await assignCategoryToTransaction(transactionId, categoryId, matchedBy);
     },
-    [ctx]
+    []
   );
 
   /**
@@ -158,9 +131,9 @@ export function useNoReceiptCategories() {
    */
   const removeFromTransaction = useCallback(
     async (transactionId: string): Promise<void> => {
-      await removeCategoryFromTransaction(ctx, transactionId);
+      await removeCategoryFromTransaction(transactionId);
     },
-    [ctx]
+    []
   );
 
   /**
@@ -172,9 +145,9 @@ export function useNoReceiptCategories() {
       reason: string,
       description: string
     ): Promise<void> => {
-      await assignReceiptLostCategory(ctx, transactionId, reason, description);
+      await assignReceiptLostCategory(transactionId, reason, description);
     },
-    [ctx]
+    []
   );
 
   /**
@@ -212,20 +185,17 @@ export function useNoReceiptCategories() {
    * Retrigger categories (admin function)
    */
   const retrigger = useCallback(async () => {
-    return retriggerUserCategories(ctx);
-  }, [ctx]);
+    return retriggerUserCategories();
+  }, []);
 
   /**
-   * Update a category's fields (patterns, partners)
+   * Stop a Partner's Transactions from going to a category by themselves
    */
-  const updateCategory = useCallback(
-    async (
-      categoryId: string,
-      updates: Partial<Pick<UserNoReceiptCategory, "learnedPatterns" | "matchedPartnerIds">>
-    ): Promise<void> => {
-      await updateUserCategory(ctx, categoryId, updates);
+  const removePartnerFromCategory = useCallback(
+    async (categoryId: string, partnerId: string): Promise<void> => {
+      await removePartnerFromCategoryOp(categoryId, partnerId);
     },
-    [ctx]
+    []
   );
 
   /**
@@ -247,7 +217,7 @@ export function useNoReceiptCategories() {
     getCategoryByTemplateId,
     getSuggestionsForTransaction,
     retrigger,
-    updateCategory,
+    removePartnerFromCategory,
     matchAllTransactions,
   };
 }

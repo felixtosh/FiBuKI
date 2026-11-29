@@ -415,6 +415,7 @@ export function AutomationHistoryDialog({
   // Fetch search history when dialog opens or after a run completes (for find-file pipeline)
   React.useEffect(() => {
     if (open && pipelineId === "find-file") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
       setHistoryLoading(true);
       fetch(`/api/precision-search/status?transactionId=${transaction.id}`)
         .then((res) => res.json())
@@ -434,6 +435,7 @@ export function AutomationHistoryDialog({
   // Reset selection when dialog opens
   React.useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state each time the dialog opens
       setSelectedStepId(null);
       setExpandedEntryId(null);
     }

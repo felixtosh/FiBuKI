@@ -30,6 +30,7 @@ export function useMfa() {
   // Real-time listener for MFA settings
   useEffect(() => {
     if (!userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: with nothing to subscribe to, it clears its state instead
       setMfaSettings(null);
       setLoading(false);
       return;

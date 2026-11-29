@@ -6,7 +6,6 @@ import {
   getDocs,
   getDoc,
   doc,
-  updateDoc,
   Timestamp,
 } from "firebase/firestore";
 import {
@@ -221,26 +220,6 @@ export async function createFile(
   });
 
   return result.fileId;
-}
-
-/**
- * Update a file's metadata (not extraction data)
- */
-export async function updateFile(
-  ctx: OperationsContext,
-  fileId: string,
-  data: Partial<Pick<TaxFile, "fileName" | "thumbnailUrl">>
-): Promise<void> {
-  const existing = await getFile(ctx, fileId);
-  if (!existing) {
-    throw new Error(`File ${fileId} not found or access denied`);
-  }
-
-  const docRef = doc(ctx.db, FILES_COLLECTION, fileId);
-  await updateDoc(docRef, {
-    ...data,
-    updatedAt: Timestamp.now(),
-  });
 }
 
 /**

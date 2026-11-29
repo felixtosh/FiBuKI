@@ -1539,20 +1539,6 @@
           next();
           break;
 
-        case "sendDebugLog":
-          fetch(appBaseUrl + "/api/browser/log", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              runId: currentRunId,
-              url: window.location.href,
-              type: (cmd.data && cmd.data.type) || "extractor_debug",
-              pageSnapshot: cmd.data && (cmd.data.snapshot || cmd.data.pageSnapshot) || null,
-            }),
-          }).catch(function () {});
-          next();
-          break;
-
         case "clickInvoiceLink":
           // Click an invoice link by index
           var invoiceLinks = getInvoiceLinks();
@@ -1607,22 +1593,6 @@
           } else {
             sendDevLog("warn", "Expandable matching /" + (cmd.pattern || "document|pdf") + "/ not found");
           }
-          next();
-          break;
-
-        case "refreshSnapshot":
-          // Re-collect page data after DOM changes and send debug log
-          var freshData = collectPageData();
-          fetch(appBaseUrl + "/api/browser/log", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              runId: currentRunId,
-              url: window.location.href,
-              type: "refresh_snapshot",
-              pageSnapshot: freshData.snapshot,
-            }),
-          }).catch(function () {});
           next();
           break;
 

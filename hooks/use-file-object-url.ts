@@ -70,6 +70,7 @@ export function useFileObjectUrl(
 
   useEffect(() => {
     if (!downloadUrl) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- with no URL, or one the viewer loads itself, it clears or passes the state through instead of fetching
       setState({ url: null, loading: false, error: null });
       return;
     }

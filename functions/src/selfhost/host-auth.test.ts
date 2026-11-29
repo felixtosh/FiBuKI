@@ -95,16 +95,14 @@ describe("host /__auth wiring (built-in Better Auth)", () => {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({
-        ops: [
-          {
-            type: "set",
-            path: `sources/host-auth-${uid}`,
-            data: { userId: uid, name: "wired bank", type: "bank_account" },
-          },
-        ],
+        // A chat session: domain tables are read-only for the browser
+        // (ADR-0016), and this is a write the token may still make.
+        ops: [{ type: "set", path: `users/${uid}/chatSessions/host-auth`, data: { title: "wired chat" } }],
       }),
     });
     expect(write.status).toBe(200);
+    // The Bank Account the query below reads is the server's to write.
+    await getFirestore().doc(`sources/host-auth-${uid}`).set({ userId: uid, name: "wired bank", type: "bank_account" });
 
     const query = await fetch(`${base}/__data/query`, {
       method: "POST",

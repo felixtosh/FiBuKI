@@ -63,6 +63,12 @@ describe("pdf.js wasm decoders", () => {
     expect(PDF_DOCUMENT_OPTIONS.wasmUrl).toBe(`/pdfjs/${pdfjsPackage.version}/wasm/`);
   });
 
+  // The production CSP has no 'unsafe-eval' (#684). pdf.js would probe for it
+  // with `new Function`, which the browser reports as a CSP violation.
+  it("pdf.js is told not to eval", () => {
+    expect(PDF_DOCUMENT_OPTIONS.isEvalSupported).toBe(false);
+  });
+
   it.each([
     ["page viewer", () => <PdfPageViewer url="blob:https://fibuki.test/scan" />],
     ["thumbnail", () => <PdfThumbnail url="blob:https://fibuki.test/scan" />],

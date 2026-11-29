@@ -109,10 +109,6 @@ const CALLABLE_RATCHET: Record<string, Pinned> = {
   },
   "hooks/use-transaction-matching.ts": { uses: 1, calls: "findTransactionMatchesForFile" },
   "lib/import/ai-matcher.ts": { uses: 1, calls: "matchColumns" },
-  "lib/operations/category-ops.ts": {
-    uses: 4,
-    calls: "assignNoReceiptCategory, matchCategories, learnPartnerCategoryPatterns",
-  },
   "lib/operations/file-ops.ts": { uses: 4, calls: "matchFilesForPartner, retryFileExtraction" },
 };
 
@@ -133,7 +129,6 @@ const ROUTE = /^app\/(?:.*\/)?route\.(?:tsx?|jsx?|mjs|cjs)$/;
  * writes through the Admin SDK and the callables. The list only shrinks.
  */
 const ROUTE_CLIENT_SDK_ALLOWED: Record<string, string> = {
-  "app/api/browser/log/route.ts": "browser debug log, not a domain table",
   "app/api/banking/providers/route.ts":
     "lists the provider registry; lib/banking is shared with the browser and builds client Timestamps there, the route reaches no table",
   "app/api/gmail/attachment/route.ts":

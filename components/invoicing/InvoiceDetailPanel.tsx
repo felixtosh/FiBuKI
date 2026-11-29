@@ -326,6 +326,7 @@ export function InvoiceDetailPanel({
   // Reset when switching invoices.
   useEffect(() => {
     initRef.current = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state when the shown item changes
     setForm(null);
     setMode("view");
     setShowMore(false);
@@ -346,6 +347,7 @@ export function InvoiceDetailPanel({
     if (!invoice) return;
     if (hasAutoSwitchedForDraftRef.current === invoice.id) return;
     if (invoice.status === "draft") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- a draft opens in edit mode, once per invoice, guarded by a ref
       setMode("edit");
     }
     hasAutoSwitchedForDraftRef.current = invoice.id;
@@ -358,6 +360,7 @@ export function InvoiceDetailPanel({
   // -------------------------------------------------------------------
   const [issuedFile, setIssuedFile] = useState<TaxFile | null>(null);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state when the shown item changes
     setIssuedFile(null);
     if (!fileId) {
       return;
@@ -614,7 +617,11 @@ export function InvoiceDetailPanel({
   }, [invoice, form]);
 
   const livePreviewInvoiceRef = useRef<Invoice | null>(null);
-  livePreviewInvoiceRef.current = livePreviewInvoice;
+  // Updated on commit, before the render effect below schedules its timer;
+  // only that timer reads it.
+  useEffect(() => {
+    livePreviewInvoiceRef.current = livePreviewInvoice;
+  });
 
   const previewSignature = useMemo(() => {
     if (!livePreviewInvoice) return null;
@@ -640,6 +647,7 @@ export function InvoiceDetailPanel({
 
     let cancelled = false;
     if (renderTimerRef.current) clearTimeout(renderTimerRef.current);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shows the rendering state while the debounced preview renders
     setDraftRendering(true);
 
     renderTimerRef.current = setTimeout(async () => {
@@ -707,6 +715,7 @@ export function InvoiceDetailPanel({
       URL.revokeObjectURL(previousBlobUrlRef.current);
       previousBlobUrlRef.current = null;
     }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- drops the live preview blob on leaving edit mode
     setDraftBlobUrl(null);
   }, [wantsLivePreview]);
 

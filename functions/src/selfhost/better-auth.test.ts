@@ -278,16 +278,16 @@ describe("Better Auth server acceptance — server core + auth-shim over the rea
         method: "POST",
         headers: { authorization: `Bearer ${tokenA}`, "content-type": "application/json" },
         body: JSON.stringify({
-          ops: [
-            {
-              type: "set",
-              path: `sources/w1-acceptance-${a.uid}`,
-              data: { userId: a.uid, name: "A's bank", type: "bank_account" },
-            },
-          ],
+          // A chat session: domain tables are read-only for the browser
+          // (ADR-0016), and this is a write the token may still make.
+          ops: [{ type: "set", path: `users/${a.uid}/chatSessions/w1-acceptance`, data: { title: "A's chat" } }],
         }),
       });
       expect(write.status).toBe(200);
+      // The Bank Account the queries below read is the server's to write.
+      await getFirestore()
+        .doc(`sources/w1-acceptance-${a.uid}`)
+        .set({ userId: a.uid, name: "A's bank", type: "bank_account" });
 
       // Owner-read collections are auto-scoped to the caller's uid by the
       // data plane — B must not see A's row, however B phrases the query.

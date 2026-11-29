@@ -134,10 +134,11 @@ export function ConnectTransactionOverlay({
   ]);
 
   // Memoize excludeTransactionIds to prevent unnecessary re-renders
+  const connectedTransactionIdsKey = connectedTransactionIds.join(",");
   const memoizedExcludeIds = useMemo(
     () => connectedTransactionIds,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [connectedTransactionIds.join(",")]
+    [connectedTransactionIdsKey]
   );
 
   // Server-side transaction matching
@@ -278,7 +279,7 @@ export function ConnectTransactionOverlay({
       return next;
     });
   }, []);
-  const fileDateMs = extractedDateValue?.getTime() ?? null;
+  const fileDateMs = extractedDateMs ?? null;
   const filePartnerId = file?.partnerId ?? null;
 
   // Applied on top of the search result above, client-side over the

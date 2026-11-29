@@ -282,6 +282,7 @@ function FileDetailPanelInner({
 
     if (highConfidenceSuggestion) {
       autoAppliedRef.current.add(file.id);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- auto-applies a high-confidence Partner once per File, guarded by a ref
       handleAssignPartner(
         highConfidenceSuggestion.partnerId,
         highConfidenceSuggestion.partnerType,
