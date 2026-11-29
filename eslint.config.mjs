@@ -3,16 +3,17 @@ import nextConfig from "eslint-config-next";
 export default [
   ...nextConfig,
   {
-    // #822: eslint-plugin-react-hooks 7.1 reports every compiler finding, not
-    // just the first per component: 99 existing sites. Warn until they are fixed.
+    // #822 lowered these to warn for the 99 sites eslint-plugin-react-hooks 7.1
+    // found; #846 fixed them or disabled each on its line with a reason. Errors
+    // again: a new site needs a fix or its own reasoned disable.
     rules: {
-      "react-hooks/set-state-in-effect": "warn",
-      "react-hooks/set-state-in-render": "warn",
-      "react-hooks/refs": "warn",
-      "react-hooks/purity": "warn",
-      "react-hooks/immutability": "warn",
-      "react-hooks/preserve-manual-memoization": "warn",
-      "react-hooks/use-memo": "warn",
+      "react-hooks/set-state-in-effect": "error",
+      "react-hooks/set-state-in-render": "error",
+      "react-hooks/refs": "error",
+      "react-hooks/purity": "error",
+      "react-hooks/immutability": "error",
+      "react-hooks/preserve-manual-memoization": "error",
+      "react-hooks/use-memo": "error",
     },
   },
   {
