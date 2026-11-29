@@ -301,6 +301,11 @@ export interface AssignNoReceiptCategoryParams {
   transactionId: string;
   categoryId: string;
   matchedBy: NoReceiptCategoryMatchedBy;
+  /**
+   * Server-side callers only. Left out, it is read from the row: an accepted
+   * suggestion's stored confidence, an automatic category's on its confirmation,
+   * 100 for a new pick. A callable never passes one from its request (#838).
+   */
   confidence?: number | null;
   /** Who assigned it, for the activity log (#752). Defaults from `matchedBy`; MCP and the agent pass `ai`. */
   actor?: ActivityActor;
@@ -332,6 +337,27 @@ async function categoryLeft(
   if (!isDocId(categoryId)) return null;
   const snap = await t.get(db.collection(CATEGORIES).doc(categoryId));
   return snap.exists && snap.data()?.userId === userId ? snap.ref : null;
+}
+
+/**
+ * The confidence an assign stores when its caller gives none (every callable):
+ * what the row itself says. An accepted suggestion keeps the suggestion's
+ * confidence; confirming the category the row already has keeps the one it
+ * had; anything else is null, which a pick stores as 100.
+ */
+function confidenceFromRow(
+  row: Data,
+  categoryId: string,
+  matchedBy: NoReceiptCategoryMatchedBy,
+  alreadyThisCategory: boolean
+): number | null {
+  if (matchedBy === "suggestion") {
+    const suggestions = Array.isArray(row.categorySuggestions) ? (row.categorySuggestions as Array<Data>) : [];
+    const suggested = suggestions.find((s) => s?.categoryId === categoryId)?.confidence;
+    return typeof suggested === "number" ? suggested : null;
+  }
+  if (alreadyThisCategory && typeof row.noReceiptCategoryConfidence === "number") return row.noReceiptCategoryConfidence;
+  return null;
 }
 
 /**
@@ -384,20 +410,21 @@ export async function assignNoReceiptCategoryToTransaction(
     // Transaction in the category.
     const alreadyThisCategory = txData.noReceiptCategoryId === categoryId;
     const left = alreadyThisCategory ? null : await categoryLeft(db, userId, t, txData.noReceiptCategoryId);
+    const shown = confidence !== undefined ? confidence : confidenceFromRow(txData, categoryId, matchedBy, alreadyThisCategory);
 
     const now = Timestamp.now();
     t.update(txRef, {
       noReceiptCategoryId: categoryId,
       noReceiptCategoryTemplateId: categoryData.templateId ?? null,
       noReceiptCategoryMatchedBy: matchedBy,
-      noReceiptCategoryConfidence: confidence ?? (matchedBy === "manual" ? 100 : null),
+      noReceiptCategoryConfidence: shown ?? (matchedBy === "manual" ? 100 : null),
       isComplete: true,
       updatedAt: now,
       ...logActivity(activityEntry({
         type: "category_assigned",
         actor: actor ?? (matchedBy === "auto" ? "auto" : matchedBy === "suggestion" ? "suggestion" : "manual"),
         categoryName: (categoryData.name as string | undefined) ?? categoryId,
-        confidence: confidence ?? null,
+        confidence: shown ?? null,
         summary: `Category "${categoryData.name ?? categoryId}" assigned`,
       }, now)),
     });
@@ -632,6 +659,78 @@ export async function removeNoReceiptCategoryFromTransaction(
   }
   if (lessons && ownLessons) teachCategoryLessons(db, userId, lessons);
   return said;
+}
+
+// ============ Many rows at once ============
+
+export interface SetCategoryForTransactionsResult {
+  success: number;
+  failed: number;
+  errors: Array<{ id: string; error: string }>;
+}
+
+/**
+ * Assign one category to many Transactions, or remove each one's (`categoryId`
+ * null): the screens' bulk callable (`manual`) and the assistant's bulk tool
+ * (`ai`, MCP and the chat agent through runTool). The actor is the caller's
+ * surface, never the request's (#838). Each row goes through the single assign
+ * or remove, so it counts as one does, and a row that fails says why.
+ *
+ * What the rows teach is collected and taught once after all of them are
+ * written: one learning run per Partner and category, not one per row.
+ */
+export async function setNoReceiptCategoryForTransactions(
+  db: Db,
+  userId: string,
+  request: { ids: unknown; categoryId: unknown },
+  actor: "manual" | "ai"
+): Promise<SetCategoryForTransactionsResult> {
+  const { categoryId } = request;
+  if (!Array.isArray(request.ids) || request.ids.length === 0) {
+    throw new HttpsError("invalid-argument", "Transaction IDs array is required");
+  }
+  if (request.ids.length > 1000) {
+    throw new HttpsError("invalid-argument", "Cannot update more than 1000 transactions at once");
+  }
+  if (categoryId !== null && !isDocId(categoryId)) {
+    throw new HttpsError("invalid-argument", "categoryId must be a category id, or null to remove");
+  }
+  if (categoryId !== null) {
+    // Every row gets the same category: checked once, and not usable answers like not found.
+    const category = await db.collection(CATEGORIES).doc(categoryId).get();
+    if (!category.exists || category.data()?.userId !== userId) {
+      throw new HttpsError("not-found", "No-receipt category not found");
+    }
+  }
+  // A row named twice is one row.
+  const ids = [...new Set(request.ids as unknown[])];
+
+  const lessons = newCategoryLessons();
+  const result: SetCategoryForTransactionsResult = { success: 0, failed: 0, errors: [] };
+  for (const id of ids) {
+    try {
+      if (!isDocId(id)) throw new Error("Not found");
+      if (categoryId === null) {
+        await removeNoReceiptCategoryFromTransaction(db, userId, id, actor, { lessons });
+      } else {
+        await assignNoReceiptCategoryToTransaction(
+          db,
+          userId,
+          { transactionId: id, categoryId, matchedBy: "manual", actor },
+          { lessons }
+        );
+      }
+      result.success++;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // A row that is not the caller's reads like one that does not exist.
+      const notTheirs = message.includes("not found or access denied");
+      result.failed++;
+      result.errors.push({ id: String(id), error: notTheirs ? "Not found" : message });
+    }
+  }
+  teachCategoryLessons(db, userId, lessons);
+  return result;
 }
 
 // ============ Automatic matching ============

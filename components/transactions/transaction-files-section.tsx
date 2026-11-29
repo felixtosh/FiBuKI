@@ -683,12 +683,13 @@ export function TransactionFilesSection({
     }
   };
 
-  const handleSelectSuggestion = async (categoryId: string, confidence: number) => {
+  // The server reads the suggestion's confidence from the row (#838).
+  const handleSelectSuggestion = async (categoryId: string) => {
     const category = getCategoryById(categoryId);
     if (category?.templateId === "receipt-lost") {
       setIsReceiptLostDialogOpen(true);
     } else {
-      await assignToTransaction(transaction.id, categoryId, "suggestion", confidence);
+      await assignToTransaction(transaction.id, categoryId, "suggestion");
     }
   };
 
@@ -712,12 +713,8 @@ export function TransactionFilesSection({
   const handleConfirmCategory = async (categoryId: string) => {
     setConfirmingCategory(true);
     try {
-      await assignToTransaction(
-        transaction.id,
-        categoryId,
-        "manual",
-        transaction.noReceiptCategoryConfidence ?? undefined
-      );
+      // Confirming keeps the automatic one's confidence; the server reads it from the row.
+      await assignToTransaction(transaction.id, categoryId, "manual");
     } finally {
       setConfirmingCategory(false);
     }
@@ -1212,7 +1209,7 @@ export function TransactionFilesSection({
                   <button
                     key={suggestion.categoryId}
                     type="button"
-                    onClick={() => handleSelectSuggestion(suggestion.categoryId, suggestion.confidence)}
+                    onClick={() => handleSelectSuggestion(suggestion.categoryId)}
                     className="inline-flex items-center h-7 px-3 gap-2 rounded-md border text-sm bg-info border-info-border text-info-foreground cursor-pointer hover:bg-info/80 transition-colors"
                   >
                     <Sparkles className="h-3.5 w-3.5 flex-shrink-0" />

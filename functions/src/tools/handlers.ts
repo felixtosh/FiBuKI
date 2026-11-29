@@ -93,6 +93,7 @@ import { toDateSafe } from "../utils/toDateSafe";
 import {
   assignNoReceiptCategoryToTransaction,
   removeNoReceiptCategoryFromTransaction,
+  setNoReceiptCategoryForTransactions,
 } from "../noReceiptCategories/categories";
 import { TOOL_DEFINITIONS, TOOL_NAMES } from "./definitions";
 import type { ToolName } from "./definitions";
@@ -400,6 +401,10 @@ export async function handleTool(
       return assignNoReceiptCategory(userId, args);
     case "remove_no_receipt_category":
       return removeNoReceiptCategory(userId, args.transactionId as string);
+    case "set_no_receipt_category_for_transactions":
+      // MCP and the chat agent alike are the assistant (#838): the actor is
+      // which surface this is, never an argument.
+      return setNoReceiptCategoryForTransactions(db, userId, { ids: args.transactionIds, categoryId: args.categoryId }, "ai");
 
     // UVA (read-only)
     case "get_uva_report":
