@@ -445,10 +445,21 @@ function serverKeptFields(data: Doc | undefined): Doc {
 }
 
 /**
+ * Whether a stored identity document holds any identity field. Every save
+ * writes at least the country, tax number and own emails, so only the import's
+ * wipe (`deleteIdentity`) leaves a document that holds none: the identity
+ * trigger takes that for "no identity yet", not for "the User removed it all".
+ */
+export function holdsIdentity(data: Doc | undefined): boolean {
+  return Object.keys(data ?? {}).some((key) => FORM_KEYS.has(key));
+}
+
+/**
  * The account import's wipe: take the identity out of the document. What the
  * server keeps beside it (the FinanzOnline status) stays where it is, so a job
  * stopped between the wipe and the restore loses none of it (#840); a document
- * holding nothing else is deleted.
+ * holding nothing else is deleted. The document left behind holds no identity
+ * field (`holdsIdentity`), so the identity trigger does not act on the wipe.
  */
 export async function deleteIdentity(db: Db, userId: string): Promise<void> {
   const ref = db.doc(identityDocPath(userId));

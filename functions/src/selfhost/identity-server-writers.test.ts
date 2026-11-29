@@ -21,7 +21,7 @@ import { getStorage, _resetStorageForTests } from "./storage-shim";
 import "../matching/onUserDataUpdate";
 import "../user-import/processUserImportQueue";
 import { saveIdentityCallable } from "../identity/saveIdentityCallable";
-import { deleteIdentity, linkIdentityPartners } from "../identity/identity";
+import { deleteIdentity, identityFormFromExport, linkIdentityPartners, restoreIdentity } from "../identity/identity";
 
 const db = getFirestore();
 /** The shim, as the module takes it. */
@@ -263,6 +263,69 @@ describe("an account import keeps what the server keeps in the identity document
     expect(after.finanzonline).toEqual(FINANZONLINE);
     expect(after.personalEntity).toBeUndefined();
     expect(after.taxNumber).toBeUndefined();
+  });
+
+  it("a round trip of the account's own export keeps its identity Partners and their ids", async () => {
+    await db.collection("partners").doc("p-me").set({ userId: USER, name: "Max Muster", isActive: true, identitySourceField: "personalEntity" });
+    await db.collection("partners").doc("p-co").set({ userId: USER, name: "Muster GmbH", isActive: true, identitySourceField: `company:${COMPANY.id}` });
+    const account = {
+      ...STORED,
+      personalEntity: { ...PERSON, partnerId: "p-me" },
+      companies: [{ ...COMPANY, partnerId: "p-co" }],
+      finanzonline: FINANZONLINE,
+      createdAt: CREATED,
+      updatedAt: CREATED,
+    };
+    await identityRef().set(account);
+    await drainTriggers();
+    const sweepsBefore = (await db.collection(`users/${USER}/directionSweeps`).get()).size;
+
+    // The export copies the whole document and every Partner.
+    const done = await startImport({
+      "userData.json": account,
+      "partners.csv": "id,name,isActive\np-me,Max Muster,true\np-co,Muster GmbH,true\n",
+    });
+    expect(done.status).toBe("completed");
+
+    const after = (await identity())!;
+    expect(after.personalEntity.partnerId).toBe("p-me");
+    expect(after.companies[0].partnerId).toBe("p-co");
+    expect((await db.collection("partners").doc("p-co").get()).exists).toBe(true);
+    expect((await db.collection("partners").doc("p-me").get()).exists).toBe(true);
+    // One direction sweep, the restore's: none ran against the wiped, empty identity.
+    expect((await db.collection(`users/${USER}/directionSweeps`).get()).size - sweepsBefore).toBe(1);
+  });
+
+  it("a save that removes the last company still deletes that company's identity Partner", async () => {
+    await identityRef().set({ finanzonline: FINANZONLINE });
+    await save({ personalEntity: PERSON, companies: [COMPANY] });
+    await drainTriggers();
+    const companyPartner = (await identity())!.companies[0].partnerId as string;
+    expect((await db.collection("partners").doc(companyPartner).get()).exists).toBe(true);
+
+    await save({ companies: [] });
+    await drainTriggers();
+
+    expect((await db.collection("partners").doc(companyPartner).get()).exists).toBe(false);
+  });
+
+  it("the restore merges around what was written between the wipe and it", async () => {
+    await identityRef().set({ ...STORED, finanzonline: FINANZONLINE, createdAt: CREATED, updatedAt: CREATED });
+    await deleteIdentity(adminDb, USER);
+
+    // During the job: a FinanzOnline credentials write and a settings save.
+    const newer = { ...FINANZONLINE, connectionStatus: "invalid" };
+    await identityRef().set({ finanzonline: newer }, { merge: true });
+    await save({ taxNumber: "222222222", ownEmails: ["mid@example.com"] });
+
+    await restoreIdentity(adminDb, USER, identityFormFromExport({ ...RESTORED, finanzonline: FINANZONLINE }));
+
+    const after = (await identity())!;
+    expect(after.finanzonline).toEqual(newer);
+    // The export's identity replaces each field it carries; one it does not carry keeps the save's value.
+    expect(after.taxNumber).toBe("999999999");
+    expect(after.personalEntity.name).toBe("Max Muster");
+    expect(after.ownEmails).toEqual(["mid@example.com"]);
   });
 
   it("the wipe deletes a document that holds nothing the server keeps", async () => {
