@@ -11,7 +11,7 @@ import { Readable } from "stream";
 
 import { UserImport, ExportManifest } from "../types/user-export";
 import { parseCsv, prepareDocForImport } from "./csvParsers";
-import { deleteIdentity, restoreIdentity } from "../identity/identity";
+import { deleteIdentity, identityFormFromExport, restoreIdentity, IdentityForm } from "../identity/identity";
 
 const BATCH_SIZE = 500;
 const PROCESSING_TIMEOUT_MS = 4 * 60 * 1000; // 4 minutes
@@ -57,10 +57,6 @@ async function processImport(
 
   console.log(`[processUserImport] Starting import ${importId} for user ${userId}`);
 
-  // What the wipe took out of the identity document and the restore has not
-  // put back yet (#734).
-  let keptIdentityFields: Record<string, unknown> = {};
-
   try {
     // Download ZIP file
     const bucket = storage.bucket();
@@ -74,6 +70,11 @@ async function processImport(
       throw new Error("Invalid export: missing manifest");
     }
 
+    // The export's identity, read as a save would read it, before anything is
+    // wiped: one a save would refuse fails the import while the account is
+    // still whole (#840).
+    const identityForm = identityFormFromExport(zipData.userData);
+
     // Update progress: wiping
     await importRef.update({
       status: "wiping",
@@ -81,9 +82,9 @@ async function processImport(
     });
 
     // Wipe existing user data. What the server keeps in the identity document
-    // (the FinanzOnline status) is no part of an export's identity, so it is
-    // carried over the wipe and put back with the restore (#734).
-    keptIdentityFields = await wipeUserData(db, userId, importRef, startTime);
+    // (the FinanzOnline status) is no part of an export's identity: the wipe
+    // leaves it in place and the restore merges around it (#734, #840).
+    await wipeUserData(db, userId, importRef, startTime);
 
     // Check timeout
     if (Date.now() - startTime > PROCESSING_TIMEOUT_MS) {
@@ -105,7 +106,7 @@ async function processImport(
       zipContent,
       importRef,
       startTime,
-      keptIdentityFields
+      identityForm
     );
 
     // Mark as completed
@@ -140,15 +141,6 @@ async function processImport(
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Unknown error";
     console.error(`[processUserImport] Failed import ${importId}:`, errorMessage);
-
-    // An import that fails after the wipe leaves no identity, but what the
-    // server kept in that document (the FinanzOnline status) was never the
-    // import's to drop: put it back (#734).
-    try {
-      await restoreIdentity(db, userId, null, keptIdentityFields);
-    } catch (restoreError) {
-      console.error(`[processUserImport] Could not put back the kept identity fields:`, restoreError);
-    }
 
     await importRef.update({
       status: "failed",
@@ -263,7 +255,7 @@ async function wipeUserData(
   userId: string,
   importRef: FirebaseFirestore.DocumentReference,
   startTime: number
-): Promise<Record<string, unknown>> {
+): Promise<void> {
   const collections = [
     "fileConnections",
     "files",
@@ -294,9 +286,8 @@ async function wipeUserData(
   // Delete notifications (optional, clean slate)
   await deleteSubcollection(db, `users/${userId}/notifications`);
 
-  // Last, so nothing in the wipe can fail between taking the kept fields out
-  // and handing them to the caller, who puts them back (#734).
-  return deleteIdentity(db, userId);
+  // The identity goes; what the server keeps beside it stays (#840).
+  await deleteIdentity(db, userId);
 }
 
 /**
@@ -359,7 +350,7 @@ async function importData_(
   zipContent: Buffer,
   importRef: FirebaseFirestore.DocumentReference,
   startTime: number,
-  keptIdentityFields: Record<string, unknown>
+  identityForm: IdentityForm | null
 ): Promise<Record<string, number>> {
   const counts: Record<string, number> = {
     sources: 0,
@@ -431,13 +422,14 @@ async function importData_(
     );
   }
 
-  // Import user data. The identity module writes it (#734): the export's
-  // document on top of what the server kept there, so an account's FinanzOnline
-  // status survives an import that carries none.
-  if (zipData.userData) {
+  // Import user data. The identity module writes it like a save (#734, #840):
+  // normalised, merged beside what the server keeps (the FinanzOnline status,
+  // the deployment's and never the export's), and without a Partner that is not
+  // the User's own. After the Partners, so the ones the export brings are in.
+  if (identityForm) {
     await importRef.update({ "progress.currentEntity": "Importing user settings..." });
   }
-  await restoreIdentity(db, userId, zipData.userData, keptIdentityFields);
+  await restoreIdentity(db, userId, identityForm);
 
   // Import storage files if included
   if (zipData.manifest?.includesStorageFiles) {

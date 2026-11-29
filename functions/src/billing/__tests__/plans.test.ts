@@ -22,6 +22,18 @@ describe("the plan table", () => {
     expect(config.mapLegacyPlan).toBe(plans.mapLegacyPlan);
   });
 
+  it("carries the one hasFeature into the billing config (#843)", () => {
+    expect(config.hasFeature).toBe(plans.hasFeature);
+  });
+
+  it("hasFeature reads the plan it is given, grandfathering and the BMD addon included", () => {
+    expect(plans.hasFeature("free", "aiExtraction")).toBe(false);
+    expect(plans.hasFeature("pro", "aiExtraction")).toBe(true);
+    expect(plans.hasFeature("free", "bmdExport", null, { bmdExport: { active: true } })).toBe(true);
+    const later = new Date(Date.now() + 86_400_000);
+    expect(plans.hasFeature("starter", "aiExtraction", later)).toBe(plans.PLANS.smart.planFeatures.aiExtraction);
+  });
+
   it("maps the legacy plans to their successors", () => {
     expect(plans.mapLegacyPlan("starter")).toBe("data");
     expect(plans.mapLegacyPlan("business")).toBe("smart");
