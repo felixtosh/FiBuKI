@@ -4,8 +4,12 @@
  * quota, which only ever counted the Transactions imported in the month it
  * tracks, and never a finAPI sync's.
  *
- * The `deleteTransactionsBySource` callable runs in-process as the User
- * against the self-host in-memory database.
+ * Deleting the Bank Account itself and deleting one Import leave the same
+ * state behind (#825).
+ *
+ * The `deleteTransactionsBySource`, `deleteSource` and `deleteImportRecord`
+ * callables run in-process as the User against the self-host in-memory
+ * database.
  */
 
 process.env.FIBUKI_STORAGE = "memory";
@@ -17,6 +21,9 @@ import { __resetTriggerShim } from "./trigger-shim";
 // REAL application code, unmodified:
 import { deleteTransactionsBySourceCallable } from "../transactions/deleteTransactionsBySource";
 import { syncFinapiTransactions } from "../finapi/syncCallable";
+import { deleteSourceCallable } from "../sources/deleteSource";
+import { deleteImportRecordCallable } from "../imports/deleteImportRecord";
+import { handleTool } from "../tools/handlers";
 
 const db = getFirestore();
 const ME = "counts-me";
@@ -235,4 +242,154 @@ describe("a Bank Account with more Transactions than one batch deletes", () => {
     expect(await categoryCount("bank-fees")).toBe(40);
     expect(await quota()).toEqual({ count: 140, month: COUNTED_MONTH });
   }, 120_000);
+});
+
+/** Close everything through 2024, so a Transaction dated in 2024 is in the Closed stretch. */
+async function closeThrough2024() {
+  await handleTool(ME, "set_fiscal_years", { trackedFrom: "2023-01", closedThrough: "2024-12" });
+}
+
+const stored = async (id: string) => (await db.collection("transactions").doc(id).get()).exists;
+
+describe("deleting the Bank Account itself (#825)", () => {
+  const deleteBankAccount = (sourceId = "s-1") =>
+    deleteSourceCallable.run({ data: { sourceId }, auth: AUTH } as never) as Promise<{ deletedTransactions: number }>;
+
+  it("each No-document Category's count equals the Transactions still holding it", async () => {
+    await seedCategory("bank-fees", 3);
+    await seedCategory("private", 1);
+    await seedTx("t-fee-1", { noReceiptCategoryId: "bank-fees" });
+    await seedTx("t-fee-2", { noReceiptCategoryId: "bank-fees" });
+    await seedTx("t-private", { noReceiptCategoryId: "private" });
+    await seedTx("t-plain");
+    await seedTx("t-fee-kept", { sourceId: "s-2", noReceiptCategoryId: "bank-fees" });
+
+    const res = await deleteBankAccount();
+
+    expect(res.deletedTransactions).toBe(4);
+    expect((await db.collection("sources").doc("s-1").get()).exists).toBe(false);
+    expect(await categoryCount("bank-fees")).toBe(1);
+    expect(await categoryCount("bank-fees")).toBe(await holding("bank-fees"));
+    expect(await categoryCount("private")).toBe(0);
+    expect(await categoryCount("private")).toBe(await holding("private"));
+  });
+
+  it("lowers the quota only by the Transactions a counting writer stored in the month it tracks", async () => {
+    await seedQuota(10);
+    await seedTx("t-new-1");
+    await seedTx("t-new-2");
+    await seedTx("t-old", { createdAt: IMPORTED_EARLIER });
+    await seedTx("t-over", { quotaExceeded: true });
+    await seedTx("t-sync-1", { importJobId: "sync_s-1_1762940000000" });
+    await seedTx("t-sync-2", { importJobId: "finapi_sync_s-1_1762940000000" });
+
+    const res = await deleteBankAccount();
+
+    expect(res.deletedTransactions).toBe(6);
+    expect(await quota()).toEqual({ count: 8, month: COUNTED_MONTH });
+  });
+
+  it("removes the Transactions' edit history and receipt searches, after the Bank Account", async () => {
+    await seedTx("t-1");
+    await db.collection("transactions").doc("t-1").collection("history").doc("h-1").set({ userId: ME });
+    await db.collection("transactions").doc("t-1").collection("searches").doc("q-1").set({ userId: ME });
+
+    await deleteBankAccount();
+
+    expect((await db.collection("sources").doc("s-1").get()).exists).toBe(false);
+    expect((await db.collection("transactions").doc("t-1").collection("history").get()).size).toBe(0);
+    expect((await db.collection("transactions").doc("t-1").collection("searches").get()).size).toBe(0);
+  });
+
+  it("is refused whole in the Closed stretch: no row, count or Import goes", async () => {
+    await closeThrough2024();
+    await seedCategory("bank-fees", 2);
+    await seedQuota(10);
+    await db.collection("imports").doc("imp-1").set({ userId: ME, sourceId: "s-1", status: "completed" });
+    await seedTx("t-closed", { date: at("2024-06-10T00:00:00Z"), noReceiptCategoryId: "bank-fees" });
+    await seedTx("t-open", { noReceiptCategoryId: "bank-fees" });
+
+    await expect(deleteBankAccount()).rejects.toMatchObject({ message: expect.stringMatching(/Closed/) });
+
+    expect(await stored("t-closed")).toBe(true);
+    expect(await stored("t-open")).toBe(true);
+    expect((await db.collection("sources").doc("s-1").get()).exists).toBe(true);
+    expect((await db.collection("imports").doc("imp-1").get()).exists).toBe(true);
+    expect(await categoryCount("bank-fees")).toBe(2);
+    expect(await quota()).toEqual({ count: 10, month: COUNTED_MONTH });
+  });
+});
+
+describe("deleting an Import (#825)", () => {
+  const IMPORT = "import_1762940000000_ab12cd3";
+  const deleteImport = (importId = IMPORT) =>
+    deleteImportRecordCallable.run({ data: { importId }, auth: AUTH } as never) as Promise<{ deletedTransactions: number }>;
+
+  beforeEach(async () => {
+    await db.collection("imports").doc(IMPORT).set({ userId: ME, sourceId: "s-1", status: "completed" });
+  });
+
+  it("each No-document Category's count equals the Transactions still holding it", async () => {
+    await seedCategory("bank-fees", 3);
+    await seedCategory("private", 1);
+    await seedTx("t-fee-1", { importJobId: IMPORT, noReceiptCategoryId: "bank-fees" });
+    await seedTx("t-fee-2", { importJobId: IMPORT, noReceiptCategoryId: "bank-fees" });
+    await seedTx("t-private", { importJobId: IMPORT, noReceiptCategoryId: "private" });
+    // Same Bank Account, another Import: stays, and stays counted.
+    await seedTx("t-fee-kept", { importJobId: "import_1_other", noReceiptCategoryId: "bank-fees" });
+
+    const res = await deleteImport();
+
+    expect(res.deletedTransactions).toBe(3);
+    expect(await stored("t-fee-kept")).toBe(true);
+    expect((await db.collection("imports").doc(IMPORT).get()).exists).toBe(false);
+    expect(await categoryCount("bank-fees")).toBe(1);
+    expect(await categoryCount("bank-fees")).toBe(await holding("bank-fees"));
+    expect(await categoryCount("private")).toBe(0);
+    expect(await categoryCount("private")).toBe(await holding("private"));
+  });
+
+  it("lowers the quota only by the Transactions a counting writer stored in the month it tracks", async () => {
+    await seedQuota(10);
+    await seedTx("t-new-1", { importJobId: IMPORT });
+    await seedTx("t-new-2", { importJobId: IMPORT });
+    await seedTx("t-old", { importJobId: IMPORT, createdAt: IMPORTED_EARLIER });
+    await seedTx("t-over", { importJobId: IMPORT, quotaExceeded: true });
+    // Another Import's row of this month: not deleted, so not given back.
+    await seedTx("t-kept", { importJobId: "import_1_other" });
+
+    const res = await deleteImport();
+
+    expect(res.deletedTransactions).toBe(4);
+    expect(await quota()).toEqual({ count: 8, month: COUNTED_MONTH });
+  });
+
+  it("a finAPI sync's Import gives nothing back: its rows were never counted", async () => {
+    const SYNC = "sync_s-1_1762940000000";
+    await db.collection("imports").doc(SYNC).set({ userId: ME, sourceId: "s-1", status: "completed" });
+    await seedQuota(10);
+    await seedTx("t-sync-1", { importJobId: SYNC });
+    await seedTx("t-sync-2", { importJobId: SYNC });
+
+    const res = await deleteImport(SYNC);
+
+    expect(res.deletedTransactions).toBe(2);
+    expect(await quota()).toEqual({ count: 10, month: COUNTED_MONTH });
+  });
+
+  it("is refused whole in the Closed stretch: no row, count or Import goes", async () => {
+    await closeThrough2024();
+    await seedCategory("bank-fees", 2);
+    await seedQuota(10);
+    await seedTx("t-closed", { importJobId: IMPORT, date: at("2024-06-10T00:00:00Z"), noReceiptCategoryId: "bank-fees" });
+    await seedTx("t-open", { importJobId: IMPORT, noReceiptCategoryId: "bank-fees" });
+
+    await expect(deleteImport()).rejects.toMatchObject({ message: expect.stringMatching(/Closed/) });
+
+    expect(await stored("t-closed")).toBe(true);
+    expect(await stored("t-open")).toBe(true);
+    expect((await db.collection("imports").doc(IMPORT).get()).exists).toBe(true);
+    expect(await categoryCount("bank-fees")).toBe(2);
+    expect(await quota()).toEqual({ count: 10, month: COUNTED_MONTH });
+  });
 });
