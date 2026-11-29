@@ -22,9 +22,6 @@ interface BulkUpdateTransactionsRequest {
     /** Required with a partnerId: which collection the id names. */
     partnerType?: "global" | "user" | null;
     partnerMatchedBy?: "auto" | "manual" | "ai" | "suggestion" | null;
-    noReceiptCategoryId?: string | null;
-    noReceiptCategoryTemplateId?: string | null;
-    noReceiptCategoryMatchedBy?: "manual" | "suggestion" | "auto" | null;
   };
 }
 
@@ -41,13 +38,16 @@ function isDocId(id: unknown): id is string {
 }
 
 /**
- * The Partner and the no-receipt category a request points the rows at must
- * be ones the caller may use: their own, or a Global Partner. Every user
- * shares one database, so without this a row could name another user's
- * record, and everything that later resolves it (names in the UI, matching,
- * the UVA run's category lookup) would read that user's data. Checked once
- * for the whole request, since every row gets the same values; not usable
- * answers like not found.
+ * The Partner a request points the rows at must be one the caller may use:
+ * their own, or a Global Partner. Every user shares one database, so without
+ * this a row could name another user's record, and everything that later
+ * resolves it (names in the UI, matching) would read that user's data.
+ * Checked once for the whole request, since every row gets the same values;
+ * not usable answers like not found.
+ *
+ * A No-document Category is not written here (#630): the chat agent's bulk
+ * edit sends it to `setNoReceiptCategoryForTransactions`, which counts and
+ * teaches like a single assign.
  */
 async function assertUsableReferences(
   db: FirebaseFirestore.Firestore,
@@ -77,17 +77,6 @@ async function assertUsableReferences(
       if (!usable) {
         throw new HttpsError("not-found", "Partner not found");
       }
-    }
-  }
-
-  const { noReceiptCategoryId } = data;
-  if (noReceiptCategoryId !== undefined && noReceiptCategoryId !== null) {
-    if (!isDocId(noReceiptCategoryId)) {
-      throw new HttpsError("invalid-argument", "noReceiptCategoryId must be a document id");
-    }
-    const categorySnap = await db.collection("noReceiptCategories").doc(noReceiptCategoryId).get();
-    if (!categorySnap.exists || categorySnap.data()?.userId !== userId) {
-      throw new HttpsError("not-found", "No-receipt category not found");
     }
   }
 }
@@ -173,26 +162,7 @@ export const bulkUpdateTransactionsCallable = createCallable<
             continue;
           }
 
-          // Build per-transaction update (may need to adjust isComplete)
-          const txUpdateData = { ...updateData };
-
-          // Automatically manage isComplete based on noReceiptCategoryId changes
-          // Green row = file attached OR no-receipt category assigned
-          if (data.noReceiptCategoryId !== undefined) {
-            const currentFileIds = transactionData?.fileIds || [];
-            const hasFiles = currentFileIds.length > 0;
-
-            if (data.noReceiptCategoryId) {
-              // Category being assigned -> mark complete
-              txUpdateData.isComplete = true;
-            } else if (!hasFiles) {
-              // Category being removed AND no files -> mark incomplete
-              txUpdateData.isComplete = false;
-            }
-            // If category removed but has files, keep isComplete unchanged
-          }
-
-          batch.update(transactionRef, txUpdateData);
+          batch.update(transactionRef, updateData);
           validIds.push(id);
         } catch (err) {
           result.failed++;
@@ -233,8 +203,8 @@ const EDIT_LABELS: Record<string, string> = {
 };
 
 /**
- * The log lines for one bulk edit (#752): a Partner or category set or
- * cleared gets its own line, any other field one "edited" line.
+ * The log lines for one bulk edit (#752): a Partner set or cleared gets
+ * its own line, any other field one "edited" line.
  */
 async function bulkEditActivity(
   db: FirebaseFirestore.Firestore,
@@ -249,14 +219,6 @@ async function bulkEditActivity(
       entries.push(activityEntry({ type: "partner_assigned", actor, partnerName: name, forPartnerId: data.partnerId, summary: `Partner "${name}" assigned` }));
     } else {
       entries.push(activityEntry({ type: "partner_removed", actor, summary: "Partner removed" }));
-    }
-  }
-  if (data.noReceiptCategoryId !== undefined) {
-    if (data.noReceiptCategoryId) {
-      const name = ((await db.collection("noReceiptCategories").doc(data.noReceiptCategoryId).get()).data()?.name as string | undefined) ?? data.noReceiptCategoryId;
-      entries.push(activityEntry({ type: "category_assigned", actor, categoryName: name, summary: `Category "${name}" assigned` }));
-    } else {
-      entries.push(activityEntry({ type: "category_removed", actor, summary: "Category removed" }));
     }
   }
   const other = Object.keys(data)

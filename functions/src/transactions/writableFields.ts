@@ -42,9 +42,6 @@ export const BULK_WRITABLE_FIELDS: ReadonlySet<string> = new Set([
   "partnerId",
   "partnerType",
   "partnerMatchedBy",
-  "noReceiptCategoryId",
-  "noReceiptCategoryTemplateId",
-  "noReceiptCategoryMatchedBy",
 ]);
 
 /**

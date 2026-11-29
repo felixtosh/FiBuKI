@@ -35,19 +35,28 @@ export interface CollectionPolicy {
   updateFields?: readonly string[];
 }
 
-const ownerCrud: CollectionPolicy = { read: "owner", create: "owner", update: "owner", delete: "owner" };
+// No table is owner-writable any more: the browser reads domain data and the
+// server writes it (ADR-0016). The `owner` level stays for create, update and
+// delete, and data-plane.test.ts runs it on a table of its own.
 const ownerReadOnly: CollectionPolicy = { read: "owner", create: "none", update: "none", delete: "none" };
 const adminOnly: CollectionPolicy = { read: "admin", create: "admin", update: "admin", delete: "admin" };
 const denied: CollectionPolicy = { read: "none", create: "none", update: "none", delete: "none" };
 
 export const TOP_LEVEL_POLICIES: Readonly<Record<string, CollectionPolicy>> = {
-  sources: ownerCrud,
+  // Bank Accounts: the routes write through the server (#813) and the browser's last
+  // writer is gone (#634).
+  sources: ownerReadOnly,
   // Read-only since #794: a Transaction in the Closed stretch refuses every change, and only
   // the callables check that. browser-writes.test.ts holds no browser writer remains.
   transactions: ownerReadOnly,
-  files: ownerCrud,
-  partners: ownerCrud,
-  noReceiptCategories: ownerCrud,
+  // Files: every change is a callable; the browser's last writer is gone (#635).
+  files: ownerReadOnly,
+  // Partners: every change is a callable; the last browser writers, a Partner's
+  // email domains and search patterns, went to Partner email learning (#631).
+  partners: ownerReadOnly,
+  // No-document Categories: written only by their module on the server
+  // (functions/src/noReceiptCategories, #629).
+  noReceiptCategories: ownerReadOnly,
   // File Connections are written only by their one writer on the server (#612).
   fileConnections: ownerReadOnly,
 

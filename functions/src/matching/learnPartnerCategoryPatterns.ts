@@ -6,7 +6,7 @@ import { MODELS } from "../utils/models";
 import { matchPatternFlexible } from "../utils/pattern-utils";
 import { matchCategoriesForTransactions } from "./matchCategories";
 import { learnPatterns, TxSample, CollisionTxSample } from "./patternEngine";
-import { activityEntry, logActivity } from "../utils/activity";
+import { unassignAutomaticCategory } from "../noReceiptCategories/categories";
 import { automationScope } from "../fiscalYears/settings";
 
 const GEMINI_MODEL = MODELS.geminiLite;
@@ -80,12 +80,7 @@ async function cascadeUnassignTransactions(
     return matchedBy === "auto" || !matchedBy;
   }));
 
-  if (autoAssignedDocs.length === 0) return 0;
-
-  const batch = db.batch();
-  let unassignedCount = 0;
-
-  for (const txDoc of autoAssignedDocs) {
+  const noLongerCovered = autoAssignedDocs.filter((txDoc) => {
     const txData = txDoc.data();
 
     if (newRule && newRule.patterns.length > 0) {
@@ -103,30 +98,20 @@ async function cascadeUnassignTransactions(
         );
 
         if (stillMatches && newRule.confidence >= 89) {
-          continue;
+          return false;
         }
       }
     }
+    return true;
+  });
 
-    batch.update(txDoc.ref, {
-      noReceiptCategoryId: null,
-      noReceiptCategoryTemplateId: null,
-      noReceiptCategoryMatchedBy: null,
-      noReceiptCategoryConfidence: null,
-      isComplete: false,
-      updatedAt: FieldValue.serverTimestamp(),
-      ...logActivity(activityEntry({
-        type: "category_removed",
-        actor: "auto",
-        categoryName: (txDoc.data().noReceiptCategoryTemplateId as string | undefined) ?? null,
-        summary: "Automatic category removed: the learned rule no longer matches this Transaction",
-      })),
-    });
-    unassignedCount++;
-  }
-
+  // The fields, the log line and the count are the module's to write (#630).
+  const unassignedCount = await unassignAutomaticCategory(
+    db,
+    noLongerCovered,
+    "Automatic category removed: the learned rule no longer matches this Transaction"
+  );
   if (unassignedCount > 0) {
-    await batch.commit();
     console.log(`Cascade-unassigned ${unassignedCount} transactions that no longer match category rules`);
   }
 
@@ -151,8 +136,20 @@ export const learnPartnerCategoryPatterns = onCall<LearnCategoryPatternsRequest>
     if (!request.auth?.uid) {
       throw new HttpsError("unauthenticated", "Must be logged in");
     }
-    const userId = request.auth.uid;
-    const { partnerId, categoryId, transactionId } = request.data;
+    return learnPartnerCategoryPatternsFor(request.auth.uid, request.data);
+  }
+);
+
+/**
+ * The learning itself: for the callable above and for the No-document
+ * Categories module, which runs it after an assign or a remove (#629).
+ */
+export async function learnPartnerCategoryPatternsFor(
+  userId: string,
+  data: LearnCategoryPatternsRequest
+): Promise<LearnCategoryPatternsResponse> {
+  {
+    const { partnerId, categoryId, transactionId } = data;
 
     if (!partnerId || !categoryId) {
       throw new HttpsError("invalid-argument", "partnerId and categoryId are required");
@@ -459,7 +456,7 @@ export const learnPartnerCategoryPatterns = onCall<LearnCategoryPatternsRequest>
       );
     }
   }
-);
+}
 
 /**
  * Internal function for calling from other Cloud Functions

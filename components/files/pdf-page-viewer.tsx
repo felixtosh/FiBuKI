@@ -41,8 +41,12 @@ if (typeof window !== "undefined") {
 // The decoders are copied into public/ for the installed pdf.js version by
 // scripts/copy-pdfjs-wasm.mjs. One object at module scope: react-pdf reloads
 // the document whenever `options` changes identity.
+// `isEvalSupported: false`: the production CSP has no 'unsafe-eval' (#684), so
+// pdf.js interprets PostScript functions instead of probing with `new Function`,
+// which the browser would report as a CSP violation.
 export const PDF_DOCUMENT_OPTIONS = {
   wasmUrl: pdfjsWasmUrl(pdfjsPackage.version),
+  isEvalSupported: false,
 };
 
 interface PdfPageViewerProps {

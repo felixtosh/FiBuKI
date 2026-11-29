@@ -6,8 +6,6 @@ import {
   getDocs,
   getDoc,
   doc,
-  updateDoc,
-  Timestamp,
 } from "firebase/firestore";
 import { TransactionSource } from "@/types/source";
 import { OperationsContext } from "./types";
@@ -53,25 +51,4 @@ export async function getSourceById(
   }
 
   return { id: snapshot.id, ...data } as TransactionSource;
-}
-
-/**
- * Update a source
- */
-export async function updateSource(
-  ctx: OperationsContext,
-  sourceId: string,
-  data: Partial<Omit<TransactionSource, "id" | "userId" | "createdAt">>
-): Promise<void> {
-  // Verify ownership first
-  const existing = await getSourceById(ctx, sourceId);
-  if (!existing) {
-    throw new Error(`Source ${sourceId} not found or access denied`);
-  }
-
-  const docRef = doc(ctx.db, SOURCES_COLLECTION, sourceId);
-  await updateDoc(docRef, {
-    ...data,
-    updatedAt: Timestamp.now(),
-  });
 }

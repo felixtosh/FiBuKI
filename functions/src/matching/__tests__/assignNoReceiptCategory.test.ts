@@ -75,9 +75,13 @@ vi.mock("firebase-functions/params", () => ({
   defineSecret: (name: string) => ({ value: () => `test-${name}` }),
 }));
 
-const { assignNoReceiptCategoryToTransaction, assignNoReceiptCategoryCallable } = await import(
-  "../assignNoReceiptCategory"
-);
+// What an assignment teaches the Partner calls a model; here it only has to be asked.
+vi.mock("../learnPartnerCategoryPatterns", () => ({
+  learnPartnerCategoryPatternsFor: vi.fn(async () => ({ patternsLearned: 0, patterns: [], excludePatterns: [], transactionsMatched: 0 })),
+}));
+
+const { assignNoReceiptCategoryToTransaction } = await import("../../noReceiptCategories/categories");
+const { assignNoReceiptCategoryCallable } = await import("../../noReceiptCategories/callables");
 const handlers = await import("../../tools/handlers");
 
 const userId = "test-user-123";
