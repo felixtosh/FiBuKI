@@ -48,19 +48,6 @@ export function TotpSetupDialog({
   const [secretCopied, setSecretCopied] = useState(false);
   const [backupCodes, setBackupCodes] = useState<string[] | null>(null);
 
-  // Reset state when dialog opens/closes
-  useEffect(() => {
-    if (open) {
-      setStep("generate");
-      setTotpSecret(null);
-      setVerificationCode("");
-      setError(null);
-      setSecretCopied(false);
-      setBackupCodes(null);
-      generateSecret();
-    }
-  }, [open]);
-
   const generateSecret = async () => {
     if (!user) return;
 
@@ -89,6 +76,19 @@ export function TotpSetupDialog({
       setLoading(false);
     }
   };
+
+  // Reset state when dialog opens/closes
+  useEffect(() => {
+    if (open) {
+      setStep("generate");
+      setTotpSecret(null);
+      setVerificationCode("");
+      setError(null);
+      setSecretCopied(false);
+      setBackupCodes(null);
+      generateSecret();
+    }
+  }, [open]);
 
   const copySecret = async () => {
     if (!totpSecret) return;
