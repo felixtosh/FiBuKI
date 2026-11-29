@@ -163,9 +163,17 @@ describe("a card scheme is no name evidence inside a longer line (#842)", () => 
     expect(preset("Mastercard 1234 SPAR")).toEqual(["SPAR Österreichische Warenhandels-AG/86"]);
   });
 
-  it("a line that is only the scheme's name matches it", () => {
-    expect(preset("VISA")[0]).toBe("Visa Inc./94+");
-    expect(scores({ name: "Gebühr", partner: "Mastercard" }, [], PRESETS)[0]).toBe("Mastercard Incorporated/94+");
+  it("a line that is only a scheme's name suggests the preset scheme, never auto-applies it", () => {
+    // A card settlement: the money goes to the card issuer, not to Visa Inc.
+    expect(preset("VISA")).toEqual(["Visa Inc./88"]);
+    expect(scores({ name: "Kreditkartenabrechnung", partner: "VISA" }, [], PRESETS)).toEqual(["Visa Inc./88"]);
+    // Main auto-applied Mastercard at 90 here.
+    expect(preset("MASTERCARD")).toEqual(["Mastercard Incorporated/88"]);
+  });
+
+  it("a User's own Partner named after a scheme keeps the equal-name score", () => {
+    expect(scores({ name: "Kreditkartenabrechnung", partner: "VISA" }, [partner("Visa")])).toEqual(["Visa/90+"]);
+    expect(onName("VISA", [partner("Visa")])).toEqual(["Visa/90+"]);
   });
 });
 

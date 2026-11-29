@@ -554,7 +554,7 @@ function matchSinglePartner(
   const txWords = normalizeMatchText(txCombinedText);
 
   const namesToCheck = [partner.name, ...(partner.aliases || [])];
-  const matchedNames: { name: string; similarity: number; isAlias: boolean }[] = [];
+  const matchedNames: { name: string; similarity: number; isAlias: boolean; scheme?: boolean }[] = [];
 
   for (let i = 0; i < namesToCheck.length; i++) {
     const name = namesToCheck[i];
@@ -568,7 +568,7 @@ function matchSinglePartner(
       // A card scheme counts only as the whole line or partner field (#842).
       const fields = [transaction.partner, transaction.name].filter(Boolean) as string[];
       if (fields.some((field) => normalizeCompanyName(field) === normalizedName)) {
-        matchedNames.push({ name, similarity: 100, isAlias });
+        matchedNames.push({ name, similarity: 100, isAlias, scheme: true });
       }
       continue;
     }
@@ -599,11 +599,19 @@ function matchSinglePartner(
     const hasAliasMatch = matchedNames.some(m => m.isAlias);
     const bestSimilarity = Math.max(...matchedNames.map(m => m.similarity));
 
+    let confidence = nameMatchConfidence(bestSimilarity, hasNameMatch && hasAliasMatch, partnerType);
+    // A line that is only a card scheme's name is a card settlement: the money
+    // goes to the card issuer, not to the scheme. A preset scheme is at most a
+    // suggestion, at the same cap as approximate evidence for a Global Partner
+    // (#842). A User's own Partner so named keeps its score.
+    if (partnerType === "global" && matchedNames.every((m) => m.scheme)) {
+      confidence = Math.min(confidence, GLOBAL_APPROXIMATE_NAME_CAP);
+    }
     candidates.push({
       partnerId: partner.id,
       partnerType,
       partnerName: partner.name,
-      confidence: nameMatchConfidence(bestSimilarity, hasNameMatch && hasAliasMatch, partnerType),
+      confidence,
       source: "name",
     });
   }
