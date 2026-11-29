@@ -187,7 +187,11 @@ describe("the split suggestion from Extraction", () => {
   });
 
   it("dismiss_split_suggestion refuses another user's File as not found and leaves it alone", async () => {
-    await extract("f-theirs", SEGMENTS, { userId: "someone-else" });
+    // Their File points at their own copy: a File reads only its owner's objects.
+    const theirPath = "users/someone-else/files/bundle.pdf";
+    const [bytes] = await getStorage().bucket().file(PDF_PATH).download();
+    await getStorage().bucket().file(theirPath).save(bytes);
+    await extract("f-theirs", SEGMENTS, { userId: "someone-else", fileType: "application/pdf" }, theirPath);
     await expect(handleTool(USER, "dismiss_split_suggestion", { fileId: "f-theirs" })).rejects.toThrow(/File not found/);
     const theirs = (await db.collection("files").doc("f-theirs").get()).data()!;
     expect(theirs.splitSuggestion).toEqual({ pageCount: 4, segments: SEGMENTS });

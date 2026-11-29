@@ -34,7 +34,8 @@ import { migrateSepaDebitDate } from "./migrate-sepa-debit-date";
 
 const db = getFirestore();
 const silent = () => {};
-const STORAGE_PATH = "uploads/sepa.pdf";
+/** Each User's own copy: a File is read only from its owner's folder. */
+const storagePathOf = (userId: string) => `files/${userId}/sepa.pdf`;
 const SEPA_TEXT =
   "Rechnung Juni 2026. Der Gesamtbetrag wird frühestens am 20.06.2026 von Ihrem Konto per SEPA-Mandat eingezogen.";
 
@@ -49,7 +50,6 @@ const DEBIT_REPLY = JSON.stringify({
 async function seed(id: string, extra: Record<string, unknown> = {}) {
   const data: Record<string, unknown> = {
     userId: "u1",
-    storagePath: STORAGE_PATH,
     fileType: "application/pdf",
     fileName: `${id}.pdf`,
     extractionComplete: true,
@@ -62,6 +62,7 @@ async function seed(id: string, extra: Record<string, unknown> = {}) {
     extractedDueDate: Timestamp.fromDate(new Date(Date.UTC(2026, 5, 20))),
     ...extra,
   };
+  if (data.storagePath === undefined) data.storagePath = storagePathOf(String(data.userId));
   await db.collection("files").doc(id).set(data);
 }
 
@@ -84,7 +85,9 @@ beforeEach(async () => {
   __resetTriggerShim();
   gemini.reply = DEBIT_REPLY;
   gemini.requests = 0;
-  await getStorage().bucket().file(STORAGE_PATH).save(Buffer.from("%PDF-1.4 fake"));
+  for (const userId of ["u1", "u2"]) {
+    await getStorage().bucket().file(storagePathOf(userId)).save(Buffer.from("%PDF-1.4 fake"));
+  }
 });
 
 describe("migrateSepaDebitDate: who is a candidate", () => {

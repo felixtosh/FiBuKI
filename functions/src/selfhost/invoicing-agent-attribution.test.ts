@@ -41,7 +41,7 @@ import { runPartnerMatching } from "../matching/matchFilePartner";
 
 const db = getFirestore();
 const USER = "stefan-test";
-const STORAGE_PATH = "uploads/im-namen-von.pdf";
+const STORAGE_PATH = `files/${USER}/im-namen-von.pdf`;
 
 const AGENT = {
   name: "Agent Platform GmbH",

@@ -64,7 +64,7 @@ import { retryFileExtraction } from "../extraction/retryExtraction";
 
 const db = getFirestore();
 const USER = "stefan-test";
-const STORAGE_PATH = "uploads/char-test.jpg";
+const STORAGE_PATH = `files/${USER}/char-test.jpg`;
 
 function q(response: Record<string, unknown> | string): void {
   gemini.queue.push(typeof response === "string" ? response : JSON.stringify(response));

@@ -20,6 +20,7 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { createCallable } from "../utils/createCallable";
+import { isOwnObject } from "../utils/storage-ownership";
 import { sniffMimeTypeStrict } from "../extraction/geminiParser";
 
 interface BackfillFileTypesRequest {
@@ -80,6 +81,11 @@ async function backfillCollection(
     const storagePath = data[storagePathField] as string | undefined;
     if (!storagePath) {
       console.warn(`[backfillFileTypes] ${label} has no ${storagePathField}, skipping`);
+      skipped++;
+      continue;
+    }
+    // Only the record owner's own object, counted like a missing one otherwise.
+    if (!isOwnObject(data.userId, storagePath)) {
       skipped++;
       continue;
     }

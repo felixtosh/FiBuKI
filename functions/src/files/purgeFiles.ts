@@ -19,6 +19,7 @@
 import { Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { createCallable, HttpsError } from "../utils/createCallable";
+import { isOwnObject } from "../utils/storage-ownership";
 import { generatedInvoiceRefusal } from "./generatedInvoiceGuard";
 import { CLEARED_COPY_MARK } from "./copyOps";
 
@@ -153,8 +154,12 @@ export const purgeFilesCallable = createCallable<PurgeFilesRequest, PurgeFilesRe
 
       // Destroy the bytes, then verify rather than assume: only a document
       // shown to be gone gets its record reduced.
+      // Only the File owner's own objects are destroyed: a path elsewhere is
+      // left alone and the record is reduced all the same.
       const storagePath =
-        typeof fileData.storagePath === "string" && fileData.storagePath
+        typeof fileData.storagePath === "string" &&
+        fileData.storagePath &&
+        isOwnObject(ctx.userId, fileData.storagePath)
           ? fileData.storagePath
           : null;
       try {
@@ -168,7 +173,7 @@ export const purgeFilesCallable = createCallable<PurgeFilesRequest, PurgeFilesRe
         // Best-effort for the thumbnail: its bytes carry no more than the
         // document's, and account deletion sweeps the prefix anyway.
         const thumbnailPath = storagePathFromDownloadUrl(fileData.thumbnailUrl);
-        if (thumbnailPath && thumbnailPath !== storagePath) {
+        if (thumbnailPath && thumbnailPath !== storagePath && isOwnObject(ctx.userId, thumbnailPath)) {
           try {
             await deleteObject(bucket, thumbnailPath);
           } catch (err) {

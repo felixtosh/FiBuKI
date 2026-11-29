@@ -24,6 +24,7 @@ import {
   rulePartialPayment,
 } from "../transactions/partialPaymentRulingOps";
 import { buildDownloadUrl } from "../utils/buildDownloadUrl";
+import { isOwnObject, storageFileName } from "../utils/storage-ownership";
 import { dayStartUtc, dayEndExclusiveUtc } from "../uva/dateWindow";
 import { SALE_SUPPLY_KINDS, type SaleSupplyKind } from "../uva/types";
 import {
@@ -3536,7 +3537,10 @@ export async function uploadFile(
 
   // Upload to Storage with a Firebase download token (avoids signBlob IAM)
   const bucket = getStorage().bucket();
-  const storagePath = `users/${userId}/files/${Date.now()}_${fileName}`;
+  // The name is the caller's: made one plain segment, as the browser upload
+  // makes it, and the path checked to be the caller's own before anything is written.
+  const storagePath = `users/${userId}/files/${Date.now()}_${storageFileName(String(fileName))}`;
+  if (!isOwnObject(userId, storagePath)) throw new Error("fileName cannot be stored");
   const file = bucket.file(storagePath);
   const downloadToken = randomUUID();
 

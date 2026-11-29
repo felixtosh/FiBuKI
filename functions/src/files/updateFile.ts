@@ -29,7 +29,6 @@ export interface UpdateFileRequest {
   data: {
     // Basic metadata
     fileName?: string;
-    thumbnailUrl?: string;
     // Partner assignment
     partnerId?: string | null;
     partnerType?: "user" | "global" | null;
@@ -73,7 +72,6 @@ const CORRECTION_ONLY_FIELDS = [
  */
 const WRITABLE_FIELDS = new Set([
   "fileName",
-  "thumbnailUrl",
   "partnerId",
   "partnerType",
   "partnerMatchedBy",
@@ -87,8 +85,11 @@ const WRITABLE_FIELDS = new Set([
   "extractedAddress",
 ]);
 
-/** What a Closed File still takes (#801): display metadata, no fact. */
-const UNLOCKED_FIELDS = new Set(["fileName", "thumbnailUrl"]);
+/**
+ * What a Closed File still takes (#801): display metadata, no fact. A
+ * thumbnail URL is a stored path, not a client's to set: nothing renders one.
+ */
+const UNLOCKED_FIELDS = new Set(["fileName"]);
 
 interface UpdateFileResponse {
   success: boolean;

@@ -12,6 +12,7 @@
 
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { buildDownloadUrl } from "../utils/buildDownloadUrl";
+import { isOwnObject } from "../utils/storage-ownership";
 import { isTransactionDismissed } from "../matching/dismissedTransactions";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { getFirestore, Timestamp, FieldValue } from "firebase-admin/firestore";
@@ -428,7 +429,8 @@ async function createFileFromAttachment(
 
       // Fix storage metadata if needed (old files may have wrong MIME type)
       const storagePath = existingData.storagePath;
-      if (storagePath) {
+      // Only the File owner's own object has its metadata touched.
+      if (storagePath && isOwnObject(existingData.userId, storagePath)) {
         const filenameLower = attachment.filename.toLowerCase();
         let correctContentType = attachment.mimeType;
 

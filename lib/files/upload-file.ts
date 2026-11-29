@@ -15,6 +15,7 @@ import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { storage } from "@/lib/firebase/config";
 import { checkFileDuplicate, createFile, OperationsContext } from "@/lib/operations";
 import type { TaxFile } from "@/types/file";
+import { storageFileName } from "@/functions/src/utils/storage-ownership";
 
 export const UPLOAD_MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 
@@ -49,7 +50,7 @@ export async function uploadFile(
   if (existing) return { kind: "duplicate", existing };
 
   const timestamp = Date.now();
-  const sanitizedName = file.name.replace(/[^a-zA-Z0-9.-]/g, "_");
+  const sanitizedName = storageFileName(file.name);
   const storagePath = `files/${ctx.userId}/${timestamp}_${sanitizedName}`;
 
   const storageRef = ref(storage, storagePath);

@@ -9,7 +9,9 @@
  *
  * All routes require a valid Bearer token, EXCEPT the download route ALSO
  * accepts `?token=` (verified the same way) so an <img>/<iframe> `src` — which
- * can't set an Authorization header — still authenticates.
+ * can't set an Authorization header — still authenticates. Every route
+ * reaches only the caller's own objects (OWN_OBJECTS below); any other path is
+ * answered exactly as a missing object is.
  *
  * No `/v0/b/:bucket/o/` GCS-compat route: the client shim never builds one
  * (fresh-data + write-time helper make it dead code — frontend-shim-design
@@ -22,6 +24,7 @@
 import express from "express";
 import type { NextFunction, Request, Response, Router } from "express";
 import { getStorage } from "./storage-shim";
+import { mayReach, objectNotFound } from "../utils/storage-ownership";
 import { makeRateLimiter } from "./rate-limit";
 import type { AuthData } from "./https-shim";
 import type { TokenVerifier } from "./host";
@@ -62,6 +65,25 @@ function assertSafePath(path: string): void {
   if (path.split("/").some((seg) => seg.length === 0)) {
     throw new StorageRouteError("invalid-argument", `malformed storage path "${path}"`);
   }
+}
+
+/**
+ * Which objects a signed-in User may reach through this route: their own, on
+ * the prefixes the app uses, with the methods it uses there. `{uid}` is where
+ * the owner's uid sits. The table is utils/storage-ownership.ts, shared with
+ * the server's own readers of a stored path; anything not on it is refused
+ * for every caller. The server's own writers (exports, split Files,
+ * thumbnails) use the storage SDK, not this route, so their prefixes are
+ * read-only here.
+ */
+export { mayReach };
+
+/** The route's answer for a missing object, given for one the caller may not reach too. */
+const notFoundError = objectNotFound;
+
+/** The verified caller's uid, set by the auth middleware below. */
+function callerUid(req: Request): string {
+  return (req as Request & { fibukiAuth?: AuthData }).fibukiAuth?.uid ?? "";
 }
 
 /** Express decodes the wildcard capture group itself; no extra decodeURIComponent needed. */
@@ -118,6 +140,7 @@ export function createStorageRoutes(verifyToken: TokenVerifier, options?: { json
       try {
         const path = typeof req.query.path === "string" ? req.query.path : "";
         assertSafePath(path);
+        if (!mayReach(callerUid(req), path, true)) throw notFoundError(path);
         const contentType = typeof req.query.contentType === "string" ? req.query.contentType : undefined;
 
         let customMetadata: Record<string, string> | undefined;
@@ -183,6 +206,7 @@ export function createStorageRoutes(verifyToken: TokenVerifier, options?: { json
     try {
       const path = wildcardPath(req);
       assertSafePath(path);
+      if (!mayReach(callerUid(req), path, false)) throw notFoundError(path);
       const file = getStorage().bucket().file(path);
       const [meta] = await file.getMetadata();
       const [data] = await file.download();
@@ -197,6 +221,11 @@ export function createStorageRoutes(verifyToken: TokenVerifier, options?: { json
     try {
       const path = wildcardPath(req);
       assertSafePath(path);
+      // Answered as a missing object's delete is: done, nothing removed.
+      if (!mayReach(callerUid(req), path, true)) {
+        res.status(200).json({ ok: true });
+        return;
+      }
       try {
         await getStorage().bucket().file(path).delete();
       } catch (err) {

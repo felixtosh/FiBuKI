@@ -49,7 +49,7 @@ async function importCharges(charges: Charge[], opts: { draft?: boolean } = {}):
         sourceId: "src-n26",
         fileName: "n26.csv",
         csvHash: `hash-${job}`,
-        csvStoragePath: `imports/${job}.csv`,
+        csvStoragePath: `csvImports/${USER}/${job}.csv`,
         csvDownloadUrl: `https://example.invalid/${job}.csv`,
         parseOptions: { delimiter: ";", hasHeader: true },
         detectedHeaders: ["Datum", "Betrag", "Empfänger"],

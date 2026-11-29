@@ -61,13 +61,13 @@ describe("storage-routes + storage-client", () => {
   it("uploadBytes round-trips a Buffer and a Uint8Array; getBytes returns identical bytes", async () => {
     const storage = getStorage();
 
-    const bufRef = ref(storage, "receipts/u1/buf.bin");
+    const bufRef = ref(storage, "files/stefan-test/buf.bin");
     const payload = Buffer.from("hello fibuki", "utf-8");
     await uploadBytes(bufRef, payload, { contentType: "application/octet-stream" });
     const gotBuf = Buffer.from(await getBytes(bufRef));
     expect(gotBuf.equals(payload)).toBe(true);
 
-    const u8Ref = ref(storage, "receipts/u1/u8.bin");
+    const u8Ref = ref(storage, "files/stefan-test/u8.bin");
     const u8 = new Uint8Array([1, 2, 3, 4, 5]);
     await uploadBytes(u8Ref, u8, { customMetadata: { kind: "test" } });
     const gotU8 = new Uint8Array(await getBytes(u8Ref));
@@ -77,19 +77,19 @@ describe("storage-routes + storage-client", () => {
   it("custom metadata reaches the storage SDK as a plain object, and a polluting key is refused", async () => {
     const storage = getStorage();
 
-    const okRef = ref(storage, "receipts/u1/meta.bin");
+    const okRef = ref(storage, "files/stefan-test/meta.bin");
     await uploadBytes(okRef, new Uint8Array([1]), {
       customMetadata: { kind: "receipt", "with.dot": "1" },
     });
     // Read back through the server-side shim: the route hands `customMetadata`
     // to the SDK, so it must arrive as an ordinary object with own string
     // properties, not a Map and not something with a mangled prototype.
-    const [meta] = await adminStorage().bucket().file("receipts/u1/meta.bin").getMetadata();
+    const [meta] = await adminStorage().bucket().file("files/stefan-test/meta.bin").getMetadata();
     expect(meta.metadata).toEqual({ kind: "receipt", "with.dot": "1" });
 
     // The literal guard is load-bearing behaviour: the upload is REFUSED, not
     // silently stripped of the key.
-    const badRef = ref(storage, "receipts/u1/bad.bin");
+    const badRef = ref(storage, "files/stefan-test/bad.bin");
     await expect(
       uploadBytes(badRef, new Uint8Array([1]), {
         customMetadata: JSON.parse('{"__proto__": "x"}') as Record<string, string>,
@@ -100,12 +100,12 @@ describe("storage-routes + storage-client", () => {
 
   it("getDownloadURL returns a TOKEN-FREE /__storage/download/... URL, streamable with a bearer header", async () => {
     const storage = getStorage();
-    const r = ref(storage, "receipts/u1/dl.txt");
+    const r = ref(storage, "files/stefan-test/dl.txt");
     const payload = Buffer.from("download me", "utf-8");
     await uploadBytes(r, payload, { contentType: "text/plain" });
 
     const url = await getDownloadURL(r);
-    expect(url).toContain("/__storage/download/receipts/u1/dl.txt");
+    expect(url).toContain("/__storage/download/files/stefan-test/dl.txt");
     // Security property, pinned deliberately: every caller of getDownloadURL
     // persists its result into a Firestore document, so a token in the URL would
     // be a bearer credential written to the database and copied into every
@@ -126,7 +126,7 @@ describe("storage-routes + storage-client", () => {
 
   it("uploadBytesResumable fires >=1 progress event and resolves; snapshot.ref feeds getDownloadURL", async () => {
     const storage = getStorage();
-    const r = ref(storage, "receipts/u1/resumable.bin");
+    const r = ref(storage, "files/stefan-test/resumable.bin");
     const payload = new Uint8Array(1000).fill(7);
 
     const task = uploadBytesResumable(r, payload);
@@ -161,7 +161,7 @@ describe("storage-routes + storage-client", () => {
     // used to land in the upload's own catch and be reported as
     // storage/unknown, with `await task` rejecting on a successful upload.
     const storage = getStorage();
-    const r = ref(storage, "receipts/u1/throwing-listener.bin");
+    const r = ref(storage, "files/stefan-test/throwing-listener.bin");
     const payload = Buffer.from("delivered");
 
     const task = uploadBytesResumable(r, payload);
@@ -193,7 +193,7 @@ describe("storage-routes + storage-client", () => {
 
   it("#135: a throwing complete listener does not un-resolve the task", async () => {
     const storage = getStorage();
-    const r = ref(storage, "receipts/u1/throwing-complete.bin");
+    const r = ref(storage, "files/stefan-test/throwing-complete.bin");
 
     const task = uploadBytesResumable(r, Buffer.from("also delivered"));
     let errored: unknown = null;
@@ -210,7 +210,7 @@ describe("storage-routes + storage-client", () => {
 
   it("deleteObject then getBytes rejects with storage/object-not-found", async () => {
     const storage = getStorage();
-    const r = ref(storage, "receipts/u1/todelete.bin");
+    const r = ref(storage, "files/stefan-test/todelete.bin");
     await uploadBytes(r, Buffer.from("bye"));
     await deleteObject(r);
 
@@ -226,7 +226,7 @@ describe("storage-routes + storage-client", () => {
   it("a bad token maps to storage/unauthorized", async () => {
     __configureStorageClient({ apiUrl: base, getToken: () => "bogus-token" });
     const storage = getStorage();
-    const r = ref(storage, "receipts/u1/authcheck.bin");
+    const r = ref(storage, "files/stefan-test/authcheck.bin");
 
     await expect(uploadBytes(r, Buffer.from("x"))).rejects.toMatchObject({
       code: "storage/unauthorized",
