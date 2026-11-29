@@ -384,6 +384,11 @@ function placeFilesInImporterFolder(files: Row[], userId: string, bucketName: st
 const NOT_THIS_ACCOUNTS =
   "This export holds records that cannot be imported into this account. " +
   "An export can be imported into the account it was made from, or into a new FiBuKI installation.";
+/** The same refusal met at the write, after the wipe: the account is not whole any more. */
+const EMPTIED_NOT_COMPLETED =
+  "The account was emptied for this import, and the import did not complete: " +
+  "some of its records could not be written into this account. " +
+  "Import an export of this account again to restore it.";
 const INVALID_ID = "Invalid export: a record has an invalid id";
 const INVALID_PATH = "Invalid export: a stored file has an invalid path";
 
@@ -645,9 +650,13 @@ async function importData_(
 }
 
 /**
- * Import documents in batches. Create-only: after the wipe no document under
- * an imported id is the importer's, so one that exists by now is someone
- * else's, and the import stops rather than replace it.
+ * Import documents in batches, create-only. A chunk that meets a document
+ * made since the wipe is written again in one transaction over the chunk,
+ * which reads every document first: one that is the importer's own (an
+ * import trigger got there first, or the job runs a second time) is written
+ * over; one that is anyone else's stops the import and nothing in the chunk
+ * is written. The transaction's reads are checked again at commit, so no
+ * document can appear between the decision and the write.
  */
 async function importDocuments(
   db: FirebaseFirestore.Firestore,
@@ -659,15 +668,16 @@ async function importDocuments(
 
   for (let i = 0; i < documents.length; i += BATCH_SIZE) {
     const batch = db.batch();
-    const chunk = documents.slice(i, i + BATCH_SIZE);
+    const writes: Array<[FirebaseFirestore.DocumentReference, Record<string, unknown>]> = [];
 
-    for (const doc of chunk) {
+    for (const doc of documents.slice(i, i + BATCH_SIZE)) {
       const id = doc.id as string;
       if (!id) continue;
 
       const prepared = prepareDocForImport(doc, userId);
       const ref = db.collection(collectionName).doc(id);
       batch.create(ref, prepared);
+      writes.push([ref, prepared]);
       imported++;
     }
 
@@ -675,8 +685,16 @@ async function importDocuments(
       await batch.commit();
     } catch (err) {
       if (!isAlreadyExists(err)) throw err;
-      console.error(`[processUserImport] Refused at the write: a ${collectionName} id that is not the importer's`);
-      throw new Error(NOT_THIS_ACCOUNTS);
+      const refused = await db.runTransaction(async (tx) => {
+        const snaps = await tx.getAll(...writes.map(([ref]) => ref));
+        if (snaps.some((snap) => snap.exists && snap.data()?.userId !== userId)) return true;
+        for (const [ref, prepared] of writes) tx.set(ref, prepared);
+        return false;
+      });
+      if (refused) {
+        console.error(`[processUserImport] Refused at the write: a ${collectionName} id that is not the importer's`);
+        throw new Error(EMPTIED_NOT_COMPLETED);
+      }
     }
   }
 

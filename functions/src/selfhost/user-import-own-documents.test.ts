@@ -46,6 +46,8 @@ const USER = "stefan-test";
 const OTHER = "other-user";
 const NOW = Timestamp.fromDate(new Date("2026-03-04T00:00:00.000Z"));
 const BLOB = `files/${USER}/1700000000000_receipt.pdf`;
+/** A split part, stored where splitFile and the upload tool store theirs. */
+const PART = `users/${USER}/files/1700000000001_1_part.pdf`;
 
 const auth = (uid: string) => ({ uid, token: { email: `${uid}@example.test`, email_verified: true } });
 const call = <T>(fn: { run: (req: never) => Promise<unknown> }, uid: string, data: unknown) =>
@@ -69,6 +71,8 @@ async function seedAccount(): Promise<void> {
   await db.doc("transactions/tx-1").set({ ...mine, sourceId: "src-1", name: "REWE", amount: -1250, currency: "EUR", date: NOW, fileIds: ["file-1"], partnerId: "partner-1" });
   await db.doc("transactions/tx-2").set({ ...mine, sourceId: "src-1", name: "Gehalt", amount: 300000, currency: "EUR", date: NOW, fileIds: [] });
   await db.doc("files/file-1").set({ ...mine, fileName: "receipt.pdf", storagePath: BLOB, transactionIds: ["tx-1"], uploadedAt: NOW });
+  await db.doc("files/file-2").set({ ...mine, fileName: "part.pdf", storagePath: PART, transactionIds: [], uploadedAt: NOW });
+  await getStorage().bucket().file(PART).save(Buffer.from("%PDF part"));
   await db.doc("fileConnections/fc-1").set({ ...mine, fileId: "file-1", transactionId: "tx-1" });
   await db.doc("partners/partner-1").set({ ...mine, name: "REWE", aliases: [], isActive: true });
   await db.doc("categories/cat-1").set({ ...mine, name: "Groceries" });
@@ -155,7 +159,7 @@ describe("a User's own export imports as before", () => {
   const EXPECTED = {
     sources: { "src-1": USER },
     transactions: { "tx-1": USER, "tx-2": USER },
-    files: { "file-1": USER },
+    files: { "file-1": USER, "file-2": USER },
     fileConnections: { "fc-1": USER },
     partners: { "partner-1": USER },
     categories: { "cat-1": USER },
@@ -204,6 +208,12 @@ describe("a User's own export imports as before", () => {
     expect(file.downloadUrl).toBe(`/__storage/download/${BLOB}`);
     const [blob] = await getStorage().bucket().file(file.storagePath).download();
     expect(blob.toString()).toBe("%PDF receipt");
+
+    const part = (await db.doc("files/file-2").get()).data() as Record<string, any>;
+    expect(part.storagePath).toBe(PART);
+    expect(part.downloadUrl).toBe(`/__storage/download/${PART}`);
+    const [partBlob] = await getStorage().bucket().file(part.storagePath).download();
+    expect(partBlob.toString()).toBe("%PDF part");
   });
 
   it("a File points at its blob in the importer's folder, fresh deployment and another uid", async () => {
@@ -224,6 +234,11 @@ describe("a User's own export imports as before", () => {
     expect(file.downloadUrl).toBe(`/__storage/download/files/${NEW_UID}/1700000000000_receipt.pdf`);
     const [blob] = await getStorage().bucket().file(file.storagePath).download();
     expect(blob.toString()).toBe("%PDF receipt");
+
+    const part = (await db.doc("files/file-2").get()).data() as Record<string, any>;
+    expect(part.storagePath).toBe(`users/${NEW_UID}/files/1700000000001_1_part.pdf`);
+    const [partBlob] = await getStorage().bucket().file(part.storagePath).download();
+    expect(partBlob.toString()).toBe("%PDF part");
   });
 
   it("takes only the fields the export writes", async () => {
@@ -255,6 +270,8 @@ describe("an export the import cannot take is refused before anything is wiped",
     ["a dot", "."],
     ["two dots", ".."],
     ["a reserved name", "__src__"],
+    ["a NUL", "src\u0000x"],
+    ["a control character", "src\u0001x"],
   ])("a document id with %s", async (_label, id) => {
     await seedAccount();
     const before = await owners();
@@ -326,6 +343,25 @@ describe("the write stops at a document that is not the importer's", () => {
 
     expect(done.status).toBe("failed");
     expect(done.error).not.toContain("partner-race");
+    expect(done.error).toMatch(/emptied/);
+    expect(done.error).not.toMatch(/partner/i);
     expect((await db.doc("partners/partner-race").get()).data()).toMatchObject({ userId: OTHER, name: "Theirs" });
+  });
+
+  it("one of the importer's own made between the check and the write is written over", async () => {
+    await seedAccount();
+    const zip = await exportAccount(USER);
+    // What an import trigger or a second run of the job writes: the importer's own.
+    between.wipeAndWrite = async () => {
+      await db.doc("fileConnections/fc-1").set({ userId: USER, fileId: "file-1", transactionId: "tx-1", connectionType: "auto" });
+      await db.doc("partners/partner-1").set({ userId: USER, name: "Early", createdAt: NOW, updatedAt: NOW });
+    };
+
+    const done = await importZip(USER, zip);
+
+    expect(done.error).toBeUndefined();
+    expect(done.status).toBe("completed");
+    expect((await db.doc("partners/partner-1").get()).data()).toMatchObject({ userId: USER, name: "REWE" });
+    expect((await db.doc("fileConnections/fc-1").get()).data()).toMatchObject({ userId: USER, fileId: "file-1", transactionId: "tx-1" });
   });
 });
