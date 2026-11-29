@@ -1,14 +1,13 @@
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { getFirestore } from "firebase-admin/firestore";
 import {
   matchTransactionToCategories,
-  shouldAutoApplyCategory,
   isEligibleForCategoryMatching,
   CategoryData,
   TransactionData,
 } from "../utils/category-matcher";
 import { AutomationMeta } from "../automation/types";
-import { categoryMatchActivity } from "./categoryActivity";
+import { categoryMatchWriter } from "../noReceiptCategories/categories";
 import { automationScope } from "../fiscalYears/settings";
 
 // =============================================================================
@@ -137,11 +136,9 @@ export const onCategoryUpdate = onDocumentUpdated(
       });
 
       // Process each unmatched transaction
-      let batch = db.batch();
-      let batchCount = 0;
+      const writer = categoryMatchWriter(db, categories, "a changed category");
       let autoMatched = 0;
       let suggestionsUpdated = 0;
-      const BATCH_LIMIT = 500;
 
       // #803: a changed Category is matched onto open Transactions only.
       for (const txDoc of await automationScope(db, userId).openTransactions(unmatchedSnapshot.docs)) {
@@ -167,60 +164,12 @@ export const onCategoryUpdate = onDocumentUpdated(
           categoryManualRemovals
         );
 
-        if (matches.length > 0) {
-          const topMatch = matches[0];
-          const updates: Record<string, unknown> = {
-            categorySuggestions: matches.map((m) => ({
-              categoryId: m.categoryId,
-              templateId: m.templateId,
-              confidence: m.confidence,
-              source: m.source,
-            })),
-            updatedAt: FieldValue.serverTimestamp(),
-          };
-
-          if (shouldAutoApplyCategory(topMatch.confidence)) {
-            updates.noReceiptCategoryId = topMatch.categoryId;
-            updates.noReceiptCategoryTemplateId = topMatch.templateId;
-            updates.noReceiptCategoryConfidence = topMatch.confidence;
-            updates.noReceiptCategoryMatchedBy = "auto";
-            updates.isComplete = true;
-
-            // Link partner to category if applicable
-            if (transaction.partnerId) {
-              const category = categories.find((c) => c.id === topMatch.categoryId);
-              if (category && !category.matchedPartnerIds.includes(transaction.partnerId)) {
-                batch.update(db.collection("noReceiptCategories").doc(topMatch.categoryId), {
-                  matchedPartnerIds: FieldValue.arrayUnion(transaction.partnerId),
-                  updatedAt: FieldValue.serverTimestamp(),
-                });
-                category.matchedPartnerIds.push(transaction.partnerId);
-                batchCount++;
-              }
-            }
-
-            autoMatched++;
-          } else {
-            suggestionsUpdated++;
-          }
-
-          const logged = categoryMatchActivity(txData, updates, categories, "a changed category");
-          if (logged) updates.automationHistory = FieldValue.arrayUnion(logged);
-          batch.update(txDoc.ref, updates);
-          batchCount++;
-
-          if (batchCount >= BATCH_LIMIT) {
-            await batch.commit();
-            console.log(`Committed batch of ${batchCount} updates`);
-            batch = db.batch();
-            batchCount = 0;
-          }
-        }
+        const stored = await writer.write(txDoc.ref, txData, matches);
+        if (stored === "assigned") autoMatched++;
+        else if (stored === "suggested") suggestionsUpdated++;
       }
 
-      if (batchCount > 0) {
-        await batch.commit();
-      }
+      await writer.flush();
 
       console.log(
         `Category ${after.name} update: auto-matched ${autoMatched} transactions, updated suggestions for ${suggestionsUpdated}`

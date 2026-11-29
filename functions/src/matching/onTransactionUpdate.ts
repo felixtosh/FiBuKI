@@ -2,7 +2,6 @@ import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { getFirestore, FieldValue, DocumentSnapshot } from "firebase-admin/firestore";
 import {
   matchTransactionToCategories,
-  shouldAutoApplyCategory,
   isEligibleForCategoryMatching,
   CategoryData,
   TransactionData,
@@ -17,7 +16,7 @@ import {
 } from "../documents/documentationState";
 import { deriveForTransaction } from "../documents/syncDocumentationState";
 import { syncDirectionReviewForFiles } from "../documents/syncDirectionReview";
-import { categoryMatchActivity } from "./categoryActivity";
+import { categoryMatchWriter } from "../noReceiptCategories/categories";
 import { automationScope } from "../fiscalYears/settings";
 
 // =============================================================================
@@ -382,48 +381,17 @@ export const onTransactionUpdate = onDocumentUpdated(
         options
       );
 
-      if (matches.length > 0) {
-        const topMatch = matches[0];
-        const updates: Record<string, unknown> = {
-          categorySuggestions: matches.map((m) => ({
-            categoryId: m.categoryId,
-            templateId: m.templateId,
-            confidence: m.confidence,
-            source: m.source,
-          })),
-          updatedAt: FieldValue.serverTimestamp(),
-        };
-
-        if (shouldAutoApplyCategory(topMatch.confidence)) {
-          updates.noReceiptCategoryId = topMatch.categoryId;
-          updates.noReceiptCategoryTemplateId = topMatch.templateId;
-          updates.noReceiptCategoryConfidence = topMatch.confidence;
-          updates.noReceiptCategoryMatchedBy = "auto";
-          updates.isComplete = true;
-
-          // Also link partner to category
-          const category = categories.find((c) => c.id === topMatch.categoryId);
-          if (category && after.partnerId && !category.matchedPartnerIds.includes(after.partnerId)) {
-            await db.collection("noReceiptCategories").doc(topMatch.categoryId).update({
-              matchedPartnerIds: FieldValue.arrayUnion(after.partnerId),
-              updatedAt: FieldValue.serverTimestamp(),
-            });
-            console.log(`Linked partner ${after.partnerId} to category ${topMatch.templateId}`);
-          }
-
-
-          console.log(
-            `Auto-matched transaction ${transactionId} to category ${topMatch.templateId} (${topMatch.confidence}%)`
-          );
-        } else {
-          console.log(
-            `Added ${matches.length} category suggestions to transaction ${transactionId}`
-          );
-        }
-
-        const logged = categoryMatchActivity(after, updates, categories, "category matching");
-        if (logged) updates.automationHistory = FieldValue.arrayUnion(logged);
-        await db.collection("transactions").doc(transactionId).update(updates);
+      // Stored by the No-document Categories module (#630): suggestions, and above
+      // the threshold the assignment with its count and the Partner link.
+      const writer = categoryMatchWriter(db, categories, "category matching");
+      const stored = await writer.write(db.collection("transactions").doc(transactionId), after, matches);
+      await writer.flush();
+      if (stored === "assigned") {
+        console.log(
+          `Auto-matched transaction ${transactionId} to category ${matches[0].templateId} (${matches[0].confidence}%)`
+        );
+      } else if (stored === "suggested") {
+        console.log(`Added ${matches.length} category suggestions to transaction ${transactionId}`);
       }
     } catch (error) {
       console.error(

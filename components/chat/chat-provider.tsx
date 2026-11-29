@@ -1,5 +1,7 @@
 "use client";
 
+// First: zod must not probe for eval before the chat stream is parsed (#684).
+import "@/lib/zod-jitless";
 import { toDateSafe } from "@/lib/utils";
 import { createContext, useContext, useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";

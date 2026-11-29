@@ -90,8 +90,10 @@ import { isOnboardingOrigin, isOnboardingStep } from "../onboarding/onboardingRu
 import { generatedInvoiceRefusal } from "../files/generatedInvoiceGuard";
 import { connectFiles } from "../fileConnections/writer";
 import { toDateSafe } from "../utils/toDateSafe";
-import { assignNoReceiptCategoryToTransaction } from "../matching/assignNoReceiptCategory";
-import { removeNoReceiptCategoryFromTransaction } from "../matching/noReceiptCategoryWriters";
+import {
+  assignNoReceiptCategoryToTransaction,
+  removeNoReceiptCategoryFromTransaction,
+} from "../noReceiptCategories/categories";
 import { TOOL_DEFINITIONS, TOOL_NAMES } from "./definitions";
 import type { ToolName } from "./definitions";
 import type { AccountKind } from "../sources/accountKind";
@@ -2210,7 +2212,8 @@ export async function removeNoReceiptCategory(userId: string, transactionId: str
     throw new Error("Transaction has no category assigned");
   }
 
-  // One writer with the web's removal (#794): the same fields, log and count.
+  // One writer with the web's removal (#794, #630): the same fields, log, count
+  // and what the removal teaches.
   const result = await removeNoReceiptCategoryFromTransaction(db, userId, transactionId, "ai");
   return { success: true, transactionId, isComplete: result.isComplete };
 }

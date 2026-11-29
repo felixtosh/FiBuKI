@@ -1461,11 +1461,7 @@ export function ConnectFileOverlay({
       const senderDomain = extractEmailDomain(selectedAttachment.message.from);
       if (partner && senderDomain && userId) {
         try {
-          await addEmailDomainToPartner(
-            { db, userId },
-            partner.id,
-            senderDomain
-          );
+          await addEmailDomainToPartner(partner.id, senderDomain);
         } catch (err) {
           console.error("Failed to learn email domain:", err);
         }
@@ -1553,11 +1549,7 @@ export function ConnectFileOverlay({
       const senderDomain = extractEmailDomain(selectedEmail.from);
       if (partner && senderDomain && userId) {
         try {
-          await addEmailDomainToPartner(
-            { db, userId },
-            partner.id,
-            senderDomain
-          );
+          await addEmailDomainToPartner(partner.id, senderDomain);
         } catch (err) {
           console.error("Failed to learn email domain:", err);
         }
@@ -1617,11 +1609,7 @@ export function ConnectFileOverlay({
       const senderDomain = extractEmailDomain(selectedEmail.from);
       if (partner && senderDomain && userId) {
         try {
-          await addEmailDomainToPartner(
-            { db, userId },
-            partner.id,
-            senderDomain
-          );
+          await addEmailDomainToPartner(partner.id, senderDomain);
         } catch (err) {
           console.error("Failed to learn email domain:", err);
         }
