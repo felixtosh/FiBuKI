@@ -148,7 +148,15 @@ lines hold back at most N rows with an id. A row without one goes through that d
 check unchanged. Within one Bank Account, send ids on all lines or on none. An id the CSV
 Import reads from the Reference / Transaction ID column is weaker: it skips a row only when
 the stored line also has the same date and amount, since a reference unique within one file
-can repeat in next month's; otherwise the row is written without the id.
+can repeat in next month's; otherwise the row is written without the id. The store holds
+the rule too: a Transaction with an id is created under a document id derived from Bank
+Account and id, so of two Imports running at once only one writes the line and the other
+counts it as a duplicate. One case is left to the check before writing: when that document
+is held by a row that lost the id in an import remap or was moved to another Bank Account,
+the new row gets a random id, and two Imports at once can both write it. A line deleted
+and imported again is the same Transaction document as before: its edit history and receipt
+searches go with the delete, but what the User recorded against it on other documents (a
+File's Rejection, a Partner's or No-document Category's manual removal) still applies.
 Trimmed and case-sensitive; an empty one is none. FiBuKI never derives one and never
 backfills stored rows. The finAPI and TrueLayer syncs fill it from the provider's
 transaction id. The CSV Import fills it from the column mapped as Reference / Transaction

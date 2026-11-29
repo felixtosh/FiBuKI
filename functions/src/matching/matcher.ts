@@ -1402,6 +1402,13 @@ export interface AutoConnectJudgement {
    */
   held: Set<string>;
   /**
+   * The File already holds a File Connection (#669): it takes no further
+   * Transaction from a surface that starts from one, whether its window
+   * scored that Transaction or not, except one of `instalments`. Read it
+   * through `isHeldBack`.
+   */
+  connected: boolean;
+  /**
    * Transactions it connects as instalments (#615). A File may take several
    * in one run, one per printed due date (#716).
    */
@@ -1412,7 +1419,11 @@ export interface AutoConnectJudgement {
  * For a surface that auto-connects a File from elsewhere (Partner matching,
  * find-receipt): each File's matches judged by `selectAutoConnects`, exactly
  * as the upload trigger judges them, so every surface refuses and takes the
- * same pairs. Keyed by File id.
+ * same pairs. On top of that, a File that already holds a File Connection is
+ * held back from every other Transaction (#669): a surface that starts from
+ * a Transaction never puts one File on a second charge, unless it is a
+ * further instalment on printed evidence (#615). A surface asks
+ * `isHeldBack` of the judgement. Keyed by File id.
  */
 export async function autoConnectJudgements(
   db: Db,
@@ -1427,6 +1438,10 @@ export async function autoConnectJudgements(
     const { picks, refusals } = await selectAutoConnects(db, userId, files[i], results[i]);
     judgements.set(id, {
       held: new Set(refusals.filter((r) => r.tie || r.instalment || r.outsideOpen).map((r) => r.transactionId)),
+      // #669: read from the File, not from its matches. The tie rule cannot
+      // see this case (the charge the File is on is no candidate of it any
+      // more), and the File's window may not hold the Transaction asked about.
+      connected: Array.isArray(files[i].data.transactionIds) && files[i].data.transactionIds.length > 0,
       instalments: new Set(
         picks.filter((p) => p.autoConnectReason === "instalment").map((p) => p.match.transactionId)
       ),
@@ -1436,23 +1451,17 @@ export async function autoConnectJudgements(
 }
 
 /**
- * For a surface that auto-connects a File from elsewhere (Partner matching,
- * find-receipt): the Transactions each File may not connect itself to at the
- * threshold, a tie (#667) or an instalment without printed evidence (#615,
- * ADR-0013), judged on the File's own matches exactly as the upload trigger
- * judges them, so every surface refuses the same pairs. Keyed by File id; a
- * File with none is absent.
+ * Whether a surface that auto-connects a File from elsewhere (Partner
+ * matching, find-receipt) must leave this pair a suggestion: the judgement
+ * holds the Transaction, or the File already holds a File Connection and
+ * this is no further instalment of it on printed evidence (#669). Asked of
+ * the File itself, so it also answers for a Transaction the File's own
+ * window never scored.
  */
-export async function autoConnectHolds(
-  db: Db,
-  userId: string,
-  files: MatcherFile[]
-): Promise<Map<string, Set<string>>> {
-  const holds = new Map<string, Set<string>>();
-  for (const [id, { held }] of await autoConnectJudgements(db, userId, files)) {
-    if (held.size > 0) holds.set(id, held);
-  }
-  return holds;
+export function isHeldBack(judgement: AutoConnectJudgement | undefined, transactionId: string): boolean {
+  if (!judgement) return false;
+  if (judgement.held.has(transactionId)) return true;
+  return judgement.connected && !judgement.instalments.has(transactionId);
 }
 
 /** The other Files of a File's Receipt Links (#571), from either side. */

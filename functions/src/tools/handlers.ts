@@ -78,7 +78,7 @@ import {
 import { getStorage } from "firebase-admin/storage";
 import { createHash, randomUUID } from "crypto";
 import { createFileRecord, findFileByContentHash } from "../files/createFileRecord";
-import { computeDedupeHash, splitDuplicates } from "../imports/dedupe";
+import { computeDedupeHash, createTransactions, splitDuplicates } from "../imports/dedupe";
 import { readExternalRowId } from "../imports/externalRowId";
 import { fetchPublicUrl, UnsafeUrlError } from "../utils/safeFetch";
 import { syncOnboarding, toStatus, updateOnboarding } from "../onboarding/onboardingState";
@@ -3356,7 +3356,7 @@ export async function importTransactions(userId: string, args: Record<string, un
     tracked,
     importJobId
   );
-  const duplicateCount = duplicates.length;
+  let duplicateCount = duplicates.length;
 
   if (transactions.length === 0) {
     return {
@@ -3384,17 +3384,11 @@ export async function importTransactions(userId: string, args: Record<string, un
 
   let globalIndex = 0;
   for (let i = 0; i < transactions.length; i += BATCH_SIZE) {
-    const batch = db.batch();
+    const docs: Array<Record<string, unknown>> = [];
     const chunk = transactions.slice(i, i + BATCH_SIZE);
 
     for (const txData of chunk) {
-      const docRef = db.collection("transactions").doc();
-      transactionIds.push(docRef.id);
-
       const isOverLimit = globalIndex >= overLimitStartIndex;
-      if (isOverLimit) {
-        overLimitTransactionIds.push(docRef.id);
-      }
 
       const dateObj = new Date(txData.date);
       if (isNaN(dateObj.getTime())) {
@@ -3438,11 +3432,19 @@ export async function importTransactions(userId: string, args: Record<string, un
         transactionDoc.quotaExceeded = true;
       }
 
-      batch.set(docRef, transactionDoc);
+      docs.push(transactionDoc);
       globalIndex++;
     }
 
-    await batch.commit();
+    // A row whose External Row Id another call stored since the check above is a
+    // duplicate, decided by the store (createTransactions, #809).
+    (await createTransactions(db, docs)).forEach((id, index) => {
+      if (!id) duplicateCount++;
+      else {
+        transactionIds.push(id);
+        if (docs[index].quotaExceeded) overLimitTransactionIds.push(id);
+      }
+    });
   }
 
   const withinQuotaCount = transactionIds.length - overLimitTransactionIds.length;
