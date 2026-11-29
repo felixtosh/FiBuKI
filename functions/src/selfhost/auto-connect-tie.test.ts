@@ -452,10 +452,123 @@ describe("a File already on last month's same-amount charge (#669)", () => {
     expect((await connectionsOf("f")).map((c) => c.transactionId)).toEqual(["t-may"]);
   });
 
-  it("the upload trigger's own selection is unchanged: it still picks the new charge for the File", async () => {
+});
+
+describe("the File side and two runs at once (#841)", () => {
+  // #669 held a connected File back on the surfaces that start from a
+  // Transaction. The same File refreshed from its own side, and two runs
+  // that both judge it unconnected before either writes, are the two other
+  // ways to a second File Connection. A further instalment on printed
+  // evidence still connects (outstanding-matching.test.ts holds that through
+  // refresh matches and find-receipt), and so does a paired connect (#571,
+  // the case above).
+  async function seedInvoiceOnAprilThenMay() {
+    await seedInvoice("f");
+    await seedCharge("t-apr", "2026-04-01");
+    await connectFile(db as never, ME, { fileId: "f", transactionId: "t-apr" }, { origin: "manual" });
+    await seedCharge("t-may", "2026-05-01");
+  }
+
+  const refresh = (fileId: string) =>
+    (refreshTransactionMatchesCallable as unknown as { run: (req: unknown) => Promise<unknown> }).run({
+      data: { fileId },
+      auth: { uid: ME, token: {} },
+    });
+
+  const findReceipt = (transactionId: string) =>
+    (
+      findReceiptForTransactionCallable as unknown as { run: (req: unknown) => Promise<FindReceiptResult> }
+    ).run({ data: { transactionId }, auth: { uid: ME, token: {} } });
+
+  /**
+   * The other run's connect lands between this run's check and its write:
+   * right before the File Connection writer opens this run's Firestore
+   * transaction, after this run has read the File and judged it unconnected.
+   */
+  async function withOtherRunFirst<T>(otherRun: () => Promise<void>, run: () => Promise<T>): Promise<T> {
+    const real = db.runTransaction.bind(db);
+    let raced = false;
+    (db as unknown as { runTransaction: typeof real }).runTransaction = (async (...args: Parameters<typeof real>) => {
+      if (!raced && String(args[0]).includes("planConnects")) {
+        raced = true;
+        await otherRun();
+      }
+      return real(...args);
+    }) as typeof real;
+    try {
+      return await run();
+    } finally {
+      (db as unknown as { runTransaction: typeof real }).runTransaction = real;
+    }
+  }
+
+  /**
+   * Another run puts the File on April's charge. Of another amount, so the
+   * tie rule cannot be what keeps May's charge free, whenever this run reads.
+   */
+  const otherRunConnectsApril = async () => {
+    await seedCharge("t-apr", "2026-04-01", { amount: -1990 });
+    await connectFile(db as never, ME, { fileId: "f", transactionId: "t-apr", matchConfidence: 95 }, { origin: "auto" });
+  };
+
+  it("the matcher's selection takes no second Transaction for a File already connected", async () => {
     await seedInvoiceOnAprilThenMay();
     const f = await file("f");
-    const { picks } = await selectAutoConnects(db, ME, f, await transactionsForFile(db, ME, f));
-    expect(picked(picks)).toEqual(["t-may"]);
+    const result = await transactionsForFile(db, ME, f);
+    const [scored] = result.matches.filter((m) => m.transactionId === "t-may");
+    expect(scored.confidence).toBeGreaterThanOrEqual(THRESHOLD);
+
+    const { picks, refusals } = await selectAutoConnects(db, ME, f, result);
+
+    expect(picks).toEqual([]);
+    expect(refusals).toEqual([
+      expect.objectContaining({ transactionId: "t-may", reason: expect.stringMatching(/already connected/) }),
+    ]);
+  });
+
+  it("refresh matches on that File connects nothing new and keeps May's charge a suggestion, score unchanged", async () => {
+    await seedInvoiceOnAprilThenMay();
+    const f = await file("f");
+    const [scored] = (await transactionsForFile(db, ME, f)).matches.filter((m) => m.transactionId === "t-may");
+
+    await refresh("f");
+
+    expect((await connectionsOf("f")).map((c) => c.transactionId)).toEqual(["t-apr"]);
+    const may = (await db.collection("transactions").doc("t-may").get()).data()!;
+    expect(may.fileIds).toEqual([]);
+    expect(may.automationHistory ?? []).toEqual([]);
+    const stored = (await file("f")).data.transactionSuggestions as Array<{ transactionId: string; confidence: number }>;
+    expect(stored).toEqual([expect.objectContaining({ transactionId: "t-may", confidence: scored.confidence })]);
+  });
+
+  it("two find-receipt runs over the same File end with one File Connection", async () => {
+    await seedInvoice("f");
+    await seedCharge("t-may", "2026-05-01");
+
+    const result = await withOtherRunFirst(otherRunConnectsApril, () => findReceipt("t-may"));
+
+    expect(result.status).toBe("needs_review");
+    expect((await connectionsOf("f")).map((c) => c.transactionId)).toEqual(["t-apr"]);
+    const may = (await db.collection("transactions").doc("t-may").get()).data()!;
+    expect(may.fileIds).toEqual([]);
+  });
+
+  it("refresh matches and another run over the same File end with one File Connection", async () => {
+    await seedInvoice("f");
+    await seedCharge("t-may", "2026-05-01");
+
+    await withOtherRunFirst(otherRunConnectsApril, () => refresh("f"));
+
+    expect((await connectionsOf("f")).map((c) => c.transactionId)).toEqual(["t-apr"]);
+  });
+
+  it("Partner matching and another run over the same File end with one File Connection", async () => {
+    await seedInvoice("f");
+    await seedCharge("t-may", "2026-05-01");
+
+    const result = await withOtherRunFirst(otherRunConnectsApril, () => matchFilesForPartnerInternal(ME, "p", ["t-may"]));
+
+    expect(result.autoMatched).toBe(0);
+    expect((await connectionsOf("f")).map((c) => c.transactionId)).toEqual(["t-apr"]);
   });
 });

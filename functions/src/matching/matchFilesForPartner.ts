@@ -404,7 +404,8 @@ export async function matchFilesForPartnerInternal(
       // #615: one payment of several of the File, findable as its own class.
       ...(isOutstandingMatch(match) ? { autoConnectReason: "instalment" as const } : {}),
     })),
-    { origin: "auto" }
+    // #841: a File another run connected since it was read stays where it is.
+    { origin: "auto", onlyUnconnectedFile: true }
   );
   scoreOutcomes.forEach((outcome, i) => {
     if (outcome.status === "connected") {
@@ -468,7 +469,7 @@ export async function matchFilesForPartnerInternal(
             matchConfidence: CONFIG.AI_MATCH_CONFIDENCE,
             aiReasoning: match.reasoning,
           })),
-          { origin: "ai" }
+          { origin: "ai", onlyUnconnectedFile: true }
         );
         const aiConnected = aiOutcomes.filter((o) => o.status === "connected").length;
         autoMatched += aiConnected;

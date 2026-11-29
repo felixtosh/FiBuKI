@@ -494,7 +494,9 @@ export async function runTransactionMatching(
   //   a search nominates to several files per transaction. Not on a tie
   //   either (#667): the worker connects a strong suggestion itself, so it
   //   would pick one of the tied Transactions the rule leaves to the User.
-  const tied = refusals.some((r) => r.tie);
+  //   Nor for a File held back because it is already connected (#841), for
+  //   the same reason.
+  const tied = refusals.some((r) => r.tie || r.connected);
   const shouldQueuePartnerBatch = Boolean(fileData.partnerId) && autoMatches.length > 0;
   const shouldQueueSingleFileWorker =
     !fileData.partnerId && autoMatches.length === 0 && !options.nominatedTransactionIds?.length && !tied;
