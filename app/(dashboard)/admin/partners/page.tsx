@@ -33,6 +33,7 @@ function AdminPartnersContent() {
     presetPartnersEnabled,
     presetPartnersLoading,
     togglePresetPartners,
+    syncPresetPartners,
   } = useGlobalPartners();
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -193,6 +194,7 @@ function AdminPartnersContent() {
           presetPartnersEnabled={presetPartnersEnabled}
           presetPartnersLoading={presetPartnersLoading}
           onTogglePresetPartners={togglePresetPartners}
+          onSyncPresetPartners={syncPresetPartners}
         />
       </DetailPanelLayout>
 

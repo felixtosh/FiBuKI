@@ -77,6 +77,7 @@ const ADMIN_CALLS: Array<[string, Record<string, unknown>]> = [
   ["cleanupOrphanedTransactions", { targetUserId: VICTIM, dryRun: false }],
   ["aggregateGlobalInsights", {}],
   ["generatePromotionCandidates", {}],
+  ["syncPresetPartners", {}],
 ];
 
 describe("admin-only callables", () => {
