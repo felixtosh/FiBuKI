@@ -11,7 +11,7 @@ import { defineSecret } from "firebase-functions/params";
 import { getFirestore, Timestamp, FieldValue } from "firebase-admin/firestore";
 import { toDateSafe } from "../utils/toDateSafe";
 import { splitUntracked } from "../fiscalYears/fiscalYears";
-import { splitDuplicates } from "../imports/dedupe";
+import { createTransactions, splitDuplicates } from "../imports/dedupe";
 
 // Define secrets
 const finapiClientId = defineSecret("FINAPI_CLIENT_ID");
@@ -234,8 +234,7 @@ export const syncFinapiTransactions = onCall(
     }
 
     // Create new transactions
-    const batch = db.batch();
-    let imported = 0;
+    const docs: Array<Record<string, unknown>> = [];
     const syncJobId = `finapi_sync_${sourceId}_${Date.now()}`;
 
     // Rows before Tracked From are skipped without asking and counted per fiscal year (#794).
@@ -251,8 +250,7 @@ export const syncFinapiTransactions = onCall(
       tracked.map((tx) => ({ tx, dedupeHash: generateDedupeHash(tx, sourceId), externalRowId: String(tx.id) }))
     );
     for (const { tx, dedupeHash, externalRowId } of fresh) {
-      const txRef = db.collection("transactions").doc();
-      batch.set(txRef, {
+      docs.push({
         userId,
         sourceId,
         date: Timestamp.fromDate(new Date(tx.bankBookingDate)),
@@ -277,16 +275,16 @@ export const syncFinapiTransactions = onCall(
         createdAt: Timestamp.now(),
         updatedAt: Timestamp.now(),
       });
-
-      imported++;
-      if (imported >= 500) break; // Batch limit
     }
 
-    if (imported > 0) {
-      await batch.commit();
-    }
+    // Every fresh row is written, however many (#824): `createTransactions`
+    // splits them into batches itself, so nothing is left for a next sync that
+    // would start after them. A line another sync stored since the split is
+    // refused by the store and skipped (#809).
+    const imported = (await createTransactions(db, docs)).filter(Boolean).length;
 
-    // Update source
+    // Only now, with every row stored, does the last-sync time move: a sync
+    // that failed above leaves it, and the next one fetches the same range.
     await sourceRef.update({
       "apiConfig.lastSyncAt": Timestamp.now(),
       "apiConfig.lastSyncError": FieldValue.delete(),
@@ -294,7 +292,7 @@ export const syncFinapiTransactions = onCall(
 
     return {
       imported,
-      skipped: duplicates.length,
+      skipped: duplicates.length + docs.length - imported,
       total: transactions.length,
       ...untracked,
     };

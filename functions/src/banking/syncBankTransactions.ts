@@ -18,7 +18,7 @@ import type {
 } from "../types/banking-sync";
 import { viennaYear } from "../utils/storedDay";
 import { splitUntracked } from "../fiscalYears/fiscalYears";
-import { splitDuplicates } from "../imports/dedupe";
+import { createTransactions, splitDuplicates } from "../imports/dedupe";
 import { deleteSourceTransactions } from "../transactions/deleteSourceTransactions";
 
 // Define secrets for finAPI credentials
@@ -535,7 +535,7 @@ export const syncBankTransactionsCallable = createCallable<
       sourceId,
       txDocs.filter((t) => !existingHashes.has(t.dedupeHash))
     );
-    const skippedCount = existingHashes.size + idDuplicates.length;
+    let skippedCount = existingHashes.size + idDuplicates.length;
 
     console.log(
       `[syncBankTransactions] ${newTransactions.length} new, ${skippedCount} duplicates`
@@ -544,21 +544,9 @@ export const syncBankTransactionsCallable = createCallable<
     // ========================================================================
     // 10. Batch write new transactions
     // ========================================================================
-    const BATCH_SIZE = 500;
-    let imported = 0;
-
-    for (let i = 0; i < newTransactions.length; i += BATCH_SIZE) {
-      const batch = db.batch();
-      const slice = newTransactions.slice(i, i + BATCH_SIZE);
-
-      for (const tx of slice) {
-        const docRef = db.collection("transactions").doc();
-        batch.set(docRef, tx);
-        imported++;
-      }
-
-      await batch.commit();
-    }
+    // A line another sync stored since the split is refused by the store, not written (#809).
+    const imported = (await createTransactions(db, newTransactions)).filter(Boolean).length;
+    skippedCount += newTransactions.length - imported;
 
     // ========================================================================
     // 11. Create import record for audit

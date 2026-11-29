@@ -21,6 +21,7 @@ import { __resetTriggerShim } from "./trigger-shim";
 import { handleTool } from "../tools/handlers";
 import { connectFiles } from "../fileConnections/writer";
 import { syncBankTransactionsCallable } from "../banking/syncBankTransactions";
+import { transactionIdForExternalRowId } from "../imports/dedupe";
 
 const db = getFirestore();
 const USER = "year-user";
@@ -211,6 +212,23 @@ describe("a bank sync whose start year changed", () => {
     const rows = await db.collection("transactions").where("userId", "==", USER).where("sourceId", "==", SOURCE).get();
     expect(rows.docs.map((d) => d.data()!.name)).toEqual(["From the new start year"]);
     expect((await stored("sources", SOURCE)).apiConfig.syncFromYear).toBe(2024);
+  });
+
+  it("a line synced again takes its Transaction's document id back without the edit history or receipt searches (#809)", async () => {
+    await connectedAccount();
+    // A line an earlier sync stored by finAPI's id, edited and searched since.
+    const id = transactionIdForExternalRowId(SOURCE, "900");
+    await seedTx(id, "2025-06-06", { externalRowId: "900" });
+    const ref = db.collection("transactions").doc(id);
+    await ref.collection("history").doc("h1").set({ previousValues: { name: "Edited" }, changedFields: ["name"] });
+    await ref.collection("searches").doc("s1").set({ precisionSearchQueueId: "q1", status: "completed" });
+    stubFinapi([{ id: 900, bankBookingDate: "2025-06-06", amount: -49.9, purpose: "The same line" }]);
+
+    await sync(2024);
+
+    expect((await ref.get()).data()!.name).toBe("The same line");
+    expect((await ref.collection("history").get()).size).toBe(0);
+    expect((await ref.collection("searches").get()).size).toBe(0);
   });
 
   it("lowers each No-document Category's count as deleting the Bank Account's Transactions does (#799)", async () => {
