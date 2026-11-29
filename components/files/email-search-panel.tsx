@@ -121,12 +121,14 @@ export function EmailSearchPanel({
   // Initialize search query from suggestion and date range from transaction
   useEffect(() => {
     if (suggestedSearch && !searchQuery && !hasSearched) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- seeds the search from the suggestion until the User searches
       setSearchQuery(suggestedSearch);
     }
   }, [suggestedSearch, searchQuery, hasSearched]);
 
   useEffect(() => {
     if (transactionInfo?.date && dateFrom === undefined && dateTo === undefined) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- seeds the date range from the Transaction until the User sets one
       setDateFrom(subDays(transactionInfo.date, 30));
       setDateTo(addDays(transactionInfo.date, 7));
     }

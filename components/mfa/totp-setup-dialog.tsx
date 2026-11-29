@@ -80,6 +80,7 @@ export function TotpSetupDialog({
   // Reset state when dialog opens/closes
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state each time the dialog opens
       setStep("generate");
       setTotpSecret(null);
       setVerificationCode("");

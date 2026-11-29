@@ -271,6 +271,7 @@ export function AddPartnerDialog({
   // Reset form when dialog opens with new initial data
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state each time the dialog opens
       setFormData({
         name: initialData?.name || "",
         aliases: sanitizeAliases(initialData?.aliases || []),

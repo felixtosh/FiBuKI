@@ -95,6 +95,7 @@ export function useUserData() {
   // Realtime listener for user data
   useEffect(() => {
     if (!userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: with nothing to subscribe to, it clears its state instead
       setUserData(null);
       setLoading(false);
       return;

@@ -364,6 +364,7 @@ export function ConnectFileOverlay({
 
   // A new Transaction starts with no drop to report or undo.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state when the shown item changes
     setDropOutcomes(null);
   }, [transaction?.id]);
 
@@ -447,6 +448,7 @@ export function ConnectFileOverlay({
   const showMoreSuggestedQueries = !showAllSuggestions && suggestedQueries.length > suggestionPreviewLimit;
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- collapses the suggestion list when it changes
     setShowAllSuggestions(false);
   }, [open, suggestionsLoading, typedSuggestions.length, suggestedQueries.length]);
 
@@ -604,6 +606,7 @@ export function ConnectFileOverlay({
   // Score attachments using the unified cloud function (debounced)
   useEffect(() => {
     if (allAttachments.length === 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- debounced scoring: with no attachments, clear the scores instead
       setAttachmentSignalsMap(new Map());
       return;
     }
@@ -711,6 +714,7 @@ export function ConnectFileOverlay({
   // Score emails using the unified cloud function
   useEffect(() => {
     if (emails.length === 0 || !transaction) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- scoring: with no emails, clear the scores instead
       setEmailSignalsMap(new Map());
       return;
     }
@@ -1237,6 +1241,7 @@ export function ConnectFileOverlay({
 
     // A suggestion opened from the detail panel arrives selected (#555).
     if (initialFileId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets the overlay when it opens or the Transaction changes, and preselects a suggested File
       setActiveTab("files");
       setSelectedFileId(initialFileId);
     }

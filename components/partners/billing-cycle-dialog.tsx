@@ -124,6 +124,7 @@ export function BillingCycleDialog({ partner, open, onClose }: BillingCycleDialo
   useEffect(() => {
     if (!open) return;
     const declared = partner.billingCycle?.declared ?? [];
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state each time the dialog opens
     setDrafts(declared.length > 0 ? declared.map(toDraft) : [emptyDraft()]);
     setError(null);
   }, [open, partner.billingCycle]);

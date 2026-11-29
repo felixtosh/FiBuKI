@@ -37,6 +37,7 @@ export function usePasskeys() {
   // Real-time listener for passkeys
   useEffect(() => {
     if (!userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: with nothing to subscribe to, it clears its state instead
       setPasskeys([]);
       setLoading(false);
       return;

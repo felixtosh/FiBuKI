@@ -164,6 +164,7 @@ export function usePrecisionSearch({ transactionId, onComplete }: UsePrecisionSe
   // Reset state and stop polling when transactionId changes
   useEffect(() => {
     // Reset to initial state when transaction changes
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state when the shown item changes
     setStatus({
       isSearching: false,
       currentStrategy: null,

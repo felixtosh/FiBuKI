@@ -111,6 +111,7 @@ export function usePartnerBillingCycle(
 
   useEffect(() => {
     if (!userId || !isRecurring) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- with nothing to load, it clears its state instead
       setCharges([]);
       setLoading(false);
       return;

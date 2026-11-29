@@ -49,6 +49,7 @@ export function useUserImport() {
   // Real-time listener for imports
   useEffect(() => {
     if (!userId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: with nothing to subscribe to, it clears its state instead
       setImports([]);
       setLoading(false);
       return;
