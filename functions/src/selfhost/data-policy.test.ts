@@ -14,7 +14,14 @@ process.env.FIBUKI_STORAGE = "memory";
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { __resetFirestoreShim, __whenShimIdle, getFirestore } from "./firestore-shim";
 import { __resetTriggerShim } from "./trigger-shim";
-import { TOP_LEVEL_POLICIES, SUBTREE_POLICIES, SUBTREE_DOC_POLICIES, USER_DOC_POLICY, type CollectionPolicy } from "./data-policy";
+import {
+  TOP_LEVEL_POLICIES,
+  SUBTREE_POLICIES,
+  SUBTREE_DOC_POLICIES,
+  TRANSACTION_HISTORY_POLICY,
+  USER_DOC_POLICY,
+  type CollectionPolicy,
+} from "./data-policy";
 import { startTestDataPlane, type TestServer } from "./test-helpers";
 
 const USER = "policy-user";
@@ -57,6 +64,36 @@ describe("the policy", () => {
 
   it("the users/{uid} document is read-only for the client", () => {
     expect(USER_DOC_POLICY).toEqual(readOnly("authed"));
+  });
+
+  // #849: what the browser may still write, and at which level. None of it is
+  // `owner`: each is scoped by its path (users/{uid}/..., a Transaction's
+  // history under its owned parent) or by the admin claim. Worker jobs lock
+  // with #633.
+  it("the client-writable tables are exactly these, none of them owner-writable", () => {
+    const all: Array<[string, CollectionPolicy]> = [
+      ...Object.entries(TOP_LEVEL_POLICIES),
+      ...Object.entries(SUBTREE_POLICIES).map(([k, p]): [string, CollectionPolicy] => [`users/{uid}/${k}`, p]),
+      ...Object.entries(SUBTREE_DOC_POLICIES).map(([k, p]): [string, CollectionPolicy] => [`users/{uid}/${k}`, p]),
+      ["users/{uid}", USER_DOC_POLICY],
+      ["transactions/{id}/history", TRANSACTION_HISTORY_POLICY],
+    ];
+    const writable = all
+      .filter(([, p]) => [p.create, p.update, p.delete].some((a) => a !== "none"))
+      .map(([name, p]) => `${name} ${p.create}/${p.update}/${p.delete}`);
+    expect(writable.sort()).toEqual([
+      "allowedEmails admin/admin/admin",
+      "globalPartners admin/admin/admin",
+      "promotionCandidates admin/admin/admin",
+      "transactions/{id}/history authed/none/none",
+      "users/{uid}/chatSessions authed/authed/authed",
+      "users/{uid}/notifications none/authed/none",
+      "users/{uid}/settings authed/authed/authed",
+      "users/{uid}/workerRequests authed/authed/authed",
+    ]);
+    for (const [name, p] of all) {
+      expect([p.create, p.update, p.delete] as string[], name).not.toContain("owner");
+    }
   });
 
   it("notifications can only be read and marked read by the client", () => {
