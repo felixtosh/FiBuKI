@@ -562,6 +562,20 @@ describe("the File side and two runs at once (#841)", () => {
     expect((await connectionsOf("f")).map((c) => c.transactionId)).toEqual(["t-apr"]);
   });
 
+  it("refresh matches that loses the race queues no worker for a File without a Partner", async () => {
+    // The worker connects a strong suggestion itself, through tools that do
+    // not hold a connected File back: it would put the File on May's charge.
+    await seedInvoice("f", { partnerId: null });
+    await seedCharge("t-may", "2026-05-01");
+    const [scored] = (await transactionsForFile(db, ME, await file("f"))).matches;
+    expect(scored.confidence).toBeGreaterThanOrEqual(THRESHOLD);
+
+    await withOtherRunFirst(otherRunConnectsApril, () => refresh("f"));
+
+    expect((await connectionsOf("f")).map((c) => c.transactionId)).toEqual(["t-apr"]);
+    expect((await db.collection(`users/${ME}/workerRequests`).get()).docs).toEqual([]);
+  });
+
   it("Partner matching and another run over the same File end with one File Connection", async () => {
     await seedInvoice("f");
     await seedCharge("t-may", "2026-05-01");

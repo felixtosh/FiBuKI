@@ -36,7 +36,12 @@ import { ecbCrossRate, type EcbRateTable } from "../fx/ecbRates";
 import { isSameCurrency } from "../fx/fxPlausibility";
 import { toDateSafe } from "../utils/toDateSafe";
 import { automationScope } from "../fiscalYears/settings";
-import { connectFiles, writeConnectionScores, type ConnectionScore } from "../fileConnections/writer";
+import {
+  FILE_ALREADY_CONNECTED_MESSAGE,
+  connectFiles,
+  writeConnectionScores,
+  type ConnectionScore,
+} from "../fileConnections/writer";
 import { deriveDocumentationState } from "../documents/documentationState";
 import { REMAINDER_CLOSE_TOLERANCE, deriveCoverage, filePaymentTotal, isRemainderClosed } from "./coverage";
 import { readDismissedTransactionIds } from "./dismissedTransactions";
@@ -1514,15 +1519,16 @@ async function receiptPairPartnerIds(
  * origin, so a rejected or over-quota pair is refused there too and only the
  * email domain is learned. A File another run connected since it was read is
  * refused there as well, in the same Firestore transaction as the write
- * (#841). Returns the picks that connected.
+ * (#841). Returns the picks that connected, and those refused for that
+ * reason (`heldConnected`), which a caller holds like a refusal of its own.
  */
 export async function autoConnect(
   db: Db,
   userId: string,
   fileId: string,
   picks: AutoConnectPick[]
-): Promise<AutoConnectPick[]> {
-  if (picks.length === 0) return [];
+): Promise<{ connected: AutoConnectPick[]; heldConnected: AutoConnectPick[] }> {
+  if (picks.length === 0) return { connected: [], heldConnected: [] };
   const outcomes = await connectFiles(
     db,
     userId,
@@ -1536,7 +1542,13 @@ export async function autoConnect(
     })),
     { origin: "auto", onlyUnconnectedFile: true }
   );
-  return picks.filter((_, i) => outcomes[i].status === "connected");
+  return {
+    connected: picks.filter((_, i) => outcomes[i].status === "connected"),
+    heldConnected: picks.filter((_, i) => {
+      const o = outcomes[i];
+      return o.status === "refused" && o.message === FILE_ALREADY_CONNECTED_MESSAGE;
+    }),
+  };
 }
 
 // ============================================================================

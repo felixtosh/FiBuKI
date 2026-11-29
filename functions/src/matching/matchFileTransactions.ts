@@ -438,7 +438,11 @@ export async function runTransactionMatching(
       );
     }
   }
-  const autoMatches = (await autoConnect(db, userId, fileId, picks)).map((p) => p.match);
+  const connectRun = await autoConnect(db, userId, fileId, picks);
+  const autoMatches = connectRun.connected.map((p) => p.match);
+  for (const { match } of connectRun.heldConnected) {
+    console.log(`[TxMatch] Suggestion only for ${match.transactionId}: another run connected the File first`);
+  }
 
   await markComplete(suggestions);
 
@@ -494,9 +498,10 @@ export async function runTransactionMatching(
   //   a search nominates to several files per transaction. Not on a tie
   //   either (#667): the worker connects a strong suggestion itself, so it
   //   would pick one of the tied Transactions the rule leaves to the User.
-  //   Nor for a File held back because it is already connected (#841), for
-  //   the same reason.
-  const tied = refusals.some((r) => r.tie || r.connected);
+  //   Nor for a File held back because it is already connected (#841), by
+  //   the selection or by the writer when another run connected it first,
+  //   for the same reason.
+  const tied = refusals.some((r) => r.tie || r.connected) || connectRun.heldConnected.length > 0;
   const shouldQueuePartnerBatch = Boolean(fileData.partnerId) && autoMatches.length > 0;
   const shouldQueueSingleFileWorker =
     !fileData.partnerId && autoMatches.length === 0 && !options.nominatedTransactionIds?.length && !tied;
