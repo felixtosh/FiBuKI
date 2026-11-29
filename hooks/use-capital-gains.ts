@@ -17,6 +17,7 @@ export function useCapitalGains(year: number) {
   // Realtime listener for the summary document
   useEffect(() => {
     if (!userId || !year) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- realtime listener: with nothing to subscribe to, it clears its state instead
       setSummary(null);
       setLoading(false);
       return;

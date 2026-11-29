@@ -67,6 +67,7 @@ export function UvaFilingPanel({ period, result }: { period: ReportPeriod; resul
   }, [period.year, period.period, period.type, result]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
     load();
   }, [load]);
 
@@ -259,6 +260,7 @@ function MarkFiledDialog({
 
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state each time the dialog opens
       setValues(Object.fromEntries(calculated.map(([code, cents]) => [code, toEuroInput(cents)])));
       setNote("");
       setError(null);

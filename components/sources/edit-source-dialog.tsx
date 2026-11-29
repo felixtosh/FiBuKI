@@ -55,6 +55,7 @@ export function EditSourceDialog({ open, onClose, onSave, source, sources = [] }
   // Initialize form when source changes
   useEffect(() => {
     if (source) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets local state when the shown item changes
       setFormData({
         name: source.name,
         accountKind: source.accountKind || "bank_account",

@@ -27,6 +27,7 @@ export function SearchButton({
 
   // Sync input value when external value changes
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- copies a prop into editable local state when the prop changes
     setInputValue(value);
   }, [value]);
 

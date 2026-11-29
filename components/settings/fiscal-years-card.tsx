@@ -162,6 +162,7 @@ export function FiscalYearsCard() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
     load().catch(() => setMessage({ kind: "error", text: t("saveFailed") }));
   }, [load, t]);
 

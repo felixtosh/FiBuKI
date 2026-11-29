@@ -96,16 +96,21 @@ export function useWorkerQueue(options: UseWorkerQueueOptions = {}) {
   const [isProcessing, setIsProcessing] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
 
-  // Keep a ref to user so callbacks can read the latest value
+  // Keep a ref to user so callbacks can read the latest value. Updated on
+  // commit, not during render: only the scheduler's callbacks read it, and they
+  // run from the listener and the timer below, never during render.
   const userRef = useRef(user);
-  userRef.current = user;
+  useEffect(() => {
+    userRef.current = user;
+  });
 
   // Stable ref for processRequest so onDispatch closure doesn't go stale
   const processRequestRef = useRef<((req: WorkerRequest) => Promise<void>) | null>(null);
 
   // Initialise scheduler once (persists across renders)
   const schedulerRef = useRef<WorkerQueueScheduler<WorkerRequest> | null>(null);
-  if (!schedulerRef.current) {
+  if (schedulerRef.current === null) {
+    // eslint-disable-next-line react-hooks/refs -- lazy init; the callbacks read the refs only when the scheduler dispatches, from the effects below
     schedulerRef.current = new WorkerQueueScheduler<WorkerRequest>(MAX_CONCURRENT, {
       onDispatch: (req) => processRequestRef.current!(req),
       onCancel: (req) => {
@@ -125,7 +130,7 @@ export function useWorkerQueue(options: UseWorkerQueueOptions = {}) {
   }
 
   // Process a single worker request (Firestore claim + /api/worker call)
-  processRequestRef.current = async (request: WorkerRequest): Promise<void> => {
+  const processRequest = async (request: WorkerRequest): Promise<void> => {
     const currentUser = userRef.current;
     if (!currentUser?.uid) return;
 
@@ -206,6 +211,7 @@ export function useWorkerQueue(options: UseWorkerQueueOptions = {}) {
           error: deleteField(),
           lastError: pauseMessage,
           pauseReason: "reauth_required",
+          // eslint-disable-next-line react-hooks/purity -- runs when a request is processed, not during render
           notBeforeAt: Timestamp.fromMillis(Date.now() + retryAfterMs),
           updatedAt: Timestamp.now(),
           ...(result.runId ? { workerRunId: result.runId } : {}),
@@ -264,6 +270,7 @@ export function useWorkerQueue(options: UseWorkerQueueOptions = {}) {
           error: deleteField(),
           lastError: buildReauthPauseMessage(errorMessage),
           pauseReason: "reauth_required",
+          // eslint-disable-next-line react-hooks/purity -- runs when a request is processed, not during render
           notBeforeAt: Timestamp.fromMillis(Date.now() + REAUTH_RETRY_DELAY_MS),
           updatedAt: Timestamp.now(),
         });
@@ -311,6 +318,12 @@ export function useWorkerQueue(options: UseWorkerQueueOptions = {}) {
       console.error(`[WorkerQueue] Failed to update automation history:`, error);
     }
   };
+
+  // The scheduler dispatches through this ref; point it at this render's
+  // processRequest on commit, before the listener below can dispatch.
+  useEffect(() => {
+    processRequestRef.current = processRequest;
+  });
 
   // Listen to pending worker requests
   useEffect(() => {

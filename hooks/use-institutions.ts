@@ -85,6 +85,7 @@ export function useInstitutions({
   }, [countryCode, provider]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
     fetchInstitutions();
   }, [fetchInstitutions]);
 

@@ -107,64 +107,6 @@ export function useBrowserLearnMode(): LearnModeState {
     learnParamsRef.current = null;
   }, []);
 
-  // Listen for extension events via window.postMessage
-  useEffect(() => {
-    function handleMessage(event: MessageEvent) {
-      if (event.source !== window) return;
-      const data = event.data;
-      if (!data || typeof data.type !== "string") return;
-
-      switch (data.type) {
-        case "TAXSTUDIO_LEARN_STARTED":
-          // Extension confirmed learn mode started
-          setRunId(data.runId || null);
-          break;
-
-        case "TAXSTUDIO_LEARN_ACTION":
-          // Real-time action update from extension
-          if (data.action) {
-            setActions((prev) => [...prev, data.action]);
-          }
-          break;
-
-        case "TAXSTUDIO_LEARN_PDF":
-          // PDF detected during learn mode
-          setPdfCount((prev) => prev + 1);
-          break;
-
-        case "TAXSTUDIO_LEARN_COMPLETE":
-          // Tab was closed — just cancel, don't save
-          if (data.tabClosed) {
-            setIsLearning(false);
-            setActions([]);
-            setPdfCount(0);
-            setRunId(null);
-            learnParamsRef.current = null;
-            break;
-          }
-          // Learn mode finished — save recipe
-          handleLearnComplete(
-            data.actions || [],
-            data.pdfCount || 0,
-            data.partnerId,
-            data.invoiceListUrl || null
-          );
-          break;
-
-        case "TAXSTUDIO_LEARN_ERROR":
-          // Extension background not responding
-          setError(data.error || "Extension not responding");
-          setIsLearning(false);
-          learnParamsRef.current = null;
-          break;
-      }
-    }
-
-    window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
-
-  }, []);
-
   async function handleLearnComplete(
     completedActions: RecordedAction[],
     completedPdfCount: number,
@@ -301,6 +243,64 @@ export function useBrowserLearnMode(): LearnModeState {
       learnParamsRef.current = null;
     }
   }
+
+  // Listen for extension events via window.postMessage
+  useEffect(() => {
+    function handleMessage(event: MessageEvent) {
+      if (event.source !== window) return;
+      const data = event.data;
+      if (!data || typeof data.type !== "string") return;
+
+      switch (data.type) {
+        case "TAXSTUDIO_LEARN_STARTED":
+          // Extension confirmed learn mode started
+          setRunId(data.runId || null);
+          break;
+
+        case "TAXSTUDIO_LEARN_ACTION":
+          // Real-time action update from extension
+          if (data.action) {
+            setActions((prev) => [...prev, data.action]);
+          }
+          break;
+
+        case "TAXSTUDIO_LEARN_PDF":
+          // PDF detected during learn mode
+          setPdfCount((prev) => prev + 1);
+          break;
+
+        case "TAXSTUDIO_LEARN_COMPLETE":
+          // Tab was closed — just cancel, don't save
+          if (data.tabClosed) {
+            setIsLearning(false);
+            setActions([]);
+            setPdfCount(0);
+            setRunId(null);
+            learnParamsRef.current = null;
+            break;
+          }
+          // Learn mode finished — save recipe
+          handleLearnComplete(
+            data.actions || [],
+            data.pdfCount || 0,
+            data.partnerId,
+            data.invoiceListUrl || null
+          );
+          break;
+
+        case "TAXSTUDIO_LEARN_ERROR":
+          // Extension background not responding
+          setError(data.error || "Extension not responding");
+          setIsLearning(false);
+          learnParamsRef.current = null;
+          break;
+      }
+    }
+
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+
+  }, []);
 
   return {
     isLearning,

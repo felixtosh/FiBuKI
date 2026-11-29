@@ -142,7 +142,7 @@ export function BillingPlanComparison() {
         successUrl: `${window.location.origin}/settings/billing?upgrade=success`,
         cancelUrl: `${window.location.origin}/settings/billing`,
       });
-      window.location.href = result.checkoutUrl;
+      window.location.assign(result.checkoutUrl);
     } catch (err) {
       console.error("Failed to switch plan:", err);
       setLoading(null);

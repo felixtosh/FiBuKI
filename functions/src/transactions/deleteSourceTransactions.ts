@@ -1,10 +1,13 @@
 /**
- * Deleting Transactions together: every Transaction of a Bank Account (the
+ * Deleting Transactions: every Transaction of a Bank Account (the
  * `deleteTransactionsBySource` callable, a bank sync whose start year changed
- * (#810), and deleting the Bank Account itself, sources/deleteSource.ts), or
- * every Transaction of one Import (imports/deleteImportRecord.ts). Individual
- * Transactions are never deleted (accounting integrity). All four run
- * `deleteTransactionDocs`, so they leave the same state behind (#825).
+ * (#810), and deleting the Bank Account itself, sources/deleteSource.ts),
+ * every Transaction of one Import (imports/deleteImportRecord.ts), the
+ * orphans of a deleted Bank Account (banking/orphanTransactions.ts), or one
+ * Cash Payment the User added by hand (transactions/cashPayment.ts,
+ * ADR-0017). No other single Transaction is ever deleted (accounting
+ * integrity). All six run `deleteTransactionDocs`, so they leave the same
+ * state behind (#825, #839).
  *
  * - Refused whole when one of them is dated in the Closed stretch (#794).
  * - Every File comes off them first, through the File Connection writer
@@ -97,6 +100,8 @@ export interface DeletedSourceTransactions {
   deleted: number;
   /** How many of them the quota's month counted, and gave back. */
   countedTowardQuota: number;
+  /** How many Files were taken off them. */
+  filesUpdated: number;
 }
 
 /**
@@ -144,7 +149,7 @@ export async function deleteTransactionDocs(
   detach: DetachTransactionsOptions = {},
   { leftovers = true }: DeleteTransactionDocsOptions = {}
 ): Promise<DeletedSourceTransactions> {
-  if (docs.length === 0) return { deleted: 0, countedTowardQuota: 0 };
+  if (docs.length === 0) return { deleted: 0, countedTowardQuota: 0, filesUpdated: 0 };
 
   // Filed years keep their evidence (#794): refused whole, before anything is taken apart.
   await assertNotClosed(
@@ -156,18 +161,20 @@ export async function deleteTransactionDocs(
 
   let deleted = 0;
   let countedTowardQuota = 0;
+  let filesUpdated = 0;
   for (let i = 0; i < docs.length; i += BATCH_SIZE) {
     const chunk = docs.slice(i, i + BATCH_SIZE);
     const rows = chunk.map((d) => d.data());
 
     // Take every File off these Transactions first, through the File
     // Connection writer (#612), so no File keeps listing a deleted one.
-    await detachTransactions(
+    const detached = await detachTransactions(
       db,
       userId,
       chunk.map((d) => ({ id: d.id, data: d.data() })),
       detach
     );
+    filesUpdated += detached.filesUpdated;
 
     // The rows and the counts that held them go in one batch: a count never
     // disagrees with the Transactions still stored.
@@ -182,5 +189,5 @@ export async function deleteTransactionDocs(
     if (leftovers) await deleteTransactionLeftovers(db, chunk.map((d) => d.id));
   }
 
-  return { deleted, countedTowardQuota };
+  return { deleted, countedTowardQuota, filesUpdated };
 }

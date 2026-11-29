@@ -258,6 +258,7 @@ export default function AdminUsersPage() {
 
   // Always load admins on mount
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads on mount and when its inputs change; the loader sets its own loading and result state
     loadAdmins();
   }, [loadAdmins]);
 

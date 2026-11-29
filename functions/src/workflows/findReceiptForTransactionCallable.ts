@@ -22,6 +22,7 @@ import {
 } from "../gmail/searchGmailCallable";
 import { defineSecret } from "firebase-functions/params";
 import { performConnectFileToTransaction } from "../files/connectFileToTransaction";
+import { FILE_ALREADY_CONNECTED_MESSAGE } from "../fileConnections/writer";
 import {
   findReceiptForTransaction,
   type FindReceiptResult,
@@ -76,12 +77,21 @@ export const findReceiptForTransactionCallable = createCallable<
         connectFileToTransaction: async ({ fileId, transactionId, matchConfidence, connectionType, autoConnectReason }) => {
           // The connect the UI makes, Copy refusal, Partner sync and learning
           // included. The reason travels beside the request, never in it: the
-          // callable's request takes none (#716).
-          await performConnectFileToTransaction(
-            ctx,
-            { fileId, transactionId, connectionType, matchConfidence },
-            autoConnectReason ? { autoConnectReason } : {}
-          );
+          // callable's request takes none (#716). The File is judged
+          // unconnected again inside the write (#841), so two runs at once
+          // leave it on one Transaction.
+          try {
+            await performConnectFileToTransaction(
+              ctx,
+              { fileId, transactionId, connectionType, matchConfidence },
+              { ...(autoConnectReason ? { autoConnectReason } : {}), onlyUnconnectedFile: true }
+            );
+          } catch (err) {
+            if (err instanceof HttpsError && err.message === FILE_ALREADY_CONNECTED_MESSAGE) {
+              return { fileId, connected: false };
+            }
+            throw err;
+          }
           return { fileId };
         },
       }
