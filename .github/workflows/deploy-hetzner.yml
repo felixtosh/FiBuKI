@@ -58,13 +58,17 @@ concurrency:
 permissions:
   contents: read
 
-# Deliberately left to PR CI (ci.yml), not run here: the real-Postgres + S3
-# self-host shards (compose services, sequential, minutes each: the PGlite
-# shards below cover the same suite), the API auth smoke, the extension's jest,
-# the Firestore parity suite (Java emulator; Firestore no longer serves
-# fibuki.com), and the Dockerfile / corpus / design-system script checks (a pull
-# request that breaks one cannot merge). The four checks #845 named (functions
-# unit tests, lint:strings, test:node, component tests) run in the gate below.
+# Deliberately left to PR CI (ci.yml), not run here. PR CI is not a required
+# check on main (a red pull request can merge), so each of these is an accepted
+# risk, with its reason:
+#  - real-Postgres + S3 self-host shards: the PGlite shards below run the same
+#    suite, and these take minutes on compose services.
+#  - extension jest: the extension does not ship to fibuki.com.
+#  - Firestore parity: Firestore no longer serves fibuki.com.
+#  - API auth smoke, and the Dockerfile / corpus / design-system script checks:
+#    cheap, a miss is small; accepted.
+# The four checks #845 named (functions unit tests, lint:strings, test:node,
+# component tests) run in the gate below.
 
 jobs:
   gate-app:
