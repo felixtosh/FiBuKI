@@ -220,18 +220,18 @@ describe("writes", () => {
   });
 
   it("updateDoc applies increment / arrayRemove / deleteField", async () => {
-    await seed("noReceiptCategories/c1", {
+    await seed("partners/c1", {
       userId: USER, name: "Fees", useCount: 2, examples: ["a", "b"], stale: true,
     });
     await drainTriggers();
 
-    await updateDoc(doc(db, "noReceiptCategories", "c1"), {
+    await updateDoc(doc(db, "partners", "c1"), {
       useCount: increment(1),
       examples: arrayRemove("a"),
       stale: deleteField(),
     });
 
-    const stored = (await serverDb.collection("noReceiptCategories").doc("c1").get()).data()!;
+    const stored = (await serverDb.collection("partners").doc("c1").get()).data()!;
     expect(stored.useCount).toBe(3);
     expect(stored.examples).toEqual(["b"]);
     expect("stale" in stored).toBe(false);

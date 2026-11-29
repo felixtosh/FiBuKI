@@ -16,7 +16,8 @@ import { createFileRecord } from "../files/createFileRecord";
 import { performDeleteFile } from "../files/deleteFile";
 import { connectFiles, unlinkFile } from "../fileConnections/writer";
 import { transactionSuggestionsActivity } from "../matching/suggestionActivity";
-import { assignNoReceiptCategoryToTransaction } from "../matching/assignNoReceiptCategory";
+import { assignNoReceiptCategoryToTransaction } from "../noReceiptCategories/categories";
+import { setNoReceiptCategoryForTransactionsCallable } from "../noReceiptCategories/callables";
 import { bulkUpdateTransactionsCallable } from "../transactions/bulkUpdateTransactions";
 import { assignPartnerToFile, removePartnerFromFile } from "../files/filePartner";
 import { mergeUserPartnersInternal } from "../partners/mergeUserPartners";
@@ -173,7 +174,15 @@ describe("Transactions: categories, the agent, bulk edits (#752 part 2)", () => 
 
   it("a bulk edit from the agent logs each row as AI", async () => {
     await (bulkUpdateTransactionsCallable as unknown as { run: (r: unknown) => Promise<unknown> }).run({
-      data: { ids: ["t1"], data: { noReceiptCategoryId: "c1", noReceiptCategoryMatchedBy: "manual" }, actor: "ai" },
+      data: { ids: ["t1"], data: { description: "Kontofuehrung Q1" }, actor: "ai" },
+      auth: { uid: ME, token: {} },
+    });
+    expect((await log("transactions", "t1"))[0]).toMatchObject({ type: "transaction_edited", actor: "ai" });
+  });
+
+  it("the agent's bulk category edit logs each row as AI", async () => {
+    await (setNoReceiptCategoryForTransactionsCallable as unknown as { run: (r: unknown) => Promise<unknown> }).run({
+      data: { ids: ["t1"], categoryId: "c1" },
       auth: { uid: ME, token: {} },
     });
     expect((await log("transactions", "t1"))[0]).toMatchObject({ type: "category_assigned", actor: "ai" });

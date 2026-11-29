@@ -36,6 +36,8 @@ const LOCKED_TOP_LEVEL = [
   // Their last browser writers (dead ones) went with #634 and #635.
   "sources",
   "files",
+  // Written only by the No-document Categories module (#629).
+  "noReceiptCategories",
 ] as const;
 
 describe("the policy", () => {
@@ -86,6 +88,7 @@ describe("the data plane enforces it", () => {
     ["transactions/tx-1", { userId: USER, sourceId: "s-1", name: "Vendor", amount: -100 }],
     ["sources/s-1", { userId: USER, name: "Giro", type: "manual", isActive: true }],
     ["files/f-1", { userId: USER, fileName: "invoice.pdf", transactionIds: [] }],
+    ["noReceiptCategories/c-1", { userId: USER, name: "Bank fees", templateId: "bank-fees", transactionCount: 3, isActive: true }],
     [`users/${USER}/reports/r-1`, { status: "draft" }],
     [`users/${USER}/settings/userData`, { personalEntity: { name: "Max Muster" }, finanzonline: { isConfigured: true } }],
     [`users/${USER}`, { email: "me@example.test" }],

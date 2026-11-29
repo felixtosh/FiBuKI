@@ -234,7 +234,7 @@ describe("data plane: write", () => {
   });
 
   it("update: increment/arrayRemove/deleteField sentinels against the real store", async () => {
-    await db.collection("noReceiptCategories").doc("c-1").set({
+    await db.collection("partners").doc("c-1").set({
       userId: USER, name: "Fees", useCount: 2, examples: ["a", "b"], stale: true,
     });
     await drainTriggers();
@@ -242,7 +242,7 @@ describe("data plane: write", () => {
     const r = await call("write", {
       ops: [{
         type: "update",
-        path: "noReceiptCategories/c-1",
+        path: "partners/c-1",
         data: {
           useCount: { __sv: "increment", n: 1 },
           examples: { __sv: "arrayRemove", v: ["a"] },
@@ -252,7 +252,7 @@ describe("data plane: write", () => {
     });
     expect(r.status).toBe(200);
 
-    const doc = (await db.collection("noReceiptCategories").doc("c-1").get()).data()!;
+    const doc = (await db.collection("partners").doc("c-1").get()).data()!;
     expect(doc.useCount).toBe(3);
     expect(doc.examples).toEqual(["b"]);
     expect("stale" in doc).toBe(false);

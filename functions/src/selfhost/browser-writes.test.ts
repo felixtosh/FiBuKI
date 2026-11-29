@@ -44,7 +44,6 @@ type Allowances = Record<string, { count: number; why: string }>;
  * write calls it holds today, and why or which ticket moves them.
  */
 const BROWSER_ALLOWED: Allowances = {
-  "lib/operations/category-ops.ts": { count: 7, why: "No-document Categories (#629, #630); their Transaction writes are callables (#794)" },
   "lib/operations/chat-ops.ts": { count: 5, why: "chat sessions stay writable (ADR-0016)" },
   "lib/operations/email-integration-ops.ts": { count: 1, why: "removeEmailPatternFromPartner: Partner email learning (#631)" },
   "lib/operations/invite-ops.ts": { count: 3, why: "allowed emails: an admin table, admins only (ADR-0016)" },

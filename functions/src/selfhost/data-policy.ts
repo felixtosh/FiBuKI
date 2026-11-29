@@ -50,7 +50,9 @@ export const TOP_LEVEL_POLICIES: Readonly<Record<string, CollectionPolicy>> = {
   // Files: every change is a callable; the browser's last writer is gone (#635).
   files: ownerReadOnly,
   partners: ownerCrud,
-  noReceiptCategories: ownerCrud,
+  // No-document Categories: written only by their module on the server
+  // (functions/src/noReceiptCategories, #629).
+  noReceiptCategories: ownerReadOnly,
   // File Connections are written only by their one writer on the server (#612).
   fileConnections: ownerReadOnly,
 

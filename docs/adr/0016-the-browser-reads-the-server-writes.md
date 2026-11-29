@@ -46,5 +46,7 @@ route breaks the day its table locks. It moves to the admin SDK with its table.
   queue, reports, and update on the user document. #711 locked create on the user
   document, and create and delete on notifications; a notification update may write
   only `readAt` (the policy's `updateFields`). #634 and #635 locked Bank Accounts
-  (`sources`) and Files once their last writers, dead ones, were deleted. The other tables lock with the child
+  (`sources`) and Files once their last writers, dead ones, were deleted. #629 locked
+  No-document Categories: their module (`functions/src/noReceiptCategories/`) is the
+  only writer, and #630 moved MCP, the chat agent and automatic matching onto it. The other tables lock with the child
   tickets of #624 that move their last writer.
