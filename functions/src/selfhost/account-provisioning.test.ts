@@ -13,7 +13,7 @@
  *     the store listAdmins/listAllUsers read. Panel and guard then agree.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from "vitest";
 import {
   getFirestore,
   __rawSqlForTest,
@@ -27,6 +27,15 @@ import {
   __resetEnsureAccountForTests,
 } from "./ensure-account";
 import { PLANS, resolvePlanId, hasFeature } from "../billing/config";
+import type { PlanId, PlanFeatureKey } from "../billing/config";
+
+// The browser's import. Named with its extension: a stale compiled
+// types/billing.js sits beside the .ts and vite resolves .js first.
+let browserHasFeature: typeof hasFeature;
+beforeAll(async () => {
+  const spec = "@/types/billing.ts";
+  ({ hasFeature: browserHasFeature } = await import(spec));
+});
 
 const db = getFirestore();
 
@@ -100,7 +109,9 @@ describe("envPlanOverride (FIBUKI_PLAN, decision on #159)", () => {
     // RELATIVE specifier too, or the gates silently run the Firebase no-op
     // module and a stale subscription row keeps gating features.
     expect(resolvePlanId("free")).toBe("pro");
-    expect(hasFeature("free", "aiExtraction")).toBe(true);
+    // hasFeature reads the plan it is given (#843): a gate resolves it first.
+    expect(hasFeature(resolvePlanId("free"), "aiExtraction")).toBe(true);
+    expect(hasFeature("free", "aiExtraction")).toBe(false);
   });
 });
 
@@ -159,6 +170,33 @@ describe("ensureAccount: first login provisions the account records (#159 findin
     expect(fresh.plan).toBe("free");
     expect(fresh.aiUsageCurrentPeriodEur).toBe(0);
   });
+});
+
+describe("one hasFeature, the lever told to the browser by the server (#843)", () => {
+  it("is one function: the browser's import is the server's", () => {
+    expect(browserHasFeature).toBe(hasFeature);
+  });
+
+  // The browser reads subscriptions/<uid>.plan through the data plane, and every
+  // verified request runs ensureAccount first (server.ts), which re-points the
+  // stored plan at FIBUKI_PLAN. So the plan the browser hands hasFeature is the
+  // lever's, sent by the server, with no NEXT_PUBLIC copy.
+  for (const lever of ["free", "data", "smart", "pro", "full"]) {
+    it(`with FIBUKI_PLAN=${lever}, browser and server answer the same for every feature`, async () => {
+      process.env.FIBUKI_PLAN = lever;
+      const stale = lever === "free" ? "pro" : "free";
+      await db.collection("subscriptions").doc("u-lever").set({ userId: "u-lever", plan: stale });
+
+      await ensureAccount({ uid: "u-lever", token: {} }, { syncAdminClaim: false });
+      const browserPlan = (await db.collection("subscriptions").doc("u-lever").get()).data()!.plan as PlanId;
+
+      for (const feature of Object.keys(PLANS.pro.planFeatures) as PlanFeatureKey[]) {
+        // The server's gate: the stored plan under the lever (tools/handlers.ts).
+        const server = hasFeature(resolvePlanId(stale), feature);
+        expect({ feature, allowed: browserHasFeature(browserPlan, feature) }).toEqual({ feature, allowed: server });
+      }
+    });
+  }
 });
 
 describe("ensureAccount: one admin identity source (#159 finding 3)", () => {
