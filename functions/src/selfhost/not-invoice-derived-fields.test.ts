@@ -47,7 +47,7 @@ import { markFileAsNotInvoice, unmarkFileAsNotInvoice } from "../tools/handlers"
 
 const db = getFirestore();
 const ME = "not-invoice-derived-me";
-const STORAGE_PATH = "uploads/not-invoice-derived.jpg";
+const STORAGE_PATH = `files/${ME}/not-invoice-derived.jpg`;
 
 const day = (iso: string) => Timestamp.fromDate(new Date(`${iso}T00:00:00Z`));
 

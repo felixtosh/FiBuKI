@@ -20,6 +20,7 @@ import { getStorage } from "firebase-admin/storage";
 import { PDFDocument } from "pdf-lib";
 import { createCallable, HttpsError } from "../utils/createCallable";
 import { buildDownloadUrl } from "../utils/buildDownloadUrl";
+import { isOwnObject, objectNotFound } from "../utils/storage-ownership";
 import { sniffMimeTypeStrict } from "../extraction/geminiParser";
 import { createFileRecord, findFileByContentHash } from "./createFileRecord";
 import { generatedInvoiceRefusal } from "./generatedInvoiceGuard";
@@ -211,6 +212,10 @@ export async function performSplitFile(
     throw new SplitRefusal("failed-precondition", "This File has no stored document to split.");
   }
 
+  // Only the File owner's own object: a path elsewhere fails as a missing one.
+  if (!isOwnObject(fileData.userId, fileData.storagePath)) {
+    throw objectNotFound(fileData.storagePath);
+  }
   const bucket = getStorage().bucket();
   const [bytes] = await bucket.file(fileData.storagePath).download();
   const source = await loadSplittablePdf(bytes);

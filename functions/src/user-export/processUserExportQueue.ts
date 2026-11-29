@@ -10,6 +10,7 @@ import {
   QueryDocumentSnapshot,
 } from "firebase-functions/v2/firestore";
 import { buildDownloadUrl } from "../utils/buildDownloadUrl";
+import { isOwnObject } from "../utils/storage-ownership";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
@@ -539,6 +540,8 @@ async function addStorageFiles(
 
     const storagePath = file.storagePath as string;
     if (!storagePath) continue;
+    // Only the File owner's own objects (the Files are the exporting User's).
+    if (!isOwnObject(file.userId, storagePath)) continue;
 
     try {
       const storageFile = bucket.file(storagePath);

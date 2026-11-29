@@ -52,6 +52,7 @@ export {
 export type { ReconciliationResult } from "./lineItemReconciliation";
 import { pdfPageCount, splitSuggestionFor } from "../files/splitSuggestion";
 import { applyFactChange } from "../fileFacts/applyFactChange";
+import { isOwnObject, objectNotFound } from "../utils/storage-ownership";
 import type {
   ExtractedCounterparty,
   ExtractedFacts,
@@ -201,6 +202,10 @@ export async function runExtraction(
   const storagePath = fileData.storagePath as string;
   if (!storagePath) {
     throw new Error("No storage path found for file");
+  }
+  // Only the File owner's own object: a path elsewhere fails as a missing one.
+  if (!isOwnObject(fileData.userId, storagePath)) {
+    throw objectNotFound(storagePath);
   }
 
   const storage = getStorage();

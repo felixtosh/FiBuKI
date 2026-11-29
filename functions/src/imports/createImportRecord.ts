@@ -6,6 +6,7 @@
 
 import { Timestamp, FieldValue } from "firebase-admin/firestore";
 import { createCallable, HttpsError } from "../utils/createCallable";
+import { isOwnUpload } from "../utils/storage-ownership";
 import { validateFieldMappings, type StoredFieldMapping } from "./fieldMappings";
 
 interface ParseOptions {
@@ -58,6 +59,11 @@ export const createImportRecordCallable = createCallable<
         "invalid-argument",
         "importJobId, sourceId, and fileName are required"
       );
+    }
+    // The CSV is the caller's own upload (lib/operations/csv-storage-ops.ts);
+    // the Import's delete follows this path.
+    if (csvStoragePath != null && !isOwnUpload(ctx.userId, csvStoragePath, "csvImports")) {
+      throw new HttpsError("invalid-argument", "csvStoragePath must be an upload in your own csvImports folder");
     }
     const fieldMappings = request.fieldMappings == null ? request.fieldMappings : validateFieldMappings(request.fieldMappings);
 

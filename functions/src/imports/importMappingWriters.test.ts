@@ -115,7 +115,7 @@ describe("createDraftImport", () => {
     sourceId: "s1",
     fileName: "bank.csv",
     csvHash: "hash-new",
-    csvStoragePath: "imports/bank.csv",
+    csvStoragePath: `csvImports/${USER}/draft.csv`,
     csvDownloadUrl: "https://example.test/bank.csv",
     parseOptions: {},
     detectedHeaders: ["Datum", "Notiz"],

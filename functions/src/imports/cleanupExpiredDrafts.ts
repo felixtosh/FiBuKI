@@ -8,6 +8,7 @@ import { toDateSafe } from "../utils/toDateSafe";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
+import { isOwnObject } from "../utils/storage-ownership";
 
 const BATCH_SIZE = 100;
 
@@ -49,7 +50,8 @@ export const cleanupExpiredDrafts = onSchedule(
 
       try {
         // Delete CSV file from storage if it exists
-        if (data.csvStoragePath) {
+        // Only the Import owner's own object is deleted.
+        if (data.csvStoragePath && isOwnObject(data.userId, data.csvStoragePath)) {
           try {
             await bucket.file(data.csvStoragePath).delete();
             console.log(

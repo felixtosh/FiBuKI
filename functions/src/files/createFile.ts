@@ -6,8 +6,12 @@
  * UI paths send.
  */
 
+import { randomUUID } from "crypto";
 import { Timestamp } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
 import { createCallable, HttpsError } from "../utils/createCallable";
+import { buildDownloadUrl } from "../utils/buildDownloadUrl";
+import { isOwnFileUpload } from "../utils/storage-ownership";
 import { createFileRecord, MissingContentHashError } from "./createFileRecord";
 
 interface CreateFileRequest {
@@ -16,7 +20,9 @@ interface CreateFileRequest {
     fileType: string;
     fileSize: number;
     storagePath: string;
-    downloadUrl: string;
+    /** Sent by older clients; ignored, the server builds it from storagePath. */
+    downloadUrl?: string;
+    /** Ignored: a stored URL is not a client's to set. */
     thumbnailUrl?: string;
     /** SHA-256 of the stored bytes. Required — see createFileRecord. */
     contentHash: string;
@@ -63,9 +69,24 @@ export const createFileCallable = createCallable<
     if (!data?.storagePath) {
       throw new HttpsError("invalid-argument", "storagePath is required");
     }
-    if (!data?.downloadUrl) {
-      throw new HttpsError("invalid-argument", "downloadUrl is required");
+    // A File points only at the caller's own upload; the readers of its bytes
+    // (extraction, split, export, purge) follow this path (storage-ownership.ts).
+    if (!isOwnFileUpload(ctx.userId, data.storagePath)) {
+      throw new HttpsError("invalid-argument", "storagePath must be an upload in your own files folder");
     }
+
+    // The download URL is the server's to build, as every other File writer
+    // does; the one a client sends is not stored.
+    const bucket = getStorage().bucket();
+    let downloadToken: string | undefined;
+    try {
+      const [meta] = await bucket.file(data.storagePath).getMetadata();
+      const tokens = (meta.metadata as Record<string, unknown> | undefined)?.firebaseStorageDownloadTokens;
+      if (typeof tokens === "string" && tokens) downloadToken = tokens.split(",")[0];
+    } catch {
+      // No metadata to read: the self-host URL carries no token anyway.
+    }
+    const downloadUrl = buildDownloadUrl(bucket.name, data.storagePath, downloadToken ?? randomUUID());
 
     const now = Timestamp.now();
 
@@ -76,7 +97,7 @@ export const createFileCallable = createCallable<
       fileType: data.fileType || "application/octet-stream",
       fileSize: data.fileSize || 0,
       storagePath: data.storagePath,
-      downloadUrl: data.downloadUrl,
+      downloadUrl,
       extractionComplete: false,
       transactionIds: [],
       uploadedAt: now,
@@ -84,8 +105,8 @@ export const createFileCallable = createCallable<
       updatedAt: now,
     };
 
-    // Add optional fields only if they have values
-    if (data.thumbnailUrl) newFile.thumbnailUrl = data.thumbnailUrl;
+    // Add optional fields only if they have values. A thumbnail URL is a
+    // stored path too, and no client sends one: it is not taken.
     if (data.contentHash) newFile.contentHash = data.contentHash;
     if (data.sourceType) newFile.sourceType = data.sourceType;
     if (data.sourceSearchPattern) newFile.sourceSearchPattern = data.sourceSearchPattern;

@@ -20,7 +20,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import express from "express";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { createStorageRoutes } from "../storage-routes";
+import { createStorageRoutes, mayReach } from "../storage-routes";
 import { _resetStorageForTests, getStorage } from "../storage-shim";
 
 const OWNER = "owner-5e1f";
@@ -54,6 +54,8 @@ const PREFIXES: Array<{ path: (uid: string) => string; write: boolean }> = [
   { path: (u) => `bmd-exports/${u}/exp-1/fibuki-bmd-export-2026-03-04.zip`, write: false },
   { path: (u) => `thumbnails/${u}/1_x.png`, write: false },
   { path: (u) => `receipts/${u}/1_x.pdf`, write: false },
+  { path: (u) => `imports/${u}/imp-1.csv`, write: false },
+  { path: (u) => `exports/${u}/x.zip`, write: false },
 ];
 
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
@@ -152,11 +154,19 @@ describe.each(PREFIXES)("the blob plane on $path", ({ path: pathOf, write }) => 
   });
 });
 
+describe("a uid that is not one path segment reaches nothing", () => {
+  it.each(["a/b", ".", "..", ""])("%j", (uid) => {
+    expect(mayReach(uid, "files/a/b/1_x.pdf", false)).toBe(false);
+    expect(mayReach(uid, `files/${uid}/1_x.pdf`, false)).toBe(false);
+    expect(mayReach(uid, `files/${uid}/1_x.pdf`, true)).toBe(false);
+  });
+});
+
 describe("a path on no prefix the app uses", () => {
   it.each([
     `${OWNER}/1_x.pdf`,
     `files/1_x.pdf`,
-    `exports/${OWNER}/x.zip`,
+    `bank-exports/${OWNER}/x.zip`,
     `files/${OWNER}`,
     `misc/files/${OWNER}/1_x.pdf`,
   ])("%s is refused for every caller", async (path) => {

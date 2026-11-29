@@ -5,6 +5,7 @@
 
 import { getStorage } from "firebase-admin/storage";
 import { createCallable, HttpsError } from "../utils/createCallable";
+import { isOwnObject } from "../utils/storage-ownership";
 import { deleteTransactionDocs } from "../transactions/deleteSourceTransactions";
 import { assertNotClosed } from "../fiscalYears/fiscalYears";
 import { toDateSafe } from "../utils/toDateSafe";
@@ -60,7 +61,8 @@ export const deleteImportRecordCallable = createCallable<
     );
 
     // Delete CSV file from storage if it exists
-    if (importData.csvStoragePath) {
+    // Only the Import owner's own object is deleted.
+    if (importData.csvStoragePath && isOwnObject(ctx.userId, importData.csvStoragePath)) {
       try {
         const bucket = getStorage().bucket();
         await bucket.file(importData.csvStoragePath).delete();

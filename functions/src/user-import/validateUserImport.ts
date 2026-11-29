@@ -4,6 +4,7 @@
  */
 
 import { createCallable, HttpsError } from "../utils/createCallable";
+import { isOwnUpload } from "../utils/storage-ownership";
 import { getStorage } from "firebase-admin/storage";
 import { FieldValue } from "firebase-admin/firestore";
 import * as unzipper from "unzipper";
@@ -38,7 +39,7 @@ export const validateUserImportCallable = createCallable<
     }
 
     // Verify the upload path belongs to this user
-    if (!uploadPath.startsWith(`user-imports/${userId}/`)) {
+    if (!isOwnUpload(userId, uploadPath, "user-imports")) {
       throw new HttpsError("permission-denied", "Invalid upload path");
     }
 

@@ -75,7 +75,8 @@ Things that cost real time to find. All of `fibuki.com` runs the self-host stack
   and `NEXT_PUBLIC_FUNCTIONS_URL=http://localhost:8788` (server-side callables, e.g.
   the chat's tools; without it they fall back to a dead Firebase emulator).
   Dev login: `FIBUKI_DEV_UID` (API) plus `NEXT_PUBLIC_FIBUKI_DEV_UID` /
-  `NEXT_PUBLIC_FIBUKI_DEV_EMAIL` (web). AI keys and `GOOGLE_CLOUD_PROJECT` go in
+  `NEXT_PUBLIC_FIBUKI_DEV_EMAIL` (web); the two uids must be equal, since
+  `/__storage` serves a User only paths under their own uid and uploads 404 otherwise. AI keys and `GOOGLE_CLOUD_PROJECT` go in
   `functions/.env.local` (gitignored); without them CSV import's AI column
   matching fails. The API loads code at start: restart it after a pull.
 - **One tenant, many users.** `getTenantId()` is per deployment, so every

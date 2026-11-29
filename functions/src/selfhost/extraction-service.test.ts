@@ -117,7 +117,7 @@ function notFinancial(reason: string): FakeReply {
 
 const db = getFirestore();
 const USER = "service-test-user";
-const STORAGE_PATH = "uploads/service-test.pdf";
+const STORAGE_PATH = `files/${USER}/service-test.pdf`;
 const PDF_BYTES = Buffer.from("%PDF-1.4\n%a document that never leaves for Gemini\n");
 const RKSV = "_R1-AT0_K1_42_2026-01-02T10:00:00_12,00_0,00_0,00_0,00_0,00_x_y_z_sig";
 const EPC = "BCD\n002\n1\nSCT\n\nLieferant GmbH\nAT611904300234573201\nEUR12.00\n";

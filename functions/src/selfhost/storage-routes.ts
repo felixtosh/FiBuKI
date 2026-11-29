@@ -24,6 +24,7 @@
 import express from "express";
 import type { NextFunction, Request, Response, Router } from "express";
 import { getStorage } from "./storage-shim";
+import { mayReach, objectNotFound } from "../utils/storage-ownership";
 import { makeRateLimiter } from "./rate-limit";
 import type { AuthData } from "./https-shim";
 import type { TokenVerifier } from "./host";
@@ -69,48 +70,16 @@ function assertSafePath(path: string): void {
 /**
  * Which objects a signed-in User may reach through this route: their own, on
  * the prefixes the app uses, with the methods it uses there. `{uid}` is where
- * the owner's uid sits; at least one segment must follow the prefix. Anything
- * not on this table is refused for every caller. The server's own writers
- * (exports, split Files, thumbnails) use the storage SDK, not this route, so
- * their prefixes are read-only here.
- *
- *   prefix                 read  write/delete  written by
- *   files/{uid}/           yes   yes           the browser's uploads; every server File writer
- *   users/{uid}/files/     yes   no            splitFile, the upload tool
- *   csvImports/{uid}/      yes   yes           a CSV import's source file (lib/operations/csv-storage-ops.ts)
- *   user-imports/{uid}/    yes   yes           an account import's ZIP (hooks/use-user-import.ts)
- *   user-exports/{uid}/    yes   no            the account export job
- *   bmd-exports/{uid}/     yes   no            the BMD export job
- *   thumbnails/{uid}/      yes   no            older accounts' thumbnails
- *   receipts/{uid}/        yes   no            older accounts' receipts
+ * the owner's uid sits. The table is utils/storage-ownership.ts, shared with
+ * the server's own readers of a stored path; anything not on it is refused
+ * for every caller. The server's own writers (exports, split Files,
+ * thumbnails) use the storage SDK, not this route, so their prefixes are
+ * read-only here.
  */
-const OWN_OBJECTS: ReadonlyArray<{ prefix: readonly string[]; write: boolean }> = [
-  { prefix: ["files", "{uid}"], write: true },
-  { prefix: ["users", "{uid}", "files"], write: false },
-  { prefix: ["csvImports", "{uid}"], write: true },
-  { prefix: ["user-imports", "{uid}"], write: true },
-  { prefix: ["user-exports", "{uid}"], write: false },
-  { prefix: ["bmd-exports", "{uid}"], write: false },
-  { prefix: ["thumbnails", "{uid}"], write: false },
-  { prefix: ["receipts", "{uid}"], write: false },
-];
-
-/** Whether `uid` may read (or, with `write`, write and delete) the object at `path`. */
-export function mayReach(uid: string, path: string, write: boolean): boolean {
-  if (!uid) return false;
-  const segments = path.split("/");
-  return OWN_OBJECTS.some(
-    (rule) =>
-      (rule.write || !write) &&
-      segments.length > rule.prefix.length &&
-      rule.prefix.every((seg, i) => (seg === "{uid}" ? segments[i] === uid : segments[i] === seg)),
-  );
-}
+export { mayReach };
 
 /** The route's answer for a missing object, given for one the caller may not reach too. */
-function notFoundError(path: string): Error {
-  return Object.assign(new Error(`No such object: ${path}`), { code: 404 });
-}
+const notFoundError = objectNotFound;
 
 /** The verified caller's uid, set by the auth middleware below. */
 function callerUid(req: Request): string {

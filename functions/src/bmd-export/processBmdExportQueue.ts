@@ -11,6 +11,7 @@ import {
   QueryDocumentSnapshot,
 } from "firebase-functions/v2/firestore";
 import { buildDownloadUrl } from "../utils/buildDownloadUrl";
+import { isOwnObject } from "../utils/storage-ownership";
 import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import * as crypto from "crypto";
@@ -551,6 +552,8 @@ async function addReceiptFiles(
   for (const [fileId, fileData] of filesMap) {
     const storagePath = fileData.storagePath;
     if (!storagePath) continue;
+    // Only the File owner's own objects (the Files are the exporting User's).
+    if (!isOwnObject((fileData as { userId?: unknown }).userId, storagePath)) continue;
 
     try {
       const storageFile = bucket.file(storagePath);
