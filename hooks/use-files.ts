@@ -102,7 +102,7 @@ export function useFiles(filters?: FileFilters) {
   );
 
   const update = useCallback(
-    async (fileId: string, data: Partial<Pick<TaxFile, "fileName" | "thumbnailUrl">>): Promise<void> => {
+    async (fileId: string, data: Partial<Pick<TaxFile, "fileName">>): Promise<void> => {
       await callFunction("updateFile", { fileId, data });
     },
     []

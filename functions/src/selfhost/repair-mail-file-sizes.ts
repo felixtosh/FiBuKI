@@ -22,6 +22,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
+import { isOwnObject } from "../utils/storage-ownership";
 
 export interface RepairMailFileSizesReport {
   filesScanned: number;
@@ -68,7 +69,8 @@ export async function repairMailFileSizes(
   for (const doc of snap.docs) {
     const data = (doc.data() ?? {}) as Record<string, unknown>;
     const storagePath = typeof data.storagePath === "string" ? data.storagePath : "";
-    const object = storagePath ? bucket.file(storagePath) : null;
+    // Only the File owner's own object; any other path is reported as missing.
+    const object = storagePath && isOwnObject(data.userId, storagePath) ? bucket.file(storagePath) : null;
     if (!object || !(await object.exists())[0]) {
       missing.push(doc.id);
       continue;

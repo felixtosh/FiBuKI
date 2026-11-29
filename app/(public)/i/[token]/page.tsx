@@ -18,6 +18,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { Invoice, InvoiceShare } from "@/types/invoice";
 import { TaxFile } from "@/types/file";
+import { isOwnObject } from "@/functions/src/utils/storage-ownership";
 
 import { PublicInvoiceView } from "./PublicInvoiceView";
 
@@ -71,7 +72,8 @@ export default async function ShareInvoicePage({ params }: PageProps) {
     const fileSnap = await db.collection("files").doc(invoice.fileId).get();
     if (fileSnap.exists) {
       const file = fileSnap.data() as TaxFile | undefined;
-      if (file?.storagePath) {
+      // The same rule as the download route: the invoice owner's own File and object.
+      if (file?.storagePath && file.userId === invoice.userId && isOwnObject(file.userId, file.storagePath)) {
         downloadUrl = `/i/${token}/download`;
       }
     }

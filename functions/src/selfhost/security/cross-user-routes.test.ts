@@ -608,3 +608,68 @@ describe("/api/admin/benchmark hands benchmark data only to people with the swit
     expect(log.docs.map((d) => d.data())).toEqual([expect.objectContaining({ uid: ATTACKER, version: "bench-2026-10", via: "login" })]);
   });
 });
+
+describe("the public invoice share serves only the invoice owner's own PDF", () => {
+  const TOKEN = "share-token-0123456789abcdef";
+  const OWN_PDF = `files/${ATTACKER}/invoices/${A.invoice}_v1.pdf`;
+
+  async function share(fileRow: Record<string, unknown> | null, fileId = "a-invoice-file") {
+    const db = getFirestore();
+    if (fileRow) await db.doc(`files/${fileId}`).set(fileRow);
+    await db.doc(`invoices/${A.invoice}`).update({ status: "issued", fileId });
+    await db.doc(`invoiceShares/${TOKEN}`).set({ invoiceId: A.invoice, userId: ATTACKER, createdAt: Timestamp.now() });
+  }
+
+  async function download(): Promise<Response> {
+    const { GET } = await import("@/app/(public)/i/[token]/download/route");
+    return GET(anonymous(`/i/${TOKEN}/download`), { params: Promise.resolve({ token: TOKEN }) });
+  }
+
+  /** What the route answers when the invoice's File does not exist. */
+  async function missingAnswer(): Promise<{ status: number; body: string }> {
+    await getFirestore().doc(`invoices/${A.invoice}`).update({ fileId: "no-such-file" });
+    const res = await download();
+    return { status: res.status, body: await res.text() };
+  }
+
+  type Page = (p: { params: Promise<{ token: string }> }) => Promise<{ props: { downloadUrl: string | null } }>;
+  const renderPage = async (): Promise<{ props: { downloadUrl: string | null } }> => {
+    const page = (await import("@/app/(public)/i/[token]/page")).default as unknown as Page;
+    return page({ params: Promise.resolve({ token: TOKEN }) });
+  };
+
+  it("positive control: my own invoice PDF downloads, and the page offers it", async () => {
+    const { getStorage } = await import("../storage-shim");
+    await getStorage().bucket().file(OWN_PDF).save(Buffer.from("%PDF mine"));
+    await share({ userId: ATTACKER, fileName: "Rechnung-1.pdf", fileType: "application/pdf", storagePath: OWN_PDF });
+
+    const res = await download();
+    expect(res.status).toBe(200);
+    expect(Buffer.from(await res.arrayBuffer()).toString()).toBe("%PDF mine");
+    expect((await renderPage()).props.downloadUrl).toBe(`/i/${TOKEN}/download`);
+  });
+
+  it("refuses my invoice File naming the victim's object, as a missing File", async () => {
+    await share({ userId: ATTACKER, fileName: "x.pdf", fileType: "application/pdf", storagePath: V.storagePath });
+
+    const res = await download();
+    const text = await res.text();
+    assertNoLeak(text, "share of a planted File");
+    expect((await renderPage()).props.downloadUrl).toBeNull();
+    expect({ status: res.status, body: text }).toEqual(await missingAnswer());
+    await assertVictimUntouched(before, "share of a planted File");
+  });
+
+  it("refuses my invoice pointing at the victim's File, as a missing File", async () => {
+    await share(null, V.file);
+
+    const res = await download();
+    const text = await res.text();
+    assertNoLeak(text, "share of the victim's File");
+    const rendered = await renderPage();
+    expect(rendered.props.downloadUrl).toBeNull();
+    assertNoLeak(rendered.props, "share page of the victim's File");
+    expect({ status: res.status, body: text }).toEqual(await missingAnswer());
+    await assertVictimUntouched(before, "share of the victim's File");
+  });
+});

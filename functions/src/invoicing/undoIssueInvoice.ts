@@ -21,6 +21,7 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { createCallable, HttpsError } from "../utils/createCallable";
 import { toDateSafe } from "../utils/toDateSafe";
+import { isOwnObject } from "../utils/storage-ownership";
 import { viennaYear, yearOf } from "../utils/storedDay";
 import { Invoice, InvoiceShare } from "./types";
 import { draftFileStubFields, draftPlaceholderNumber } from "./buildInvoiceFileFields";
@@ -119,9 +120,14 @@ export async function performUndoIssueInvoice(
     refuse("A share link of this invoice was opened, so the customer may hold a copy.");
   }
 
-  const fileRef = inv.fileId ? db.collection("files").doc(inv.fileId) : null;
-  const fileSnap = fileRef ? await fileRef.get() : null;
-  const file = fileSnap?.exists ? (fileSnap.data() as Record<string, unknown>) : null;
+  // Only the caller's own File: one that is anyone else's is treated as missing.
+  const ownFileRef = inv.fileId ? db.collection("files").doc(inv.fileId) : null;
+  const fileSnap = ownFileRef ? await ownFileRef.get() : null;
+  const file =
+    fileSnap?.exists && (fileSnap.data() as Record<string, unknown>).userId === userId
+      ? (fileSnap.data() as Record<string, unknown>)
+      : null;
+  const fileRef = file ? ownFileRef : null;
   if (Array.isArray(file?.transactionIds) && file.transactionIds.length > 0) {
     refuse("This invoice's document is connected to a Transaction, so it counts as paid.");
   }
@@ -144,7 +150,9 @@ export async function performUndoIssueInvoice(
     }
   }
 
-  const storagePath = typeof file?.storagePath === "string" ? file.storagePath : "";
+  // Only the File's own object is destroyed; a path elsewhere is skipped, as a missing one is.
+  const storagePath =
+    typeof file?.storagePath === "string" && isOwnObject(userId, file.storagePath) ? file.storagePath : "";
   if (fileRef && file) {
     const reset: Record<string, unknown> = { ...draftFileStubFields(invoiceRef.id), updatedAt: now };
     for (const key of Object.keys(file)) {

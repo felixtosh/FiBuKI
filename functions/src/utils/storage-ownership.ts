@@ -77,6 +77,15 @@ export function isOwnUpload(uid: unknown, path: unknown, prefix: string): boolea
 }
 
 /**
+ * A file name as a stored object's last segment: every character but letters,
+ * digits, "." and "-" becomes "_", so no name can add a segment. The rule the
+ * browser upload uses (lib/files/upload-file.ts) and the upload tool shares.
+ */
+export function storageFileName(name: string): string {
+  return name.replace(/[^a-zA-Z0-9.-]/g, "_");
+}
+
+/**
  * What the storage SDK throws for a missing object, for a path a reader
  * refuses: the step fails as it would for a missing document, and says no more.
  */
