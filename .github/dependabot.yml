@@ -67,6 +67,14 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@simplewebauthn/*"
         update-types: ["version-update:semver-major"]
+      # imapflow 2 changes the IMAP date search: from 1.7.4 on it turns the
+      # date-only strings ImapProvider passes into a Date and sends a different
+      # command, so the absolute SINCE / BEFORE of a Vienna calendar day is lost
+      # (see the comment on imapDate in functions/src/mail/imap/ImapProvider.ts).
+      # The 2.x types also changed. Held at 1.6.5 until the search is fixed
+      # (#847). Being ignored, it leaves the majors group above.
+      - dependency-name: "imapflow"
+        update-types: ["version-update:semver-major"]
     open-pull-requests-limit: 2
 
   # GitHub Actions

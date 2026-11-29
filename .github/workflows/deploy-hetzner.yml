@@ -58,11 +58,23 @@ concurrency:
 permissions:
   contents: read
 
+# Deliberately left to PR CI (ci.yml), not run here: the real-Postgres + S3
+# self-host shards (compose services, sequential, minutes each: the PGlite
+# shards below cover the same suite), the API auth smoke, the extension's jest,
+# the Firestore parity suite (Java emulator; Firestore no longer serves
+# fibuki.com), and the Dockerfile / corpus / design-system script checks (a pull
+# request that breaks one cannot merge). The four checks #845 named (functions
+# unit tests, lint:strings, test:node, component tests) run in the gate below.
+
 jobs:
   gate-app:
     name: Gate (typecheck + lint + selfhost build)
     if: ${{ !inputs.skip_gate }}
     runs-on: ubuntu-latest
+    # Slowest of the last runs: 3.5 minutes. Timeouts on the gate jobs are
+    # about three times that, so a hung job stops here and not at GitHub's
+    # six-hour default while the deploy waits (#845).
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -72,6 +84,10 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run lint
+      # Both are seconds long and run in ci.yml's "App" job; here they ride on
+      # the install this job already has instead of a runner of their own (#845).
+      - run: npm run lint:strings
+      - run: npm run test:node
       # FIBUKI_BACKEND=selfhost on purpose. ci.yml builds the Firebase variant,
       # but the box builds this one, and the two resolve different modules
       # (next.config.ts swaps the firebase SDKs plus @/lib/firebase/admin for the
@@ -90,9 +106,10 @@ jobs:
   # unrelated pull request (#767). A job of its own, so it runs beside the
   # others and adds nothing to the time a push needs to reach fibuki.com.
   gate-functions:
-    name: Gate (functions typecheck)
+    name: Gate (functions typecheck + unit tests)
     if: ${{ !inputs.skip_gate }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: functions
@@ -105,6 +122,27 @@ jobs:
           cache-dependency-path: functions/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit
+      # The unit suite of ci.yml's "Cloud Functions" job, about half a minute.
+      # It stays in this job so it runs beside the self-host shards and is not
+      # on the critical path (#845).
+      - run: npm test
+
+  # The component tests of ci.yml's "App (component tests)" job, about a minute.
+  # A job of its own, as in ci.yml: ROOT tree only, never functions/'s, so React
+  # stays a single instance (see the comment there).
+  gate-components:
+    name: Gate (component tests)
+    if: ${{ !inputs.skip_gate }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:components
 
   # Four runners, one shard of the suite each (see ci.yml): whole, this gate
   # took eight of the eleven minutes a push needed to reach fibuki.com.
@@ -112,6 +150,7 @@ jobs:
     name: Gate (self-host suite, ${{ matrix.shard }}/4)
     if: ${{ !inputs.skip_gate }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -137,13 +176,14 @@ jobs:
 
   deploy:
     name: Deploy to fibuki.com
-    needs: [gate-app, gate-functions, gate-selfhost]
+    needs: [gate-app, gate-functions, gate-components, gate-selfhost]
     # `always()` so the skip_gate path still reaches this job: a skipped need
     # counts as unmet otherwise. Index syntax on the job ids because a hyphen in
     # a property path parses as subtraction in an expression.
     if: >-
       ${{ always() && (inputs.skip_gate ||
       (needs['gate-app'].result == 'success' && needs['gate-functions'].result == 'success'
+      && needs['gate-components'].result == 'success'
       && needs['gate-selfhost'].result == 'success')) }}
     runs-on: ubuntu-latest
     environment: production
@@ -249,7 +289,7 @@ jobs:
   # (a newer push superseded them) are normal and stay quiet.
   notify-failure:
     name: Tell the dev group
-    needs: [gate-app, gate-functions, gate-selfhost, deploy]
+    needs: [gate-app, gate-functions, gate-components, gate-selfhost, deploy]
     if: ${{ failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
