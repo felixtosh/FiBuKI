@@ -177,10 +177,12 @@ describe("one hasFeature, the lever told to the browser by the server (#843)", (
     expect(browserHasFeature).toBe(hasFeature);
   });
 
-  // The browser reads subscriptions/<uid>.plan through the data plane, and every
-  // verified request runs ensureAccount first (server.ts), which re-points the
-  // stored plan at FIBUKI_PLAN. So the plan the browser hands hasFeature is the
-  // lever's, sent by the server, with no NEXT_PUBLIC copy.
+  // The browser reads subscriptions/<uid>.plan through the data plane, and a
+  // User's first verified request per process runs ensureAccount first
+  // (server.ts; memoized per uid), which re-points the stored plan at
+  // FIBUKI_PLAN. So the plan the browser hands hasFeature is the lever's, sent
+  // by the server, with no NEXT_PUBLIC copy. Not covered: a later write to the
+  // stored plan (admin override, switchPlan) parts the two until a restart.
   for (const lever of ["free", "data", "smart", "pro", "full"]) {
     it(`with FIBUKI_PLAN=${lever}, browser and server answer the same for every feature`, async () => {
       process.env.FIBUKI_PLAN = lever;

@@ -276,7 +276,10 @@ export function mapLegacyPlan(planId: PlanId): PlanId {
  * lever (FIBUKI_PLAN) is the server's: a server gate passes
  * `resolvePlanId(storedPlan)` (billing/config.ts), and the browser passes the
  * plan on its subscription document, which the server re-points at the lever
- * on every verified request (selfhost/ensure-account.ts).
+ * on a User's first verified request per process (selfhost/ensure-account.ts,
+ * memoized per uid). The gap: a write to the stored plan after that (an admin
+ * override, switchPlan) leaves the browser gating on the stored plan and the
+ * server on the lever until the next restart.
  */
 export function hasFeature(
   planId: PlanId,

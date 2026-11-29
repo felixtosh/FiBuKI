@@ -153,5 +153,7 @@ export interface SwitchPlanResponse {
 
 // `hasFeature` has one copy, server and browser (#843): billing/plans.ts. The
 // plan the browser passes is its subscription document's, which the server
-// re-points at the self-host plan lever (FIBUKI_PLAN) on every verified request.
+// re-points at the self-host plan lever (FIBUKI_PLAN) on a User's first verified
+// request per process. A later write to the stored plan (an admin override,
+// switchPlan) leaves browser and server apart until the next restart.
 export { hasFeature } from "@/functions/src/billing/plans";
