@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, startTransition, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, startTransition } from "react";
 import { collection, query, orderBy, onSnapshot, where } from "firebase/firestore";
 import { db } from "@/lib/firebase/config";
 import {
@@ -24,6 +24,34 @@ import { NO_RECEIPT_CATEGORY_TEMPLATES } from "@/lib/data/no-receipt-category-te
 // No client-side matching functions needed
 
 const CATEGORIES_COLLECTION = "noReceiptCategories";
+
+/** The first pause before seeding is asked again, doubled after each miss up to the cap. */
+const SEED_RETRY_BASE_MS = 15_000;
+const SEED_RETRY_MAX_MS = 5 * 60_000;
+
+/** Seeding, per User, for this page: shared by every mounted copy of the hook. */
+interface SeedState {
+  inFlight: Promise<void> | null;
+  done: boolean;
+  misses: number;
+  retryAt: number;
+}
+const seedStates = new Map<string, SeedState>();
+
+function seedStateFor(userId: string): SeedState {
+  let state = seedStates.get(userId);
+  if (!state) {
+    state = { inFlight: null, done: false, misses: 0, retryAt: 0 };
+    seedStates.set(userId, state);
+  }
+  return state;
+}
+
+function seedFailed(state: SeedState): void {
+  const pause = Math.min(SEED_RETRY_BASE_MS * 2 ** state.misses, SEED_RETRY_MAX_MS);
+  state.misses++;
+  state.retryAt = Date.now() + pause;
+}
 
 export function useNoReceiptCategories() {
   const { userId } = useAuth();
@@ -75,9 +103,6 @@ export function useNoReceiptCategories() {
     return () => unsubscribe();
   }, [userId]);
 
-  // Track if we've already attempted initialization to avoid repeated checks
-  const initAttemptedRef = useRef(false);
-
   // A template the User has no category for: none yet, or one added since they
   // were seeded (#883).
   const missingTemplate = useMemo(() => {
@@ -85,40 +110,59 @@ export function useNoReceiptCategories() {
     return NO_RECEIPT_CATEGORY_TEMPLATES.some((t) => !have.has(t.id));
   }, [categories]);
 
-  // Auto-initialize what is missing (but not during active imports)
+  // Seed what is missing: one call per User shared by every open panel, done
+  // once it succeeded; during an import or after a failure it waits longer
+  // before each next try (#883).
+  const [seedTick, setSeedTick] = useState(0);
   useEffect(() => {
-    if (!loading && missingTemplate && !initializing && userId && !initAttemptedRef.current) {
-      // Mark that we've attempted to avoid repeated queries
-      initAttemptedRef.current = true;
-
-      const checkAndInitialize = async () => {
-        try {
-          // The server seeds (#629), and not while a data import is running:
-          // the import brings its own categories.
-          setInitializing(true);
-          const seeded = await initializeUserCategories();
-          if (seeded.importing) {
-            console.log("[Categories] Skipping auto-init - active import in progress");
-            initAttemptedRef.current = false; // Allow retry after import completes
-            return;
-          }
-          console.log("[Categories] Auto-initialized user categories");
-        } catch (err) {
-          console.error("[Categories] Failed to auto-initialize:", err);
-          initAttemptedRef.current = false; // Allow retry on error
-        } finally {
-          setInitializing(false);
-        }
+    if (loading || !missingTemplate || !userId) return;
+    const state = seedStateFor(userId);
+    if (state.done) return;
+    let cancelled = false;
+    const recheck = () => {
+      if (!cancelled) setSeedTick((t) => t + 1);
+    };
+    if (state.inFlight) {
+      state.inFlight.then(recheck);
+      return () => {
+        cancelled = true;
       };
-
-      checkAndInitialize();
     }
-  }, [loading, missingTemplate, initializing, userId]);
+    const wait = state.retryAt - Date.now();
+    if (wait > 0) {
+      const timer = setTimeout(recheck, wait);
+      return () => {
+        cancelled = true;
+        clearTimeout(timer);
+      };
+    }
 
-  // Reset init attempted flag when userId changes
-  useEffect(() => {
-    initAttemptedRef.current = false;
-  }, [userId]);
+    const seed = async () => {
+      setInitializing(true);
+      try {
+        // The server seeds (#629), and not while a data import is running:
+        // the import brings its own categories.
+        const seeded = await initializeUserCategories();
+        if (seeded.importing) {
+          console.log("[Categories] Skipping auto-init - active import in progress");
+          seedFailed(state);
+        } else {
+          state.done = true;
+        }
+      } catch (err) {
+        console.error("[Categories] Failed to auto-initialize:", err);
+        seedFailed(state);
+      } finally {
+        state.inFlight = null;
+        if (!cancelled) setInitializing(false);
+      }
+    };
+    state.inFlight = seed();
+    state.inFlight.then(recheck);
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, missingTemplate, userId, seedTick]);
 
   /**
    * Assign a category to a transaction
