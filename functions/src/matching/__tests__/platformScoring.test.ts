@@ -162,6 +162,20 @@ describe("a Platform payee matches the receipts sold through it", () => {
     expect(match.confidence).toBe(77);
   });
 
+  it("a store's receipt with AliExpress's third-party-seller notice is sold through AliExpress", () => {
+    const file = receipt({
+      extractedPartner: "Beispiel Lighting Official Store",
+      extractedIssuer: { name: "Beispiel Lighting Official Store", vatId: null, address: null },
+      extractedText:
+        "AliExpress\nLED strip 5m\n1. Items are sold by a third-party seller, not AliExpress. For more information on the seller, please check on",
+    });
+
+    const match = score(file, charge("ALIEXPRESS.COM"));
+
+    expect(match.matchSources).toContain("platform");
+    expect(match.breakdown.platform).toBe("AliExpress");
+  });
+
   it("an AliExpress or eDreams mention in the text alone is no Platform either (#889)", () => {
     const ali = score(receipt({ extractedText: "AliExpress order 8123" }), charge("ALIEXPRESS.COM"));
     const edreams = score(receipt({ extractedText: "Ihre Buchungsbestätigung bei eDreams" }), charge("OPODO LTD"));

@@ -32,7 +32,8 @@ A File has a Platform when:
   puts on a marketplace seller's invoice ("Um unseren Kundenservice zu kontaktieren,
   besuche www.amazon.de/contact-us", on any Amazon country domain), "Bestellt über
   Amazon", "Verkauft von … über Amazon", "sold by … via Amazon" or "Amazon Marketplace";
-  or
+  for AliExpress, the notice on a store's receipt ("Items are sold by a third-party
+  seller, not AliExpress"); or
 - its Partner learned one from the User's own connections: at least two of the Partner's
   Files connected to that Platform's charges by a User's pick, an accepted suggestion, MCP
   or the agent. Automation's own connections never teach it.

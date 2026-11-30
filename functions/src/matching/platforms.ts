@@ -93,6 +93,10 @@ export const PLATFORMS: readonly Platform[] = [
     name: "AliExpress",
     bankLine: [/\baliexpress\b/i],
     documentTerms: ["aliexpress", "aliexpress.com"],
+    soldThroughPhrases: [
+      // The notice AliExpress prints on a store's order receipt.
+      /\bsold\s+by\s+a\s+third[-\s]party\s+seller,?\s+not\s+aliexpress\b/i,
+    ],
   },
 ];
 
