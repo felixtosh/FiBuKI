@@ -27,8 +27,8 @@ $DC cp fibuki-api:/tmp/felix.replay-set.json ~/replay/felix.replay-set.json
 ```
 
 The set holds your Transactions and Files of the most recent 12 calendar months
-(`--months`, `0` for everything), the Files without their OCR text (the words naming a
-Platform and the bank references it contains stay: the scorer reads those), plus all
+(`--months`, `0` for everything), the Files without their OCR text (the bank references it
+contains stay: the scorer reads those), plus all
 Partners, File Connections, Invoices, the active Global Partners and the ECB rate months. It
 reads only. **It is your real financial data**: `*.replay-set.json` is gitignored, keep it
 on your machine, and share it only with the people you want to see your bank lines.

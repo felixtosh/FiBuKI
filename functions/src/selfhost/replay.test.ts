@@ -182,6 +182,7 @@ describe("replay", () => {
         extractedCurrency: "EUR",
         extractedDate: day("2026-03-11"),
         extractedText: "Bestellt über Amazon.de",
+        extractedInvoicingAgent: { name: "Amazon EU S.à r.l.", vatId: "LU20260743", address: null },
         invoiceDirection: "incoming",
         transactionIds: ["t-amzn"],
       });
@@ -193,8 +194,10 @@ describe("replay", () => {
       });
     }
     const set = await exportReplaySet(db, ME);
-    // The text goes, the words naming the Platform stay: the copy still names Amazon.
-    expect(set.collections.files.find((l) => l.id === "f-1655")?.data.extractedText).toBe("amazon amazon.de");
+    // The text goes; the Invoicing Agent that makes Amazon the Platform stays (#889).
+    const copy = set.collections.files.find((l) => l.id === "f-1655")?.data;
+    expect(copy?.extractedText).toBeUndefined();
+    expect(copy?.extractedInvoicingAgent).toMatchObject({ name: "Amazon EU S.à r.l." });
     await __resetFirestoreShim();
     await loadReplaySet(db, set);
     const meta = { setLabel: set.label, setExportedAt: set.exportedAt };

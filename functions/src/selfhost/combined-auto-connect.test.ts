@@ -25,7 +25,7 @@ async function seedPartner(id: string, name: string, aliases: string[] = []) {
   await db.collection("partners").doc(id).set({ userId: ME, name, aliases, isActive: true });
 }
 
-/** An Amazon marketplace receipt: the seller is the Partner, the order names Amazon. */
+/** An Amazon marketplace receipt: the seller is the Partner, Amazon wrote it in the seller's name. */
 async function seedMarketplaceFile(id: string, amount: number, date: string, fields: Record<string, unknown> = {}) {
   await db.collection("files").doc(id).set({
     userId: ME,
@@ -35,12 +35,15 @@ async function seedMarketplaceFile(id: string, amount: number, date: string, fie
     extractedAmount: amount,
     extractedCurrency: "EUR",
     extractedDate: day(date),
-    extractedText: "Rechnung\nVerkauft von einem Marketplace-Verkäufer\nBestellt über Amazon.de",
+    extractedText: "Rechnung\nVerkauft von einem Marketplace-Verkäufer\nAusgestellt von Amazon EU S.à r.l.",
+    extractedInvoicingAgent: { name: "Amazon EU S.à r.l.", vatId: "LU20260743", address: null },
     invoiceDirection: "incoming",
     transactionIds: [],
     ...fields,
   });
 }
+
+const ALIEXPRESS = { name: "AliExpress E-Commerce One Pte. Ltd.", vatId: null, address: null };
 
 async function seedLine(id: string, date: string, amount: number, fields: Record<string, unknown> = {}) {
   await db.collection("transactions").doc(id).set({
@@ -212,11 +215,12 @@ describe("#881: anything less stays a suggestion", () => {
     expect(await refusalFor("t-3383")).toMatch(/more than 7 days before or 3 days after/);
   });
 
-  it("leaves the set a suggestion when one File names neither the payee nor its Platform (below the auto threshold)", async () => {
+  it("leaves the set a suggestion when one File only mentions Amazon in its text (#889, below the auto threshold)", async () => {
     await seedMarketplaceFile("f-1655", 1655, "2025-06-09", { partnerId: "p-seller-a" });
     await seedMarketplaceFile("f-1728", 1728, "2025-06-09", {
       partnerId: "p-seller-b",
-      extractedText: "Rechnung\nGuangzhou Mingrui Electronics",
+      extractedText: "Rechnung\nGuangzhou Mingrui Electronics\nBestellt über Amazon.de",
+      extractedInvoicingAgent: null,
     });
     await seedLine("t-3383", "2025-06-10", -3383);
 
@@ -231,9 +235,9 @@ describe("#881: anything less stays a suggestion", () => {
 
 describe("#881: unlinking one File of an auto-connected set", () => {
   it("leaves the other File Connection and its set id intact", async () => {
-    await seedMarketplaceFile("f-a", 1427, "2025-06-09", { partnerId: "p-seller-a", extractedText: "AliExpress order" });
-    await seedMarketplaceFile("f-b", 104, "2025-06-09", { partnerId: "p-seller-b", extractedText: "AliExpress order" });
-    await seedMarketplaceFile("f-c", 1781, "2025-06-10", { partnerId: "p-seller-a", extractedText: "AliExpress order" });
+    await seedMarketplaceFile("f-a", 1427, "2025-06-09", { partnerId: "p-seller-a", extractedInvoicingAgent: ALIEXPRESS });
+    await seedMarketplaceFile("f-b", 104, "2025-06-09", { partnerId: "p-seller-b", extractedInvoicingAgent: ALIEXPRESS });
+    await seedMarketplaceFile("f-c", 1781, "2025-06-10", { partnerId: "p-seller-a", extractedInvoicingAgent: ALIEXPRESS });
     await seedLine("t-ali", "2025-06-11", -3312, { name: "ALIEXPRESS.COM", partnerId: null });
     await upload("f-a", "f-b", "f-c");
     expect(((await lineOf("t-ali")).fileIds as string[]).slice().sort()).toEqual(["f-a", "f-b", "f-c"]);

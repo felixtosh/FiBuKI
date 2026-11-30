@@ -11,7 +11,7 @@
  *
  * The built-in list is the one place a Platform is declared. Adding one is
  * one entry: the bank-line patterns that identify it as a payee, and the
- * words that name it on a document.
+ * words that name it as the business that wrote, issued or sent a document.
  *
  * Pure, with no database import: the scorer reads it, and so may the browser.
  */
@@ -30,15 +30,15 @@ export interface Platform {
   /** A bank line matching any of these is not the Platform, whatever else matches. */
   bankLineExclude?: readonly RegExp[];
   /**
-   * Words that name the Platform on a document, matched as whole words in
-   * the Invoicing Agent's or the issuer's name, the sender's domain and the
-   * document's text.
+   * Words that name the Platform, matched as whole words in the Invoicing
+   * Agent's or the issuer's name and in the sender's domain. Never in the
+   * document's text (#889): a seller's invoice that mentions Amazon in a
+   * footer or a product name was not sold through it.
    */
   documentTerms: readonly string[];
   /**
    * Words that name the Platform in an Invoicing Agent's or issuer's name
-   * only, too common to look for in a document's text ("uber" in German
-   * text that lost its umlaut).
+   * only, too short to look for in a sender's domain.
    */
   agentNames?: readonly string[];
 }
@@ -129,35 +129,22 @@ function entityName(value: unknown): string {
 }
 
 /**
- * The words of a document's text that name a Platform, as `platformsOfDocument`
- * reads them, joined by spaces: all a copy that drops the text (the replay
- * set) must keep for the File to name the same Platforms. Empty for none.
- */
-export function platformWordsOf(text: string): string {
-  const lower = text.toLowerCase();
-  const found = PLATFORMS.flatMap((p) => p.documentTerms.filter((term) => containsWord(lower, term)));
-  return [...new Set(found)].join(" ");
-}
-
-/**
- * The Platforms a File names, as stored: its Invoicing Agent (Uber, Bolt
- * write the driver company's receipt), or a Platform named or linked on the
- * document (an Amazon order receipt, an AliExpress order, an eDreams
- * booking). Ids, in list order.
+ * The Platforms a File was sold through, as stored: the Platform that wrote
+ * it (its Invoicing Agent: Amazon, Uber, Bolt write the seller's or driver
+ * company's receipt), issued it (Amazon selling its own stock), or sent it.
+ * Never a Platform the document's text merely mentions (#889). Ids, in list
+ * order.
  */
 export function platformsOfDocument(data: Record<string, unknown>): string[] {
   const names = [entityName(data.extractedInvoicingAgent), entityName(data.extractedIssuer)].filter(Boolean);
-  const text = typeof data.extractedText === "string" ? data.extractedText.toLowerCase() : "";
   const sender = typeof data.gmailSenderDomain === "string" ? data.gmailSenderDomain.toLowerCase() : "";
   const out: string[] = [];
   for (const platform of PLATFORMS) {
     const inNames = [...platform.documentTerms, ...(platform.agentNames ?? [])].some((term) =>
       names.some((name) => containsWord(name, term))
     );
-    const inDocument = platform.documentTerms.some(
-      (term) => containsWord(text, term) || containsWord(sender, term)
-    );
-    if (inNames || inDocument) out.push(platform.id);
+    const bySender = platform.documentTerms.some((term) => containsWord(sender, term));
+    if (inNames || bySender) out.push(platform.id);
   }
   return out;
 }

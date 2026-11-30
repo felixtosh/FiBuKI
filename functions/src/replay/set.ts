@@ -14,8 +14,9 @@
  * every active Global Partner, and the ECB reference-rate months. Nothing
  * else: no mail, no API keys, no chat. `extractedText` is dropped unless
  * asked for, because it is the bulk of a File, except for what the scorer
- * reads in it: the words naming a Platform (#876) and the bank references
- * of the set's Transactions it contains.
+ * reads in it: the bank references of the set's Transactions it contains.
+ * A File's Platform is read from its issuer and Invoicing Agent (#889),
+ * which stay whole.
  *
  * Values travel in the dump wire format (`{ __ts: [s, n] }` for a Timestamp),
  * the same one the W3 migration dump speaks.
@@ -23,7 +24,6 @@
 
 import { serializeDocData, type DocLine } from "../selfhost/dump-format";
 import { decodeWire } from "../selfhost/wire-values";
-import { platformWordsOf } from "../matching/platforms";
 import { MIN_REFERENCE_LENGTH } from "../matching/transactionScoring";
 
 type Db = FirebaseFirestore.Firestore;
@@ -54,7 +54,7 @@ export interface ReplaySet {
 
 export interface ExportReplaySetOptions {
   label?: string;
-  /** Keep each File's whole `extractedText`. Off by default: large, and only its Platform words and bank references are scored. */
+  /** Keep each File's whole `extractedText`. Off by default: large, and only its bank references are scored. */
   keepText?: boolean;
   /**
    * Only the most recent months: a Transaction dated inside them, a File
@@ -131,9 +131,9 @@ export async function exportReplaySet(
     collections[name] = await readCollection(db, name, userId, keep);
   }
   if (!options.keepText) {
-    // The scorer reads two things in the text: the Platforms it names (#876)
-    // and a Transaction's bank reference found in it. Those stay, so the copy
-    // scores as the File does; the rest goes.
+    // The scorer reads one thing in the text: a Transaction's bank reference
+    // found in it. That stays, so the copy scores as the File does; the rest
+    // goes. A Platform is never read from the text (#889).
     const references = [
       ...new Set(
         collections.transactions
@@ -145,7 +145,7 @@ export async function exportReplaySet(
       const text = line.data.extractedText;
       if (typeof text !== "string") continue;
       const lower = text.toLowerCase();
-      const kept = [platformWordsOf(text), ...references.filter((ref) => lower.includes(ref))].filter(Boolean);
+      const kept = references.filter((ref) => lower.includes(ref));
       if (kept.length > 0) line.data.extractedText = kept.join(" | ");
       else delete line.data.extractedText;
     }

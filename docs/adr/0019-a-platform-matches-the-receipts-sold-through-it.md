@@ -19,16 +19,23 @@ charge, scored 77 and stayed a suggestion. On one real self-host account, about 
 A **Platform** is a business that collects a payment on behalf of the Partner that did the
 work: a marketplace, a ride-hailing service, a travel agency. FiBuKI knows a built-in list
 of them, each with the bank-line patterns that make it a Transaction's payee and the words
-that name it on a document.
+that name it as a business.
 
 A File has a Platform when:
 
-- its Invoicing Agent is one (Uber, Bolt write the driver company's receipt);
-- the document names or links one (an Amazon order receipt, an AliExpress order, an
-  eDreams booking); or
+- its Invoicing Agent is one (Amazon, Uber, Bolt write the seller's or driver company's
+  receipt in its name);
+- its issuer or its sender is one (Amazon selling its own stock, an order mail from
+  `amazon.de`); or
 - its Partner learned one from the User's own connections: at least two of the Partner's
   Files connected to that Platform's charges by a User's pick, an accepted suggestion, MCP
   or the agent. Automation's own connections never teach it.
+
+A Platform the document's text merely mentions does not count. A seller's invoice that
+names Amazon in a footer, a delivery note or a product name ("Amazon Basics") was not sold
+through Amazon, and with a cent-exact amount it would connect by itself to an unrelated
+Amazon charge. A marketplace receipt that names no Platform as its writer, issuer or sender
+gets one only by the Learned Pattern.
 
 When the File's Platform is the Transaction's payee, the Match Source "Platform" adds a
 Partner-level Score of 15. It counts only where no Partner Score applies, so it never

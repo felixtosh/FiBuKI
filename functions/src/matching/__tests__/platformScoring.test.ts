@@ -25,7 +25,7 @@ import { stripGenericBankingTerms } from "../genericBankingTerms";
 const day = (iso: string) => Timestamp.fromDate(new Date(`${iso}T00:00:00Z`));
 const AUTO = SCORING_CONFIG.AUTO_MATCH_THRESHOLD;
 
-/** A receipt as stored: the seller is its Partner, the Platform only on the page. */
+/** A receipt as stored: the seller is its Partner; a Platform, if any, wrote it or issued it. */
 function receipt(fields: Record<string, unknown>) {
   return {
     extractedAmount: 2399,
@@ -45,9 +45,12 @@ function score(file: Record<string, unknown>, tx: Record<string, unknown>, learn
   return scoreTransaction({ ...data, platforms: [...(data.platforms ?? []), ...learned] }, toTransactionData("t-1", tx));
 }
 
+/** A marketplace receipt Amazon wrote in the seller's name (§ 11 Abs 2 UStG). */
 const amazonSeller = receipt({
   extractedPartner: "Shenzhen Lianchuang Trading Co., Ltd.",
-  extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nBestellt über Amazon.de",
+  extractedIssuer: { name: "Shenzhen Lianchuang Trading Co., Ltd.", vatId: null, address: null },
+  extractedInvoicingAgent: { name: "Amazon EU S.à r.l.", vatId: "LU20260743", address: null },
+  extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nAusgestellt von Amazon EU S.à r.l.",
 });
 
 describe("a Platform payee matches the receipts sold through it", () => {
@@ -101,6 +104,7 @@ describe("a Platform payee matches the receipts sold through it", () => {
   it("an eDreams booking against an Opodo charge: one agency group", () => {
     const file = receipt({
       extractedPartner: "Austrian Airlines AG",
+      extractedInvoicingAgent: { name: "Vacaciones eDreams S.L.", vatId: "ESB61965778", address: null },
       extractedText: "Ihre Buchungsbestätigung bei eDreams\nBuchungsnummer 12345",
     });
 
@@ -111,13 +115,48 @@ describe("a Platform payee matches the receipts sold through it", () => {
   });
 
   it("an AliExpress seller's receipt against the AliExpress charge", () => {
-    const file = receipt({ extractedPartner: "Guangzhou Store", extractedText: "AliExpress order 8123" });
+    const file = receipt({
+      extractedPartner: "Guangzhou Store",
+      extractedInvoicingAgent: { name: "AliExpress E-Commerce One Pte. Ltd.", vatId: null, address: null },
+    });
 
     expect(score(file, charge("ALIEXPRESS.COM LUXEMBOURG")).confidence).toBeGreaterThanOrEqual(AUTO);
   });
 
-  it("a Platform learned from earlier connections counts as one named on the document", () => {
-    const file = receipt({ extractedPartner: "Kleiner Versandhandel GmbH" });
+  it("a receipt the Platform issued itself (Amazon selling its own stock) has it as its Platform", () => {
+    const file = receipt({
+      extractedPartner: "Amazon EU S.à r.l.",
+      extractedIssuer: { name: "Amazon EU S.à r.l.", vatId: "LU20260743", address: null },
+    });
+
+    expect(score(file, charge("IBA DE*12345")).matchSources).toContain("platform");
+  });
+
+  it("a seller's receipt that only mentions Amazon in its text is not sold through it (#889)", () => {
+    // A delivery note, a footer, a product name: none of them make Amazon the seller's Platform.
+    const file = receipt({
+      extractedPartner: "Elektro Huber e.U.",
+      extractedIssuer: { name: "Elektro Huber e.U.", vatId: null, address: null },
+      extractedText: "Rechnung\nFire TV Stick, Amazon Basics Kabel\nVersand mit Amazon Logistics\nBestellt über Amazon.de",
+    });
+
+    const match = score(file, charge("AMZN Mktp DE*2K4LX7Q15"));
+
+    expect(match.matchSources).not.toContain("platform");
+    expect(match.confidence).toBe(77);
+  });
+
+  it("an AliExpress or eDreams mention in the text alone is no Platform either (#889)", () => {
+    const ali = score(receipt({ extractedText: "AliExpress order 8123" }), charge("ALIEXPRESS.COM"));
+    const edreams = score(receipt({ extractedText: "Ihre Buchungsbestätigung bei eDreams" }), charge("OPODO LTD"));
+
+    expect(ali.matchSources).not.toContain("platform");
+    expect(edreams.matchSources).not.toContain("platform");
+  });
+
+  it("a Platform learned from earlier connections counts as one that wrote the document", () => {
+    // Its text names Amazon; only what the seller's Partner learned makes it a Platform receipt.
+    const file = receipt({ extractedPartner: "Kleiner Versandhandel GmbH", extractedText: "Bestellt über Amazon.de" });
 
     expect(score(file, charge("AMZN Mktp DE*X")).confidence).toBe(77);
     expect(score(file, charge("AMZN Mktp DE*X"), ["amazon"]).confidence).toBeGreaterThanOrEqual(AUTO);
@@ -125,9 +164,12 @@ describe("a Platform payee matches the receipts sold through it", () => {
 
   it("never stacks with a Partner name Score", () => {
     // The File's own name already matches the line: the Partner Score applies, the Platform adds nothing.
-    const file = receipt({ extractedPartner: "Amazon", extractedText: "Amazon.de Bestellung" });
+    const file = receipt({
+      extractedPartner: "Amazon",
+      extractedIssuer: { name: "Amazon EU S.à r.l.", vatId: null, address: null },
+    });
     const withPlatform = score(file, charge("AMAZON.DE"));
-    const withoutPlatform = score({ ...file, extractedText: null }, charge("AMAZON.DE"));
+    const withoutPlatform = score({ ...file, extractedIssuer: null }, charge("AMAZON.DE"));
 
     expect(withPlatform.matchSources).toContain("partner");
     expect(withPlatform.matchSources).not.toContain("platform");

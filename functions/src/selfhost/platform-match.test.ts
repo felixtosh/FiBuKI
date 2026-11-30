@@ -75,13 +75,16 @@ beforeEach(async () => {
   await seedPartner("p-seller", "Shenzhen Lianchuang Trading Co., Ltd.");
 });
 
-describe("#876: a receipt that names its Platform connects to the Platform's charge", () => {
+describe("#876: a receipt its Platform wrote connects to the Platform's charge", () => {
+  /** A marketplace receipt Amazon wrote in the seller's name (§ 11 Abs 2 UStG). */
   async function seedSellerReceipt(id = "f-seller", fields: Record<string, unknown> = {}) {
     await seedFile(id, {
       extractedAmount: 2399,
       extractedDate: day("2025-06-10"),
       extractedPartner: "Shenzhen Lianchuang Trading Co., Ltd.",
-      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nBestellt über Amazon.de",
+      extractedIssuer: { name: "Shenzhen Lianchuang Trading Co., Ltd.", vatId: null, address: null },
+      extractedInvoicingAgent: { name: "Amazon EU S.à r.l.", vatId: "LU20260743", address: null },
+      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nAusgestellt von Amazon EU S.à r.l.",
       partnerId: "p-seller",
       ...fields,
     });
@@ -155,6 +158,7 @@ describe("#876: a receipt that names its Platform connects to the Platform's cha
       extractedAmount: 31480,
       extractedDate: day("2025-09-01"),
       extractedPartner: "Austrian Airlines AG",
+      extractedInvoicingAgent: { name: "Vacaciones eDreams S.L.", vatId: "ESB61965778", address: null },
       extractedText: "Ihre Buchungsbestätigung bei eDreams",
       partnerId: "p-airline",
     });
@@ -163,5 +167,28 @@ describe("#876: a receipt that names its Platform connects to the Platform's cha
     await refresh("f-flight");
 
     expect(await connectedLines("f-flight")).toEqual(["t-opodo"]);
+  });
+});
+
+describe("#889: a receipt that only mentions a Platform in its text is not sold through it", () => {
+  it("leaves a seller's invoice that mentions Amazon a suggestion on an Amazon charge, with no Platform reason", async () => {
+    await seedPartner("p-huber", "Elektro Huber e.U.");
+    await seedFile("f-huber", {
+      extractedAmount: 2399,
+      extractedDate: day("2025-06-10"),
+      extractedPartner: "Elektro Huber e.U.",
+      extractedIssuer: { name: "Elektro Huber e.U.", vatId: null, address: null },
+      extractedText: "Rechnung\nFire TV Stick, Amazon Basics Kabel\nVersand mit Amazon Logistics",
+      partnerId: "p-huber",
+    });
+    await seedLine("t-amzn", "2025-06-11", -2399, { name: "AMZN Mktp DE*2K4LX7Q15", partnerId: "p-amzn" });
+
+    await refresh("f-huber");
+
+    expect(await connectedLines("f-huber")).toEqual([]);
+    const [suggestion] = await suggestionsOf("f-huber");
+    expect(suggestion.transactionId).toBe("t-amzn");
+    expect(suggestion.matchSources).not.toContain("platform");
+    expect(suggestion.platform).toBeUndefined();
   });
 });
