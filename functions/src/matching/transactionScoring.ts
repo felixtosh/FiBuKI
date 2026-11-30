@@ -34,6 +34,7 @@ import {
 import type { TransactionType } from "../imports/transactionType";
 import { stripGenericBankingTerms } from "./genericBankingTerms";
 import { platformOfBankLine, platformsOfDocument } from "./platforms";
+import { learnedPlatformsOf } from "./learnedPlatforms";
 import { toDateSafe } from "../utils/toDateSafe";
 import { dayOf } from "../utils/storedDay";
 import { MATCH_WINDOW_DAYS, MATCH_WINDOW_MAX_INSTALMENT_DAYS } from "./matchWindow";
@@ -1434,6 +1435,8 @@ export async function loadPartnerScoringContext(
       aliases: await derivePartnerAliases(db, partnerData),
       effectiveCycles: partnerData.billingCycle?.effective ?? [],
       weights: deriveScoringWeights(partnerData),
+      // #880: the Platforms the User paid this Partner through.
+      platforms: await learnedPlatformsOf(db, userId, partnerId),
     };
   } catch (error) {
     console.warn(`[Scoring] Failed to fetch partner ${partnerId}:`, error);
