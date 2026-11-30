@@ -12,6 +12,7 @@ import { describe, it, expect } from "vitest";
 import { resolveCorrections, type CorrectionFileRecord } from "./resolveCorrections";
 import { calculateUva, RECONCILE_TOLERANCE_CENTS } from "../uva/calculateUva";
 import { SETTLEMENT_TOLERANCE_CENTS } from "./settledPair";
+import { summarizeConnectedFiles } from "../matching/coverage";
 import { buildUvaTransactions, type TransactionRecord } from "../uva/adapter";
 import { deriveTransactionVat } from "../uva/transactionVat";
 import { bookingSide } from "../uva/correction";
@@ -150,6 +151,29 @@ describe("an Invoice Correction settled with its original in one charge (#895)",
   it("settles only an invoice and a correction of the same Partner, as matching proposes them", () => {
     expect(resolve([charge], [invoice(), creditNote({ partnerId: "p-other" })]).get("t-charge")).not.toHaveProperty("settlement");
     expect(resolve([charge], [invoice({ partnerId: null }), creditNote({ partnerId: null })]).get("t-charge")).not.toHaveProperty("settlement");
+  });
+
+  it("settles with the invoice's payment Receipt beside it, counted once with the invoice", () => {
+    const receipt: CorrectionFileRecord = {
+      id: "f-receipt",
+      extractedAmount: 1404,
+      documentType: "receipt",
+      receiptLink: { fileId: "f-invoice" },
+      partnerId: "p-soft",
+      transactionIds: ["t-charge"],
+    } as CorrectionFileRecord;
+    const line = tx("t-charge", "2025-08-04", -234, ["f-invoice", "f-receipt", "f-credit"]);
+    expect(resolve([line], [invoice(), receipt, creditNote()]).get("t-charge")).toHaveProperty("settlement");
+    expect(
+      summarizeConnectedFiles(
+        [
+          { fileId: "f-invoice", payment: 1404, extractionPending: false, partnerId: "p-soft", transactionIds: ["t-charge"] },
+          { fileId: "f-receipt", payment: 1404, extractionPending: false, receiptOfFileId: "f-invoice", partnerId: "p-soft" },
+          { fileId: "f-credit", payment: -1170, extractionPending: false, correctsFileId: "f-invoice", partnerId: "p-soft" },
+        ],
+        -234
+      ).documentedAmount
+    ).toBe(234);
   });
 
   it("does not settle a line carrying a third, unrelated File", () => {

@@ -28,6 +28,7 @@ import { priorCorrectedOf } from "../uva/correction";
 import { classifyCorrectionDocument } from "./classifyCorrectionDocument";
 import type { EcbRateTable } from "../fx/ecbRates";
 import { settledPair } from "./settledPair";
+import { countConnectedFiles, filePaymentTotal } from "../matching/coverage";
 import type { CorrectionBasis, CorrectionRateGroup, SettledCorrection, UvaCorrection } from "../uva/types";
 
 /** Who set a correction link (#564). */
@@ -194,16 +195,29 @@ export function settlementOf(
   // Every File on the line must be read: an unread one could be a third document.
   const onLine = fileIds.map((id) => filesOnLine.find((f) => f.id === id));
   if (onLine.some((f) => !f)) return null;
-  // The one predicate Coverage reads too.
-  const pair = settledPair(
-    tx.amount,
+  // The documents as Coverage counts them (a Receipt folded into the invoice
+  // it pays, ADR-0012), then the one predicate Coverage reads too.
+  const documents = countConnectedFiles(
     (onLine as CorrectionFileRecord[]).map((f) => ({
       fileId: f.id,
-      payment: f.id === original.id ? payableTotalOf(f) : f.extractedAmount,
+      payment: filePaymentTotal(f.extractedAmount, f.extractedTipAmount),
+      extractionPending: false,
+      currency: f.extractedCurrency ?? null,
+      receiptOfFileId: f.receiptLink?.fileId ?? null,
       correctsFileId: f.id === original.id ? null : linkedOriginalFileId(f, invoicesById)?.fileId ?? null,
       transactionIds: f.id === original.id ? original.transactionIds ?? [] : null,
-      currency: f.extractedCurrency ?? null,
       partnerId: f.partnerId ?? null,
+    }))
+  );
+  const pair = settledPair(
+    tx.amount,
+    documents.map((d) => ({
+      fileId: d.fileId,
+      payment: d.payment,
+      correctsFileId: d.correctsFileId,
+      transactionIds: d.transactionIds,
+      currency: d.currency,
+      partnerId: d.partnerId,
     }))
   );
   if (!pair || pair.originalFileId !== original.id) return null;
