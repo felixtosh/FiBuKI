@@ -140,6 +140,22 @@ describe("an Invoice Correction settled with its original in one charge (#895)",
     ]);
   });
 
+  it("does not settle a line carrying a third, unrelated File", () => {
+    const other: CorrectionFileRecord = {
+      id: "f-other",
+      extractedAmount: 500,
+      extractedVatAmount: 83,
+      extractedVatPercent: 20,
+      invoiceDirection: "incoming",
+      transactionIds: ["t-charge"],
+    };
+    const three = tx("t-charge", "2025-08-04", -734, ["f-invoice", "f-credit", "f-other"]);
+    expect(resolve([three], [invoice(), creditNote(), other]).get("t-charge")).toMatchObject({
+      status: "unlinked",
+      reason: "original-unpaid",
+    });
+  });
+
   it("does not settle a charge whose amount is not the original's total less the correction", () => {
     const wrong = tx("t-charge", "2025-08-04", -500, ["f-invoice", "f-credit"]);
     expect(resolve([wrong], [invoice(), creditNote()]).get("t-charge")).toMatchObject({ status: "unlinked" });

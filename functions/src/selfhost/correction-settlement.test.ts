@@ -145,6 +145,33 @@ describe("an invoice and its credit note settled in one charge (#895)", () => {
     expect(outstanding).toMatchObject({ outstanding: 0 });
   });
 
+  it("leaves a line with a third File neither settled in the UVA nor documented to the cent", async () => {
+    await seedSettled();
+    await db.collection("files").doc("f-other").set({
+      userId: ME,
+      extractionComplete: true,
+      extractedAmount: 500,
+      extractedCurrency: "EUR",
+      invoiceDirection: "incoming",
+      transactionIds: ["t-charge"],
+    });
+    await db.collection("fileConnections").doc("c-f-other").set({ userId: ME, fileId: "f-other", transactionId: "t-charge" });
+    await db.collection("transactions").doc("t-charge").update({ amount: -734, fileIds: ["f-invoice", "f-credit", "f-other"] });
+
+    const { result } = await runUvaForPeriod(db as never, ME, Q3);
+    expect(result.unresolved).toEqual([
+      expect.objectContaining({ transactionId: "t-charge", reason: "correction-unlinked" }),
+    ]);
+    const documented = documentedAmountsOf(await loadConnectedFiles(["t-charge"])).get("t-charge");
+    expect(documented).toBe(3074);
+  });
+
+  it("leaves a refund line carrying the invoice and its credit note documented in full", async () => {
+    await seedSettled();
+    await db.collection("transactions").doc("t-charge").update({ amount: 1170 });
+    expect(documentedAmountsOf(await loadConnectedFiles(["t-charge"])).get("t-charge")).toBe(2574);
+  });
+
   it("keeps a credit note whose original is connected nowhere as correction-unlinked", async () => {
     await seedInvoice([]);
     await seedCreditNote(["t-charge"]);
