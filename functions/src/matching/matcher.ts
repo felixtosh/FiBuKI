@@ -1921,7 +1921,7 @@ async function scoredCombinedMatches(
   const matches = await Promise.all(
     open.map(async (s): Promise<CombinedMatch> => {
       const members = s.fileIds.map((id) => filesById.get(id)!);
-      const data = combinedFileData(members, s.target, s.currency);
+      const asOneFile = combinedFileData(members, s.target, s.currency);
       // A Partner Score counts when every document's Partner, or its
       // Platform (#876), matches the payee: a Receipt and the invoice it pays
       // agree when either does.
@@ -1932,23 +1932,24 @@ async function scoredCombinedMatches(
         })
       );
       const everyAgrees = agreements.every((a) => a !== null);
-      if (everyAgrees && !data.partnerId && !payee) {
-        // No Platform payee: every File's own Partner matched it. The set is
-        // scored with the latest one's.
-        const latest = members
-          .filter((m) => m.data.partnerId)
-          .reduce<CombinedFile | null>(
-            (a, b) =>
-              !a || (toDateSafe(b.data.extractedDate)?.getTime() ?? 0) > (toDateSafe(a.data.extractedDate)?.getTime() ?? 0)
-                ? b
-                : a,
-            null
-          );
-        if (latest) {
-          data.partnerId = latest.data.partnerId;
-          data.extractedPartner = latest.data.extractedPartner ?? null;
-        }
-      }
+      // No Platform payee: every File's own Partner matched it. The set is
+      // scored with the latest one's.
+      const latest =
+        everyAgrees && !asOneFile.partnerId && !payee
+          ? members
+              .filter((m) => m.data.partnerId)
+              .reduce<CombinedFile | null>(
+                (a, b) =>
+                  !a ||
+                  (toDateSafe(b.data.extractedDate)?.getTime() ?? 0) > (toDateSafe(a.data.extractedDate)?.getTime() ?? 0)
+                    ? b
+                    : a,
+                null
+              )
+          : null;
+      const data = latest
+        ? { ...asOneFile, partnerId: latest.data.partnerId, extractedPartner: latest.data.extractedPartner ?? null }
+        : asOneFile;
       const base = await partnerFor(data.partnerId);
       const partner =
         everyAgrees && payee ? { ...base, platforms: [...new Set([...(base.platforms ?? []), payee.id])] } : base;

@@ -136,6 +136,24 @@ describe("#881: the only exact set connects by itself", () => {
     }
   });
 
+  it("connects two receipts of one supplier paid in one transfer, on the Partner instead of a Platform", async () => {
+    await seedPartner("p-tischler", "Tischlerei Muster GmbH", ["TISCHLEREI MUSTER"]);
+    for (const [id, amount] of [["f-520", 52000], ["f-65", 6500]] as const) {
+      await seedMarketplaceFile(id, amount, "2025-09-01", {
+        partnerId: "p-tischler",
+        extractedPartner: "Tischlerei Muster GmbH",
+        extractedText: "Rechnung Tischlerei Muster GmbH",
+      });
+    }
+    await seedLine("t-585", "2025-09-03", -58500, { name: "TISCHLEREI MUSTER GMBH", partnerId: "p-tischler" });
+
+    await upload("f-520", "f-65");
+
+    expect(await connectedLines("f-520")).toEqual(["t-585"]);
+    expect(await connectedLines("f-65")).toEqual(["t-585"]);
+    expect((await recordOf("f-520", "t-585"))?.matchSources).toContain("partner");
+  });
+
   it("connects the set when the bank line is imported after its Files and Partner matching runs", async () => {
     await seedMarketplaceFile("f-1655", 1655, "2025-06-09", { partnerId: "p-seller-a" });
     await seedMarketplaceFile("f-1728", 1728, "2025-06-09", { partnerId: "p-seller-b" });
