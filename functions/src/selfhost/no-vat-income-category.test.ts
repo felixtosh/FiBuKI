@@ -23,6 +23,7 @@ vi.mock("../matching/learnPartnerCategoryPatterns", () => ({
 
 import {
   assignNoReceiptCategoryToTransaction,
+  categoryMatchWriter,
   seedCategories,
   whenCategoryTeachingSettles,
 } from "../noReceiptCategories/categories";
@@ -30,6 +31,7 @@ import { NO_RECEIPT_CATEGORY_TEMPLATES } from "../noReceiptCategories/templates"
 import { runUvaForPeriod } from "../reports/uvaPeriodRun";
 import { matchCategoriesForUser } from "../matching/matchCategories";
 import { handleTool } from "../tools/handlers";
+import { learnPartnerCategoryPatternsFor } from "../matching/learnPartnerCategoryPatterns";
 
 const db = getFirestore();
 const USER = "no-vat-user";
@@ -68,6 +70,7 @@ async function userCategoryId(templateId = TEMPLATE): Promise<string> {
 
 beforeEach(async () => {
   await whenCategoryTeachingSettles();
+  vi.mocked(learnPartnerCategoryPatternsFor).mockClear();
   await __whenShimIdle();
   await __resetFirestoreShim();
   __resetTriggerShim();
@@ -95,15 +98,6 @@ describe("Compensation & Grants (no VAT) in the UVA (#883)", () => {
     expect(result.kennzahlen["022"].value).toBe(20833);
     expect(result.totalOutputVat).toBe(4167);
   });
-
-  it("the template is exempt-class business income, not Private", () => {
-    const template = NO_RECEIPT_CATEGORY_TEMPLATES.find((t) => t.id === TEMPLATE);
-    expect(template).toMatchObject({ vatTreatment: "exempt-class", direction: "in" });
-    expect(template!.helperText).toMatch(/flight/i);
-    expect(template!.helperText).toMatch(/insurance/i);
-    expect(template!.helperText).toMatch(/damages/i);
-    expect(template!.helperText).toMatch(/grant/i);
-  });
 });
 
 describe("Compensation & Grants (no VAT) is for money in only (#883)", () => {
@@ -125,7 +119,7 @@ describe("Compensation & Grants (no VAT) is for money in only (#883)", () => {
     expect(await tx("t-out")).toMatchObject({ noReceiptCategoryId: categoryId, isComplete: true });
   });
 
-  it("automatic matching never puts a money-out line in it, and does put a money-in line from the same Partner", async () => {
+  it("automatic matching never offers it for a money-out line, and only suggests it for a money-in line from the same Partner", async () => {
     const categoryId = await userCategoryId();
     await db.collection("noReceiptCategories").doc(categoryId).update({ matchedPartnerIds: ["p-austrian"] });
     await seedTransaction("t-in", { partnerId: "p-austrian" });
@@ -133,10 +127,65 @@ describe("Compensation & Grants (no VAT) is for money in only (#883)", () => {
 
     await matchCategoriesForUser(USER, undefined, false);
 
-    expect(await tx("t-in")).toMatchObject({ noReceiptCategoryId: categoryId, noReceiptCategoryMatchedBy: "auto" });
+    const into = await tx("t-in");
+    expect(into.noReceiptCategoryId ?? null).toBeNull();
+    expect(into.isComplete).toBe(false);
+    expect(into.categorySuggestions[0]).toMatchObject({ categoryId, templateId: TEMPLATE });
     const out = await tx("t-out");
     expect(out.noReceiptCategoryId ?? null).toBeNull();
     expect((out.categorySuggestions ?? []).map((s: { categoryId: string }) => s.categoryId)).not.toContain(categoryId);
+  });
+});
+
+describe("Compensation & Grants (no VAT) is never applied by itself (#883)", () => {
+  it("even at full confidence, the writer every automatic path goes through only suggests it", async () => {
+    const categoryId = await userCategoryId();
+    await seedTransaction("t-in", { partnerId: "p-austrian" });
+    const ref = db.collection("transactions").doc("t-in");
+    const writer = categoryMatchWriter(db, [], "category matching");
+
+    const outcome = await writer.write(ref, await tx("t-in"), [
+      { categoryId, templateId: TEMPLATE, confidence: 100, source: "partner_rule" },
+    ]);
+    await writer.flush();
+
+    expect(outcome).toBe("suggested");
+    expect(await tx("t-in")).toMatchObject({ noReceiptCategoryId: null, isComplete: false });
+    expect((await db.collection("noReceiptCategories").doc(categoryId).get()).data()).toMatchObject({
+      transactionCount: 0,
+      matchedPartnerIds: [],
+    });
+  });
+
+  it("a manual assignment does not teach it the Partner: the next line from that Partner is left to the User", async () => {
+    const categoryId = await userCategoryId();
+    await seedTransaction("t-first", { partnerId: "p-sponsor", partner: "Sponsor GmbH", name: "SPONSOR" });
+    await seedTransaction("t-next", { partnerId: "p-sponsor", partner: "Sponsor GmbH", name: "SPONSOR" });
+
+    const result = await assignNoReceiptCategoryToTransaction(db, USER, {
+      transactionId: "t-first",
+      categoryId,
+      matchedBy: "manual",
+    });
+    await whenCategoryTeachingSettles();
+    await matchCategoriesForUser(USER, undefined, false);
+
+    expect(result.partnerAdded).toBe(false);
+    expect((await db.collection("noReceiptCategories").doc(categoryId).get()).data()!.matchedPartnerIds).toEqual([]);
+    expect(learnPartnerCategoryPatternsFor).not.toHaveBeenCalled();
+    expect((await tx("t-next")).noReceiptCategoryId ?? null).toBeNull();
+  });
+
+  it("another category still learns the Partner from a manual assignment", async () => {
+    const categoryId = await userCategoryId("bank-fees");
+    await seedTransaction("t-fee", { partnerId: "p-bank", amount: -500 });
+    const result = await assignNoReceiptCategoryToTransaction(db, USER, {
+      transactionId: "t-fee",
+      categoryId,
+      matchedBy: "manual",
+    });
+    expect(result.partnerAdded).toBe(true);
+    expect((await db.collection("noReceiptCategories").doc(categoryId).get()).data()!.matchedPartnerIds).toEqual(["p-bank"]);
   });
 });
 

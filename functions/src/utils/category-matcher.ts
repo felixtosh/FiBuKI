@@ -11,7 +11,7 @@
 
 import { Timestamp } from "firebase-admin/firestore";
 import { matchPatternFlexible } from "./pattern-utils";
-import { templateFitsAmount } from "../noReceiptCategories/templates";
+import { templateFitsAmount, templateRequiresConfirmation } from "../noReceiptCategories/templates";
 
 // ============ Types ============
 
@@ -344,9 +344,11 @@ function matchSingleCategory(
 }
 
 /**
- * Check if a category suggestion should be auto-applied.
+ * Check if a category suggestion should be auto-applied. A category whose
+ * template requires confirmation (#883) never is, at any confidence.
  */
-export function shouldAutoApplyCategory(confidence: number): boolean {
+export function shouldAutoApplyCategory(confidence: number, templateId?: string): boolean {
+  if (templateRequiresConfirmation(templateId)) return false;
   return confidence >= CATEGORY_MATCH_CONFIG.AUTO_APPLY_THRESHOLD;
 }
 

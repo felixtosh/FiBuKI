@@ -12,6 +12,10 @@ export interface NoReceiptCategoryTemplate {
   name: string;
   description: string;
   helperText: string;
+  /**
+   * Never applied by automation, only suggested, and a User's assignment does
+   * not teach it the Partner: each Transaction is the User's own call (#883).
+   */
   requiresConfirmation?: boolean;
   /** UVA treatment; copied onto a User's category when it is seeded. */
   vatTreatment?: "exempt-class" | "documented-elsewhere" | "needs-receipt";
@@ -54,6 +58,9 @@ export const NO_RECEIPT_CATEGORY_TEMPLATES: NoReceiptCategoryTemplate[] = [
     helperText: "e.g., EU flight delay compensation, insurance payouts, damages, public grants. Not for payments for goods or services you sold.",
     vatTreatment: "exempt-class",
     direction: "in",
+    // A Partner that once paid compensation also pays for services: its next
+    // money-in line is revenue until the User says otherwise.
+    requiresConfirmation: true,
   },
   {
     id: "internal-transfers",
@@ -125,6 +132,14 @@ export function templateFitsAmount(templateId: unknown, amount: unknown): boolea
   const template = typeof templateId === "string" ? getCategoryTemplate(templateId) : undefined;
   if (template?.direction !== "in") return true;
   return typeof amount === "number" && amount > 0;
+}
+
+/**
+ * Whether a category made from this template is the User's call on every
+ * Transaction: automation only suggests it and an assignment teaches nothing.
+ */
+export function templateRequiresConfirmation(templateId: unknown): boolean {
+  return typeof templateId === "string" && getCategoryTemplate(templateId)?.requiresConfirmation === true;
 }
 
 /**
