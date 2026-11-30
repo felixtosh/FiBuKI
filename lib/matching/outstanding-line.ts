@@ -25,6 +25,9 @@ export interface OutstandingLineFile {
   isNotInvoice?: boolean | null;
   receiptLink?: { fileId?: string | null } | null;
   transactionIds?: string[];
+  /** Its correction link and Partner, so a settlement reads as the server reads it (#895). */
+  correctionLink?: { fileId?: string | null } | null;
+  partnerId?: string | null;
 }
 
 /** The fields of a connected Transaction the line reads. */
@@ -51,6 +54,9 @@ function asConnectedFile(file: OutstandingLineFile): ConnectedFileAmount {
     extractionPending: isExtractionPending(file),
     currency: file.extractedCurrency ?? null,
     receiptOfFileId: file.receiptLink?.fileId ?? null,
+    correctsFileId: file.correctionLink?.fileId ?? null,
+    transactionIds: file.transactionIds ?? null,
+    partnerId: file.partnerId ?? null,
   };
 }
 

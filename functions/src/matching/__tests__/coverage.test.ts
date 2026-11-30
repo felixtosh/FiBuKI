@@ -17,6 +17,7 @@ import {
   documentedAmountOf,
   filePaymentTotal,
   isRemainderClosed,
+  summarizeConnectedFiles,
 } from "../coverage";
 import {
   SCORING_CONFIG,
@@ -425,5 +426,59 @@ describe("deriveOutstanding", () => {
 
   it("reads magnitudes, so a credit note and its refund agree", () => {
     expect(deriveOutstanding({ ...F, payment: -120000 }, [paying(40000, [on("f", -120000)])])?.outstanding).toBe(80000);
+  });
+});
+
+describe("an invoice and its correction settled on one line (#895)", () => {
+  const invoice = { fileId: "f-invoice", payment: 1404, extractionPending: false, partnerId: "p-soft" };
+  const credit = { fileId: "f-credit", payment: -1170, extractionPending: false, correctsFileId: "f-invoice", partnerId: "p-soft" };
+
+  it("nets the correction off its original, so the line is documented to the cent", () => {
+    const { documentedAmount } = summarizeConnectedFiles([invoice, credit], -234);
+    expect(documentedAmount).toBe(234);
+    expect(deriveCoverage(-234, documentedAmount).remainder).toBe(0);
+  });
+
+  it("adds a correction whose original is not on the line, as before", () => {
+    expect(summarizeConnectedFiles([credit], 1170).documentedAmount).toBe(1170);
+    expect(summarizeConnectedFiles([{ ...invoice, fileId: "f-other" }, credit], -234).documentedAmount).toBe(2574);
+  });
+
+  it("leaves a refund line carrying both Files a refund, documented as before", () => {
+    // The original beside its credit note on the +11,70 refund (#882): not a
+    // settlement, so nothing nets and no Remainder opens on the refund.
+    const { documentedAmount } = summarizeConnectedFiles([invoice, credit], 1170);
+    expect(documentedAmount).toBe(2574);
+    expect(deriveCoverage(1170, documentedAmount).isCovered).toBe(true);
+  });
+
+  it("does not net when a third File sits on the line, as the UVA does not settle it", () => {
+    const other = { fileId: "f-other", payment: 500, extractionPending: false };
+    const { documentedAmount } = summarizeConnectedFiles([invoice, credit, other], -734);
+    expect(documentedAmount).toBe(3074);
+    expect(isRemainderClosed(deriveCoverage(-734, documentedAmount).remainder)).toBe(false);
+  });
+
+  it("does not net documents outside EUR or of two Partners, as the UVA does not settle them", () => {
+    const usd = (f: object) => ({ ...f, currency: "USD" });
+    expect(summarizeConnectedFiles([usd(invoice), usd(credit)], -234).documentedAmount).toBe(2574);
+    expect(
+      summarizeConnectedFiles([{ ...invoice, partnerId: "p-a" }, { ...credit, partnerId: "p-b" }], -234).documentedAmount
+    ).toBe(2574);
+    expect(
+      summarizeConnectedFiles([{ ...invoice, partnerId: null }, { ...credit, partnerId: null }], -234).documentedAmount
+    ).toBe(2574);
+  });
+
+  it("does not net when the original is connected to another Transaction too", () => {
+    const paidElsewhere = { ...invoice, transactionIds: ["t-paid", "t-charge"] };
+    expect(summarizeConnectedFiles([paidElsewhere, credit], -234).documentedAmount).toBe(2574);
+  });
+
+  it("counts the original paid in full by the settled line", () => {
+    const outstanding = deriveOutstanding({ fileId: "f-invoice", payment: 1404 }, [
+      { transactionAmount: -234, files: [invoice, credit] },
+    ]);
+    expect(outstanding).toMatchObject({ paid: 1404, outstanding: 0 });
   });
 });

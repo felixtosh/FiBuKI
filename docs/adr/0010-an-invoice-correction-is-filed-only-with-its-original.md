@@ -30,6 +30,21 @@ The rules:
    as filed and the FinanzOnline submission refuse the period until it is linked or
    reclassified. The preview keeps the safe default (unexplained money in is 20% revenue),
    so a blocked period never understates.
+5. **A correction settled with its original pays the original.** A supplier may credit
+   part of an invoice it never charged and charge the difference once (#895). When one
+   Transaction carries the original and only corrections linked to it by a stored
+   correction link, all in EUR and of one known Partner, the original sits on no other
+   Transaction, and the amount is the original's total less the corrections', the
+   original counts as paid by that Transaction. A Receipt that pays the original counts
+   as part of it, not as a third document. An Invoice Correction FiBuKI issued carries no
+   stored link and is not settled this way. The line is then an ordinary payment, not a correction: under
+   Istbesteuerung Vorsteuer is deducted on payment (§ 12 Abs 1 Z 1 lit b UStG), and the
+   original was never paid alone, so nothing was deducted that a correction could
+   reverse. A purchase claims the net Vorsteuer (the original's less the corrections'
+   share, by the formula of rule 3) in KZ 060 and nothing in KZ 067; a sale owes the net
+   base and tax in KZ 000 and the rate fields. Both book in the bank line's period, as
+   the BMD Export books the line. Matching proposes such a pair as a Combined Match and
+   never connects it by itself.
 
 ## Considered options
 

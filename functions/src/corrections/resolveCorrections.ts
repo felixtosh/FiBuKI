@@ -27,7 +27,9 @@ import { deriveTransactionVat } from "../uva/transactionVat";
 import { priorCorrectedOf } from "../uva/correction";
 import { classifyCorrectionDocument } from "./classifyCorrectionDocument";
 import type { EcbRateTable } from "../fx/ecbRates";
-import type { CorrectionBasis, CorrectionRateGroup, UvaCorrection } from "../uva/types";
+import { settledPair } from "./settledPair";
+import { countConnectedFiles, filePaymentTotal } from "../matching/coverage";
+import type { CorrectionBasis, CorrectionRateGroup, SettledCorrection, UvaCorrection } from "../uva/types";
 
 /** Who set a correction link (#564). */
 export type CorrectionLinkSetBy = "auto" | "suggested-accepted" | "manual";
@@ -42,6 +44,8 @@ export interface CorrectionLinkRecord {
 /** The File fields correction resolution reads, beyond what the UVA adapter reads. */
 export interface CorrectionFileRecord extends FileRecord {
   transactionIds?: string[];
+  /** The File's Partner: a settlement needs the original and its corrections to share one (#895). */
+  partnerId?: string | null;
   invoiceId?: string | null;
   invoiceDirection?: "incoming" | "outgoing" | "unknown" | null;
   correctionLink?: CorrectionLinkRecord | null;
@@ -130,6 +134,10 @@ function resolveOne(
   }
 
   const original = input.filesById.get(found.originalId);
+  if (original && found.correctionFile) {
+    const settled = settlementOf(tx, original, files);
+    if (settled) return settledCorrection(tx, original, found.basis, settled, files, input);
+  }
   const correctionFileIds = found.correctionFile ? [found.correctionFile.id] : [];
   // The original pays on the other side of the bank from its refund.
   const payers = (original?.transactionIds ?? [])
@@ -159,6 +167,101 @@ function resolveOne(
     priorCorrected: priorCorrectedOf(earlier, claim.claimed, claim.gross),
     printedVat: found.correctionFile ? printedVatOf(found.correctionFile) : null,
     correctionFileId: found.correctionFile?.id ?? null,
+  };
+}
+
+/**
+ * An Invoice Correction settled with its original in one payment (#895): a
+ * supplier credits part of an invoice it never charged, and charges the
+ * difference once. The line carries the original and only corrections linked
+ * to it, the original is connected to no other Transaction (one on the
+ * other side makes this line a refund; one on the same side already claimed
+ * the original, and settling here would claim it twice), and its amount is
+ * the original's total less the corrections', to the reconcile tolerance.
+ * Anything else is not a settlement, and the line resolves as before.
+ *
+ * Pure, and shared with the correction view, so the UVA and `get_correction`
+ * read one settlement the same way.
+ */
+export function settlementOf(
+  tx: Pick<TransactionRecord, "id" | "amount" | "fileIds">,
+  original: CorrectionFileRecord,
+  filesOnLine: CorrectionFileRecord[]
+): SettledCorrection | null {
+  const fileIds = tx.fileIds ?? [];
+  if (!tx.amount || !fileIds.includes(original.id)) return null;
+  if ((original.transactionIds ?? []).some((id) => id !== tx.id)) return null;
+  // Every File on the line must be read: an unread one could be a third document.
+  const onLine = fileIds.map((id) => filesOnLine.find((f) => f.id === id));
+  if (onLine.some((f) => !f)) return null;
+  // The documents as Coverage counts them (a Receipt folded into the invoice
+  // it pays, ADR-0012), then the one predicate Coverage reads too.
+  const documents = countConnectedFiles(
+    (onLine as CorrectionFileRecord[]).map((f) => ({
+      fileId: f.id,
+      payment: filePaymentTotal(f.extractedAmount, f.extractedTipAmount),
+      extractionPending: false,
+      currency: f.extractedCurrency ?? null,
+      receiptOfFileId: f.receiptLink?.fileId ?? null,
+      // Only a stored correction link settles (ADR-0010 rule 5): an Invoice
+      // Correction FiBuKI issued resolves as before, as Coverage reads it.
+      correctsFileId: f.id === original.id ? null : f.correctionLink?.fileId ?? null,
+      transactionIds: f.id === original.id ? original.transactionIds ?? [] : null,
+      partnerId: f.partnerId ?? null,
+    }))
+  );
+  const pair = settledPair(
+    tx.amount,
+    documents.map((d) => ({
+      fileId: d.fileId,
+      payment: d.payment,
+      correctsFileId: d.correctsFileId,
+      transactionIds: d.transactionIds,
+      currency: d.currency,
+      partnerId: d.partnerId,
+    }))
+  );
+  if (!pair || pair.originalFileId !== original.id) return null;
+  return { correctionGross: pair.correctionGross, correctionFileIds: pair.correctionFileIds };
+}
+
+/**
+ * The settled line as the UVA reads it: the original paid by this line at
+ * its full total, so its claim is what it claims alone, and the corrections
+ * reverse their share of that claim on the same line.
+ */
+function settledCorrection(
+  tx: TransactionRecord,
+  original: CorrectionFileRecord,
+  basis: CorrectionBasis,
+  settlement: SettledCorrection,
+  filesOnLine: CorrectionFileRecord[],
+  input: ResolveCorrectionsInput
+): UvaCorrection {
+  const gross = payableTotalOf(original)!;
+  const claim = originalClaim(
+    original,
+    [{ ...tx, amount: Math.sign(tx.amount) * gross, fileIds: [original.id] }],
+    input
+  );
+  const printed = filesOnLine
+    .filter((f) => settlement.correctionFileIds.includes(f.id))
+    .map(printedVatOf)
+    .filter((v): v is number => v !== null);
+  return {
+    status: "linked",
+    kind: tx.amount < 0 ? "purchase" : "sale",
+    basis,
+    original: {
+      fileId: original.id,
+      paidByTransactionIds: [tx.id],
+      gross: claim.gross,
+      claimed: claim.claimed,
+    },
+    priorCorrected: [],
+    printedVat: printed.length > 0 ? printed.reduce((s, v) => s + v, 0) : null,
+    correctionFileId: settlement.correctionFileIds[0] ?? null,
+    settlement,
   };
 }
 

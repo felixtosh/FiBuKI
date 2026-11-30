@@ -1723,6 +1723,12 @@ export interface CombinedMatch {
   matchSources: TransactionMatchSource[];
   breakdown: TransactionMatchScore["breakdown"];
   preview: TransactionMatchScore["preview"];
+  /**
+   * The set is an invoice and its Invoice Correction settled in one charge
+   * (#895): the invoice's id. Its `files` carry the correction's amount as
+   * negative. Only ever a suggestion; it never connects by itself.
+   */
+  settlesOriginalFileId?: string;
 }
 
 /** The direction of money a File is paid in: an incoming invoice by money out, an outgoing one by money in. */
@@ -1862,7 +1868,8 @@ async function scoredCombinedMatches(
     const payment = filePaymentTotal(f.data.extractedAmount, f.data.extractedTipAmount);
     return payment != null && payment !== 0;
   });
-  if (files.length < 2) return none;
+  const settlements = settlementSetsOf(all, transactionId, txData, txDay, targetIn);
+  if (files.length < 2 && settlements.length === 0) return none;
   const liveIds = new Set(all.map((f) => f.id));
 
   // One currency per set: the Files are grouped by theirs, each group against
@@ -1884,7 +1891,7 @@ async function scoredCombinedMatches(
   if (storedExact) return none;
 
   const filesById = new Map(files.map((f) => [f.id, f]));
-  const sets: Array<{ fileIds: string[]; units: CombinedUnit[]; currency: string; target: number }> = [];
+  const sets: CombinedSet[] = [];
   for (const [currency, group] of byCurrency) {
     const target = targetIn(currency);
     if (target == null) continue;
@@ -1901,6 +1908,10 @@ async function scoredCombinedMatches(
     for (const set of exactSets(nearest, target)) {
       sets.push({ fileIds: set.flatMap((u) => u.fileIds).sort(), units: set, currency, target });
     }
+  }
+  for (const s of settlements) {
+    sets.push(s.set);
+    for (const f of s.members) filesById.set(f.id, f);
   }
   const open = sets.filter((s) => !isCombinedMatchRejected(txData, s.fileIds));
   if (open.length === 0) return none;
@@ -1972,10 +1983,83 @@ async function scoredCombinedMatches(
         matchSources: score.matchSources,
         breakdown: score.breakdown,
         preview: score.preview,
+        ...(s.settlesOriginalFileId ? { settlesOriginalFileId: s.settlesOriginalFileId } : {}),
       };
     })
   );
   return { matches: matches.sort(byConfidence), filesById };
+}
+
+/** One set a Combined Match is built from. */
+interface CombinedSet {
+  fileIds: string[];
+  units: CombinedUnit[];
+  currency: string;
+  target: number;
+  /** An invoice and its Invoice Correction settled in one charge (#895): the invoice. */
+  settlesOriginalFileId?: string;
+}
+
+/**
+ * The invoice and Invoice Correction pairs a Transaction could settle (#895):
+ * a supplier credits part of an invoice it never charged and charges the
+ * difference once. A pair is an unconnected original and an unconnected
+ * correction linked to it (its stored correction link, whoever set it), of
+ * the same Partner and currency, the original on the Transaction's side,
+ * whose totals differ by the Transaction's amount to the cent. It is dated
+ * by the correction, the later document the charge follows, within the
+ * Combined Match window; the original may be older. A File rejected for the
+ * Transaction is in no pair.
+ */
+function settlementSetsOf(
+  all: CombinedFile[],
+  transactionId: string,
+  txData: Data,
+  txDay: number,
+  targetIn: (currency: string) => number | null
+): Array<{ set: CombinedSet; members: CombinedFile[] }> {
+  const amount: number = txData.amount;
+  const byId = new Map(all.map((f) => [f.id, f]));
+  const liveIds = new Set(byId.keys());
+  const free = (f: CombinedFile) =>
+    !(Array.isArray(f.data.transactionIds) && f.data.transactionIds.length > 0) &&
+    hiddenReasonOf(f.id, f.data, transactionId, txData) === null;
+  const out: Array<{ set: CombinedSet; members: CombinedFile[] }> = [];
+  for (const correction of all) {
+    const originalId = correction.data.correctionLink?.fileId;
+    const original = typeof originalId === "string" ? byId.get(originalId) : undefined;
+    if (!original || original.id === correction.id || !free(correction) || !free(original)) continue;
+    if (!original.data.partnerId || original.data.partnerId !== correction.data.partnerId) continue;
+    const side = combinedSideOf(original.data);
+    if ((side === "out" && amount > 0) || (side === "in" && amount < 0)) continue;
+    const date = fileDateOf(correction.data);
+    if (!date) continue;
+    const offset = dayNumber(date) - txDay;
+    if (offset < -COMBINED_DAYS_BEFORE || offset > COMBINED_DAYS_AFTER) continue;
+    const currency = String(original.data.extractedCurrency || "EUR").toUpperCase();
+    if (String(correction.data.extractedCurrency || "EUR").toUpperCase() !== currency) continue;
+    const target = targetIn(currency);
+    const originalTotal = filePaymentTotal(original.data.extractedAmount, original.data.extractedTipAmount);
+    const correctionTotal = filePaymentTotal(correction.data.extractedAmount, correction.data.extractedTipAmount);
+    if (target == null || originalTotal == null || correctionTotal == null || originalTotal <= 0) continue;
+    if (originalTotal - Math.abs(correctionTotal) !== target) continue;
+    // Units as every Combined Match builds them; the correction's counts against the original.
+    const [originalUnit] = combinedUnitsOf([original], liveIds);
+    const [correctionUnit] = combinedUnitsOf([correction], liveIds);
+    if (!originalUnit || !correctionUnit) continue;
+    const units = [originalUnit, { ...correctionUnit, amount: -correctionUnit.amount }];
+    out.push({
+      set: {
+        fileIds: units.flatMap((u) => u.fileIds).sort(),
+        units,
+        currency,
+        target,
+        settlesOriginalFileId: original.id,
+      },
+      members: [original, correction],
+    });
+  }
+  return out;
 }
 
 /**
@@ -2062,6 +2146,8 @@ export async function selectCombinedConnect(
   const [best] = matches;
 
   if (txData.noReceiptCategoryId) return refuse("the Transaction has a No-receipt Category");
+  // An invoice settled with its Correction is a suggestion only (#895).
+  if (best.settlesOriginalFileId) return refuse("an invoice and its Correction settled in one charge is a suggestion only");
   if (every.length > 1) return refuse(`${every.length} sets add up to the Transaction`);
   if (best.confidence < SCORING_CONFIG.AUTO_MATCH_THRESHOLD) {
     return refuse(`its Confidence ${best.confidence}% is below the auto threshold`);

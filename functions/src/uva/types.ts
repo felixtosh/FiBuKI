@@ -322,6 +322,14 @@ export interface CorrectionOriginal {
  */
 export type CorrectionBasis = "link" | "issued-correction" | "connected-original";
 
+/** The corrections settled with their original on one payment (#895). */
+export interface SettledCorrection {
+  /** What the corrections on the line take off the original, cents (positive). */
+  correctionGross: number;
+  /** The correction documents on the line. */
+  correctionFileIds: string[];
+}
+
 export type UvaCorrection =
   | {
       status: "linked";
@@ -338,6 +346,13 @@ export type UvaCorrection =
       printedVat?: number | null;
       /** The correction document, when there is one (absent on `connected-original`). */
       correctionFileId?: string | null;
+      /**
+       * The original and its correction were settled against each other in
+       * this one payment (#895): the line pays the original's total less the
+       * corrections, and books once, net, as an ordinary purchase or sale
+       * (ADR-0010 rule 5). Absent on a refund.
+       */
+      settlement?: SettledCorrection | null;
     }
   | {
       status: "unlinked";

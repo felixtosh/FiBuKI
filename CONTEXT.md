@@ -553,7 +553,10 @@ exactly; a Transaction already partly documented takes further Files through the
 Files can still pair with the Transaction alone or in another set. It connects by itself when
 it is the only set that adds up, every File is dated within 7 days before or 3 days after the
 Transaction, no other Transaction wants its Files as much, and its Confidence clears the auto
-threshold (ADR-0020); its File Connections then share a set id.
+threshold (ADR-0020); its File Connections then share a set id. An invoice and an **Invoice
+Correction** linked to it, of the same Partner, form a Combined Match too when the invoice's
+total less the correction's is the Transaction's amount, dated by the correction: the two were
+settled in one charge (ADR-0010 rule 5). That one is never connected by itself.
 _Deutsch_: Sammelvorschlag
 _Avoid_: split match, multi-match, bundle, group
 _Avoid (de)_: Sammelbuchung (that is the bank line), Sammelbeleg (one File holding several

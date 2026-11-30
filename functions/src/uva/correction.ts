@@ -31,6 +31,9 @@ export function bookingSide(tx: {
   correction?: UvaCorrection | null;
 }): BookingSide {
   const c = tx.correction;
+  // An original settled with its correction on this line (#895) is paid by
+  // it: the line books on the original's own side, net of the correction.
+  if (c?.status === "linked" && c.settlement) return c.kind;
   if (c?.status === "linked") {
     return c.kind === "purchase" ? "purchase-correction" : "sale-correction";
   }
@@ -104,6 +107,35 @@ export function priorCorrectedOf(
     prior = addGroups(prior, groups);
   }
   return prior;
+}
+
+/**
+ * A settlement (#895), per rate: what the original claimed (or owed), what
+ * its corrections on the same line reverse of it, and what is left, which is
+ * what the line books. The reversal is `correctionAmounts` over the
+ * corrections' total, as a refund of that size would reverse.
+ */
+export function settlementAmounts(
+  claimed: CorrectionRateGroup[],
+  originalGross: number,
+  correctionGross: number,
+  priorCorrected: CorrectionRateGroup[] = []
+): { claimed: CorrectionRateGroup[]; reversed: CorrectionAmounts; net: CorrectionRateGroup[] } {
+  const reversed = correctionAmounts(correctionGross, claimed, originalGross, priorCorrected);
+  // A group that carries no VAT (0%) has nothing for `correctionAmounts` to
+  // reverse, but its net is still reduced by the corrections' share: a
+  // settled 0% sale owes less base, it does not vanish.
+  const net = claimed
+    .map((g) => {
+      if (g.rate === 0 || g.vat <= 0) {
+        const share = originalGross > 0 ? Math.round((correctionGross * g.net) / originalGross) : 0;
+        return { rate: g.rate, net: g.net - share, vat: g.vat };
+      }
+      const r = reversed.groups.find((x) => x.rate === g.rate);
+      return { rate: g.rate, net: g.net - (r?.net ?? 0), vat: g.vat - (r?.vat ?? 0) };
+    })
+    .filter((g) => g.net !== 0 || g.vat !== 0);
+  return { claimed, reversed, net };
 }
 
 function addGroups(a: CorrectionRateGroup[], b: CorrectionRateGroup[]): CorrectionRateGroup[] {

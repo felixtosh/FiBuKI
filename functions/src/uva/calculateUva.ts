@@ -25,7 +25,7 @@ import { assessTip, documentsTotalWithTip, isTipPartialPayment } from "./tip";
 import { assessImpliedFx, isSameCurrency } from "../fx/fxPlausibility";
 import { ecbCrossRate, type EcbRateTable } from "../fx/ecbRates";
 import { singleDocumentRate } from "../extraction/lineItemReconciliation";
-import { bookingSide, correctionAmounts } from "./correction";
+import { bookingSide, correctionAmounts, settlementAmounts } from "./correction";
 import type {
   DerivationStep,
   ForeignVatEntry,
@@ -365,6 +365,10 @@ export function calculateUva(input: UvaCalculationInput): UvaReportResult {
     c: Extract<UvaCorrection, { status: "linked" }>,
     bank: number
   ) {
+    if (c.settlement) {
+      applySettlement(tx, c, c.settlement.correctionGross);
+      return;
+    }
     const amounts = correctionAmounts(bank, c.original.claimed, c.original.gross, c.priorCorrected);
     recordCorrection(tx, c, amounts);
     const vat = amounts.groups.reduce((s, g) => s + g.vat, 0);
@@ -397,6 +401,37 @@ export function calculateUva(input: UvaCalculationInput): UvaReportResult {
       outputVat: -vat,
       extraFileIds: [c.original.fileId],
     });
+  }
+
+  /**
+   * An original settled with its corrections on one payment (#895). Under
+   * Istbesteuerung Vorsteuer is deducted on payment (§ 12 Abs 1 Z 1 lit b
+   * UStG), and the original was never paid alone: nothing was deducted that
+   * a correction could reverse. So the line books once, net, as the ordinary
+   * payment it is: a purchase claims the original's Vorsteuer less the
+   * corrections' share in KZ 060, nothing in KZ 067; a sale owes the net base
+   * and tax in KZ 000 and the rate fields, a 0% part where any 0% sale
+   * belongs. It is no correction entry.
+   */
+  function applySettlement(
+    tx: UvaTransaction,
+    c: Extract<UvaCorrection, { status: "linked" }>,
+    correctionGross: number
+  ) {
+    const s = settlementAmounts(c.original.claimed, c.original.gross, correctionGross, c.priorCorrected);
+    applyGroups(
+      tx,
+      {
+        ok: true,
+        step: "invoice",
+        groups: s.net.map((g) => ({ ...g, gross: g.net + g.vat })),
+        foreignVat: [],
+        nonClaimableVat: [],
+        fxConversions: [],
+      },
+      c.kind === "sale",
+      null
+    );
   }
 
   function recordCorrection(
