@@ -547,7 +547,10 @@ like a Match, shown and accepted as one: accepting it creates one File Connectio
 Proposed only for a Transaction that holds no File yet and that no single File matches
 exactly; a Transaction already partly documented takes further Files through the
 **Remainder**. A Rejection of one names the set and suppresses exactly that set: each of its
-Files can still pair with the Transaction alone or in another set.
+Files can still pair with the Transaction alone or in another set. It connects by itself when
+it is the only set that adds up, every File is dated within 7 days before or 3 days after the
+Transaction, no other Transaction wants its Files as much, and its Confidence clears the auto
+threshold (ADR-0020); its File Connections then share a set id.
 _Deutsch_: Sammelvorschlag
 _Avoid_: split match, multi-match, bundle, group
 _Avoid (de)_: Sammelbuchung (that is the bank line), Sammelbeleg (one File holding several

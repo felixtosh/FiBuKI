@@ -16,6 +16,12 @@
  * An auto-connection the owner never touched is not evidence either way, so a
  * change there is `unverified` and the row says whether the branch matches
  * what is stored today.
+ *
+ * Combined Matches (#881) are judged per Transaction: a row where the set it
+ * would connect by itself changed. Beside the rows, `combined.lines` counts
+ * the Transactions the owner connected two or more Files to, and how the
+ * head sheet decides each: connects the owner's set, suggests it, or
+ * connects a set that is not the owner's.
  */
 
 import type { FileSheetRow, Sheet, TransactionSheetRow } from "./sheet";
@@ -58,13 +64,44 @@ export interface TransactionDiffRow {
   truth: TransactionSheetRow["truth"];
 }
 
-export type DiffRow = FileDiffRow | TransactionDiffRow;
+export interface CombinedDiffRow {
+  kind: "combined";
+  id: string;
+  name: string;
+  amount: number | null;
+  date: string | null;
+  verdict: Verdict;
+  because: string;
+  /** The File ids of the set connected by itself, before and after; empty for none. */
+  before: string[];
+  after: string[];
+  /** The Files the owner connected or accepted on the Transaction. */
+  manualFileIds: string[];
+}
+
+/** How the head decides the Transactions the owner connected two or more Files to (#881). */
+export interface CombinedLines {
+  /** Transactions with two or more hand-connected Files. */
+  total: number;
+  /** Connects exactly the owner's Files by itself. */
+  autoConnected: number;
+  /** Suggests exactly the owner's Files, and connects nothing. */
+  suggested: number;
+  /** Connects a set that is not the owner's. */
+  disagree: number;
+  /** Neither connects nor suggests the owner's set. */
+  missed: number;
+}
+
+export type DiffRow = FileDiffRow | TransactionDiffRow | CombinedDiffRow;
 
 export interface SheetDiff {
   base: Sheet["meta"];
   head: Sheet["meta"];
   files: { total: number; unchanged: number; rows: FileDiffRow[] };
   transactions: { total: number; unchanged: number; rows: TransactionDiffRow[] };
+  /** Combined Matches (#881); counted in `counts` too. */
+  combined: { rows: CombinedDiffRow[]; lines: CombinedLines };
   counts: Record<Verdict, number>;
   /**
    * What a person reads instead of an id: every Transaction a File row names
@@ -169,6 +206,39 @@ function transactionVerdict(
   return { verdict: "unverified", because: "no hand-set Partner to compare with" };
 }
 
+function combinedVerdict(before: string[], after: string[], manual: string[]): { verdict: Verdict; because: string } {
+  if (after.length > 0 && manual.length > 0) {
+    if (!sameSet(after, manual)) {
+      return { verdict: "contradicts", because: `would connect the set ${after.join(", ")}, the owner connected ${manual.join(", ")}` };
+    }
+    return { verdict: "now_agrees", because: "now connects by itself exactly the Files the owner connected" };
+  }
+  if (after.length > 0) return { verdict: "unverified", because: "would connect a set nobody has ruled on" };
+  if (manual.length > 0 && sameSet(before, manual)) {
+    return { verdict: "now_disagrees", because: "main connected the owner's set by itself; the branch no longer does" };
+  }
+  return { verdict: "unverified", because: "no longer connects a set nobody has ruled on" };
+}
+
+function combinedLinesOf(head: Sheet): CombinedLines {
+  const lines: CombinedLines = { total: 0, autoConnected: 0, suggested: 0, disagree: 0, missed: 0 };
+  for (const row of Object.values(head.transactions)) {
+    const manual = row.truth.manualFileIds ?? [];
+    if (manual.length < 2) continue;
+    lines.total++;
+    const auto = row.combined?.autoConnect ?? [];
+    if (auto.length > 0) {
+      if (sameSet(auto, manual)) lines.autoConnected++;
+      else lines.disagree++;
+    } else if ((row.combined?.suggested ?? []).some((set) => sameSet(set, manual))) {
+      lines.suggested++;
+    } else {
+      lines.missed++;
+    }
+  }
+  return lines;
+}
+
 export function diffSheets(base: Sheet, head: Sheet): SheetDiff {
   const counts: Record<Verdict, number> = { now_agrees: 0, now_disagrees: 0, contradicts: 0, unverified: 0 };
   const fileRows: FileDiffRow[] = [];
@@ -228,17 +298,44 @@ export function diffSheets(base: Sheet, head: Sheet): SheetDiff {
     });
   }
 
+  const combinedRows: CombinedDiffRow[] = [];
+  for (const id of [...txIds].sort()) {
+    const before = base.transactions[id];
+    const after = head.transactions[id];
+    if (!before || !after) continue;
+    const was = before.combined?.autoConnect ?? [];
+    const now = after.combined?.autoConnect ?? [];
+    if (sameSet(was, now)) continue;
+    const manual = after.truth.manualFileIds ?? [];
+    const { verdict, because } = combinedVerdict(was, now, manual);
+    counts[verdict]++;
+    combinedRows.push({
+      kind: "combined",
+      id,
+      name: after.name,
+      amount: after.amount,
+      date: after.date,
+      verdict,
+      because,
+      before: was,
+      after: now,
+      manualFileIds: manual,
+    });
+  }
+
   const order: Verdict[] = ["contradicts", "now_disagrees", "unverified", "now_agrees"];
   const byVerdict = (a: { verdict: Verdict }, b: { verdict: Verdict }) =>
     order.indexOf(a.verdict) - order.indexOf(b.verdict);
   fileRows.sort(byVerdict);
   txRows.sort(byVerdict);
+  combinedRows.sort(byVerdict);
 
   return {
     base: base.meta,
     head: head.meta,
     files: { total: fileIds.size, unchanged: filesUnchanged, rows: fileRows },
     transactions: { total: txIds.size, unchanged: txUnchanged, rows: txRows },
+    combined: { rows: combinedRows, lines: combinedLinesOf(head) },
     counts,
     labels: buildLabels(base, head, fileRows, txRows),
   };
@@ -273,9 +370,18 @@ export function renderDiffMarkdown(diff: SheetDiff, maxRows = 200): string {
   lines.push(`- ${VERDICT_MARK.contradicts} contradicts a hand decision or a Rejection: ${diff.counts.contradicts}`);
   lines.push(`- ${VERDICT_MARK.unverified} changed, nobody has ruled on it: ${diff.counts.unverified}`);
   lines.push("");
+  const several = diff.combined?.lines;
+  if (several && several.total > 0) {
+    lines.push(
+      `Lines with several hand-connected Files (head): ${several.total}. ` +
+        `Connects the owner's set by itself: ${several.autoConnected}. Suggests it: ${several.suggested}. ` +
+        `Connects another set: ${several.disagree}. Neither: ${several.missed}.`
+    );
+    lines.push("");
+  }
   if (diff.counts.contradicts === 0 && diff.counts.now_disagrees === 0) {
     lines.push(
-      diff.files.rows.length + diff.transactions.rows.length === 0
+      diff.files.rows.length + diff.transactions.rows.length + (diff.combined?.rows.length ?? 0) === 0
         ? "**No behaviour change.** The branch decides every File and Transaction as main does."
         : "**Nothing got worse against the hand decisions.** Read the ❓ rows."
     );
@@ -323,6 +429,20 @@ export function renderDiffMarkdown(diff: SheetDiff, maxRows = 200): string {
               `${r.before.top ?? "none"} → ${r.after.top ?? "none"} | ${stored} | ${r.because} |`,
             pl
           )
+      );
+    }
+    lines.push("");
+  }
+  const combinedRows = (diff.combined?.rows ?? []).slice(0, maxRows);
+  if (combinedRows.length > 0) {
+    lines.push(`## Transactions, Combined Match connected by itself (${diff.combined.rows.length} changed)`);
+    lines.push("");
+    lines.push("| | Transaction | Amount | Date | Set before → after | Hand-connected Files | Why |");
+    lines.push("|---|---|---:|---|---|---|---|");
+    for (const r of combinedRows) {
+      lines.push(
+        `| ${VERDICT_MARK[r.verdict]} | ${r.name} | ${cents(r.amount)} | ${r.date ?? "?"} | ` +
+          `${list(r.before)} → ${list(r.after)} | ${list(r.manualFileIds)} | ${r.because} |`
       );
     }
     lines.push("");

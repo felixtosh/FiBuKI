@@ -16,13 +16,25 @@
  * `manualRemovals` veto, and a global top match resolved to the local copy
  * the write path would assign.
  *
+ * Transactions also get the Combined Match answer (#881): the set the matcher
+ * would connect by itself and the sets it would suggest, each Transaction
+ * judged as if its own Files had just arrived (they are set aside, as a File
+ * is), with every other Transaction as stored. `selectCombinedConnect` is the
+ * upload trigger's and Partner matching's own call.
+ *
  * Beside each answer the sheet records the owner's own decisions, which the
  * diff uses as the answer key: hand connections, Rejections, a hand-set
  * Partner.
  */
 
 import { getFirestore } from "firebase-admin/firestore";
-import { selectAutoConnects, storedSuggestionsOf, transactionsForFiles, type MatcherFile } from "../matching/matcher";
+import {
+  selectAutoConnects,
+  selectCombinedConnect,
+  storedSuggestionsOf,
+  transactionsForFiles,
+  type MatcherFile,
+} from "../matching/matcher";
 import { readDismissedTransactionIds } from "../matching/dismissedTransactions";
 import { buildPartnerIndex } from "../matching/partnerRematchReport";
 import { loadPartnerMatchingContext } from "../matching/partnerMatchingShared";
@@ -76,7 +88,18 @@ export interface TransactionSheetRow {
   top: { partnerId: string; partnerName: string; confidence: number; source: string } | null;
   /** Why the Partner matcher skipped it, when it did. */
   skipped: "no-document-category" | "over-quota" | null;
-  truth: { partnerId: string | null; partnerMatchedBy: string | null };
+  /**
+   * The Combined Match answer (#881), the Transaction's own Files set aside:
+   * the File ids of the set it would connect by itself (empty for none) and
+   * of each set it would suggest. Absent in a sheet built before #881.
+   */
+  combined?: { autoConnect: string[]; suggested: string[][] };
+  truth: {
+    partnerId: string | null;
+    partnerMatchedBy: string | null;
+    /** The Files the owner connected or accepted on it. Absent before #881. */
+    manualFileIds?: string[];
+  };
 }
 
 export interface Sheet {
@@ -108,6 +131,30 @@ function asFreshUpload(id: string, data: Data): MatcherFile {
   return { id, data: copy };
 }
 
+/**
+ * The Combined Match answer for one Transaction as if its own Files had just
+ * arrived: they are taken off it and it off them; everything else as stored.
+ */
+async function combinedAnswer(
+  db: FirebaseFirestore.Firestore,
+  userId: string,
+  transactionId: string,
+  data: Data,
+  allFiles: Array<{ id: string; data: Data }>
+): Promise<NonNullable<TransactionSheetRow["combined"]>> {
+  const files = allFiles.map((f) => {
+    const ids: unknown = f.data.transactionIds;
+    if (!Array.isArray(ids) || !ids.includes(transactionId)) return f;
+    return { id: f.id, data: { ...f.data, transactionIds: ids.filter((id) => id !== transactionId) } };
+  });
+  const fresh = { id: transactionId, data: () => ({ ...data, fileIds: [] }) };
+  const { pick, matches } = await selectCombinedConnect(db, userId, fresh, { files });
+  return {
+    autoConnect: pick ? [...pick.fileIds] : [],
+    suggested: matches.map((m) => [...m.fileIds]),
+  };
+}
+
 export async function buildSheet(userId: string, options: BuildSheetOptions): Promise<Sheet> {
   const db = getFirestore();
   const log = options.log ?? (() => {});
@@ -117,6 +164,7 @@ export async function buildSheet(userId: string, options: BuildSheetOptions): Pr
   const connectionsSnap = await db.collection("fileConnections").where("userId", "==", userId).get();
   const manualByFile = new Map<string, string[]>();
   const automatedByFile = new Map<string, string[]>();
+  const manualByTransaction = new Map<string, string[]>();
   for (const doc of connectionsSnap.docs) {
     const c = doc.data();
     if (typeof c.fileId !== "string" || typeof c.transactionId !== "string") continue;
@@ -124,6 +172,11 @@ export async function buildSheet(userId: string, options: BuildSheetOptions): Pr
     const list = bucket.get(c.fileId) ?? [];
     if (!list.includes(c.transactionId)) list.push(c.transactionId);
     bucket.set(c.fileId, list);
+    if (MANUAL_CONNECTION_TYPES.has(c.connectionType)) {
+      const onTx = manualByTransaction.get(c.transactionId) ?? [];
+      if (!onTx.includes(c.fileId)) onTx.push(c.fileId);
+      manualByTransaction.set(c.transactionId, onTx);
+    }
   }
 
   const filesSnap = await db.collection("files").where("userId", "==", userId).get();
@@ -170,19 +223,24 @@ export async function buildSheet(userId: string, options: BuildSheetOptions): Pr
   const txSnap = await db.collection("transactions").where("userId", "==", userId).get();
   log(`transactions: ${txSnap.size}`);
 
+  const allFiles = filesSnap.docs.map((d) => ({ id: d.id as string, data: d.data() }));
   const transactions: Record<string, TransactionSheetRow> = {};
+  let combinedJudged = 0;
   for (const doc of txSnap.docs) {
     const data = doc.data();
     const truth = {
       partnerId: typeof data.partnerId === "string" ? data.partnerId : null,
       partnerMatchedBy: typeof data.partnerMatchedBy === "string" ? data.partnerMatchedBy : null,
+      manualFileIds: (manualByTransaction.get(doc.id) ?? []).slice().sort(),
     };
     const base = {
       name: typeof data.name === "string" ? data.name : doc.id,
       amount: typeof data.amount === "number" ? data.amount : null,
       date: isoDay(data.date),
+      combined: await combinedAnswer(db, userId, doc.id, data, allFiles),
       truth,
     };
+    if (++combinedJudged % 100 === 0) log(`transactions judged for Combined Matches: ${combinedJudged} / ${txSnap.size}`);
     if (data.noReceiptCategoryId) {
       transactions[doc.id] = { ...base, wouldAssign: null, top: null, skipped: "no-document-category" };
       continue;

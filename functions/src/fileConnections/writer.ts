@@ -117,9 +117,11 @@ export interface ConnectPair {
    * one payment of several of the File, on printed evidence (ADR-0013).
    * `refund_original` (#882, ADR-0010 D9): a paid purchase File on the
    * refund line of its Partner that gives back its full total, the only
-   * candidate either way.
+   * candidate either way. `combined_exact` (#881, ADR-0020): one File of a
+   * Combined Match that connected by itself, the only exact set; its pairs
+   * share a `combinedMatchId`.
    */
-  autoConnectReason?: "remainder_same_day" | "paired" | "instalment" | "refund_original";
+  autoConnectReason?: "remainder_same_day" | "paired" | "instalment" | "refund_original" | "combined_exact";
   aiReasoning?: string;
   /**
    * The Combined Match this pair is one File of (#875): shared by the File

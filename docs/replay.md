@@ -27,9 +27,10 @@ $DC cp fibuki-api:/tmp/felix.replay-set.json ~/replay/felix.replay-set.json
 ```
 
 The set holds your Transactions and Files of the most recent 12 calendar months
-(`--months`, `0` for everything), the Files without their OCR text, plus all Partners,
-File Connections, Invoices, the active Global Partners and the ECB rate months. It reads
-only. **It is your real financial data**: `*.replay-set.json` is gitignored, keep it
+(`--months`, `0` for everything), the Files without their OCR text (the words naming a
+Platform and the bank references it contains stay: the scorer reads those), plus all
+Partners, File Connections, Invoices, the active Global Partners and the ECB rate months. It
+reads only. **It is your real financial data**: `*.replay-set.json` is gitignored, keep it
 on your machine, and share it only with the people you want to see your bank lines.
 
 Re-export when your account has changed enough that the old copy no longer
@@ -48,7 +49,11 @@ git checkout claude/issue-614-window-due-date && npm run selfhost:replay -- shee
 ```
 
 Each sheet records, per File, the suggestions the upload trigger would store and what
-it would auto-connect; per Transaction, the Partner the matcher would assign. Beside
+it would auto-connect; per Transaction, the Partner the matcher would assign, and the
+Combined Match it would connect by itself or suggest, judged as if the Transaction's own
+Files had just arrived (#881). The report counts the lines the owner connected several
+Files to: how many connect the owner's set by itself, how many only suggest it, and how
+many connect another set. Beside
 each answer it records your own decisions: hand connections, Rejections, a Partner you
 set yourself. The sheet is labelled with the branch and the git SHA.
 

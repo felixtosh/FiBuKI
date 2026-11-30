@@ -129,6 +129,17 @@ function entityName(value: unknown): string {
 }
 
 /**
+ * The words of a document's text that name a Platform, as `platformsOfDocument`
+ * reads them, joined by spaces: all a copy that drops the text (the replay
+ * set) must keep for the File to name the same Platforms. Empty for none.
+ */
+export function platformWordsOf(text: string): string {
+  const lower = text.toLowerCase();
+  const found = PLATFORMS.flatMap((p) => p.documentTerms.filter((term) => containsWord(lower, term)));
+  return [...new Set(found)].join(" ");
+}
+
+/**
  * The Platforms a File names, as stored: its Invoicing Agent (Uber, Bolt
  * write the driver company's receipt), or a Platform named or linked on the
  * document (an Amazon order receipt, an AliExpress order, an eDreams

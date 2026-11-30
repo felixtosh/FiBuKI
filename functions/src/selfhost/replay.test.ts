@@ -100,7 +100,7 @@ describe("replay", () => {
     const tx = sheet.transactions["t-hetzner"];
     expect(tx.wouldAssign).toBe("p-hetzner");
     expect(tx.top?.source).toBe("iban");
-    expect(tx.truth).toEqual({ partnerId: "p-hetzner", partnerMatchedBy: "manual" });
+    expect(tx.truth).toEqual({ partnerId: "p-hetzner", partnerMatchedBy: "manual", manualFileIds: ["f-hetzner"] });
     expect(sheet.transactions["t-theirs"]).toBeUndefined();
   });
 
@@ -162,5 +162,57 @@ describe("replay", () => {
     // And the branch that comes back to the owner's decision reads as an improvement.
     const fixed = diffSheets(head, base);
     expect(fixed.counts.now_agrees).toBe(2);
+  });
+
+  it("judges each Transaction's Combined Match as if its Files had just arrived, and counts the several-Files lines (#881)", async () => {
+    await db.collection("transactions").doc("t-amzn").set({
+      userId: ME,
+      amount: -3383,
+      currency: "EUR",
+      date: day("2026-03-12"),
+      name: "AMZN Mktp DE*2K4LX7Q15",
+      fileIds: ["f-1655", "f-1728"],
+    });
+    for (const [id, amount] of [["f-1655", 1655], ["f-1728", 1728]] as const) {
+      await db.collection("files").doc(id).set({
+        userId: ME,
+        fileName: `${id}.pdf`,
+        extractionComplete: true,
+        extractedAmount: amount,
+        extractedCurrency: "EUR",
+        extractedDate: day("2026-03-11"),
+        extractedText: "Bestellt über Amazon.de",
+        invoiceDirection: "incoming",
+        transactionIds: ["t-amzn"],
+      });
+      await db.collection("fileConnections").doc(`c-${id}`).set({
+        userId: ME,
+        fileId: id,
+        transactionId: "t-amzn",
+        connectionType: "manual",
+      });
+    }
+    const set = await exportReplaySet(db, ME);
+    // The text goes, the words naming the Platform stay: the copy still names Amazon.
+    expect(set.collections.files.find((l) => l.id === "f-1655")?.data.extractedText).toBe("amazon amazon.de");
+    await __resetFirestoreShim();
+    await loadReplaySet(db, set);
+    const meta = { setLabel: set.label, setExportedAt: set.exportedAt };
+
+    const head = await buildSheet(ME, { label: "pr-881", ...meta });
+    const row = head.transactions["t-amzn"];
+    expect(row.combined).toEqual({ autoConnect: ["f-1655", "f-1728"], suggested: [["f-1655", "f-1728"]] });
+    expect(row.truth.manualFileIds).toEqual(["f-1655", "f-1728"]);
+
+    // A main sheet from before #881 has no Combined Match answer.
+    const base: Sheet = JSON.parse(JSON.stringify(head));
+    base.meta.label = "main";
+    for (const tx of Object.values(base.transactions)) delete tx.combined;
+
+    const diff = diffSheets(base, head);
+    expect(diff.combined.rows).toMatchObject([{ id: "t-amzn", verdict: "now_agrees" }]);
+    expect(diff.counts.now_agrees).toBe(1);
+    expect(diff.combined.lines).toEqual({ total: 1, autoConnected: 1, suggested: 0, disagree: 0, missed: 0 });
+    expect(renderDiffMarkdown(diff)).toContain("Connects the owner's set by itself: 1");
   });
 });
