@@ -135,7 +135,7 @@ function resolveOne(
 
   const original = input.filesById.get(found.originalId);
   if (original && found.correctionFile) {
-    const settled = settlementOf(tx, original, files, input.invoicesById);
+    const settled = settlementOf(tx, original, files);
     if (settled) return settledCorrection(tx, original, found.basis, settled, files, input);
   }
   const correctionFileIds = found.correctionFile ? [found.correctionFile.id] : [];
@@ -186,8 +186,7 @@ function resolveOne(
 export function settlementOf(
   tx: Pick<TransactionRecord, "id" | "amount" | "fileIds">,
   original: CorrectionFileRecord,
-  filesOnLine: CorrectionFileRecord[],
-  invoicesById?: Map<string, CorrectionInvoiceRecord>
+  filesOnLine: CorrectionFileRecord[]
 ): SettledCorrection | null {
   const fileIds = tx.fileIds ?? [];
   if (!tx.amount || !fileIds.includes(original.id)) return null;
@@ -204,7 +203,9 @@ export function settlementOf(
       extractionPending: false,
       currency: f.extractedCurrency ?? null,
       receiptOfFileId: f.receiptLink?.fileId ?? null,
-      correctsFileId: f.id === original.id ? null : linkedOriginalFileId(f, invoicesById)?.fileId ?? null,
+      // Only a stored correction link settles (ADR-0010 rule 5): an Invoice
+      // Correction FiBuKI issued resolves as before, as Coverage reads it.
+      correctsFileId: f.id === original.id ? null : f.correctionLink?.fileId ?? null,
       transactionIds: f.id === original.id ? original.transactionIds ?? [] : null,
       partnerId: f.partnerId ?? null,
     }))

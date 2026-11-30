@@ -227,6 +227,38 @@ describe("an Invoice Correction settled with its original in one charge (#895)",
     expect(report.kennzahlen["011"].value).toBe(6000);
   });
 
+  it("settles only through a stored correction link, not an Invoice Correction FiBuKI issued", () => {
+    const sale: CorrectionFileRecord = {
+      id: "f-sale",
+      extractedAmount: 12000,
+      extractedVatAmount: 2000,
+      extractedVatPercent: 20,
+      invoiceId: "inv-1",
+      partnerId: "p-customer",
+      transactionIds: ["t-paid"],
+    };
+    const issued: CorrectionFileRecord = {
+      id: "f-issued",
+      extractedAmount: -3000,
+      extractedVatAmount: -500,
+      extractedVatPercent: 20,
+      invoiceId: "inv-2",
+      partnerId: "p-customer",
+      transactionIds: ["t-paid"],
+    };
+    const paid = tx("t-paid", "2025-08-04", 9000, ["f-sale", "f-issued"]);
+    const c = resolveCorrections({
+      transactions: [paid],
+      filesById: new Map([sale, issued].map((f) => [f.id, f])),
+      transactionsById: new Map(),
+      invoicesById: new Map([
+        ["inv-1", { id: "inv-1", fileId: "f-sale" }],
+        ["inv-2", { id: "inv-2", fileId: "f-issued", correctsInvoice: { invoiceId: "inv-1" } }],
+      ]),
+    }).get("t-paid");
+    expect(c).toMatchObject({ status: "unlinked", reason: "original-unpaid" });
+  });
+
   it("reads the settlement with the UVA's reconcile tolerance", () => {
     expect(SETTLEMENT_TOLERANCE_CENTS).toBe(RECONCILE_TOLERANCE_CENTS);
   });

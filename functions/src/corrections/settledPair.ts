@@ -17,7 +17,7 @@ export interface SettlementDocument {
   fileId: string;
   /** Its payment total as extracted: positive for the original, negative for a correction. */
   payment: number | null | undefined;
-  /** The File it corrects (its correction link), when it is a correction. */
+  /** The File it corrects through its stored correction link; an Invoice Correction FiBuKI issued never settles. */
   correctsFileId?: string | null;
   /** The Transactions it is connected to, when the caller knows them. */
   transactionIds?: string[] | null;
