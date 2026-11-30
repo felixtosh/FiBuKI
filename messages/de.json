@@ -901,6 +901,7 @@
       "acceptCombinedMatch": "Sammelvorschlag zuordnen: {count} Belege, zusammen {sum}, mit dieser Transaktion verbinden",
       "rejectCombinedMatch": "Diese {count} Belege nie wieder gemeinsam für diese Transaktion vorschlagen"
     },
+    "choiceCombinedMatch": "{count} Belege, zusammen {sum}",
     "confirmPreviewUnnamed": "Beleg ohne Namen",
     "rateUp": "Gute Antwort",
     "rateDown": "Schlechte Antwort",

@@ -76,6 +76,11 @@ export interface ChoiceOption {
   action?: { tool: ChoiceActionTool; args: Record<string, unknown> };
   /** An app path the card opens (connect a mailbox, the browser extension page, a list). */
   navigate?: string;
+  /**
+   * For an option that accepts a Combined Match: the set as the server listed
+   * it. The card shows this instead of the model's label (#875).
+   */
+  preview?: ConfirmationPreview;
 }
 
 /** What a presentChoices call answers, and what the card renders. */
@@ -141,6 +146,36 @@ export function confirmationPreview(
     sum: match.sum,
     currency: typeof match.currency === "string" ? match.currency : "EUR",
   };
+}
+
+/**
+ * A choice card's Combined Match options, rewritten from the server's listing
+ * before the card is shown and its token issued (#875). A click on such an
+ * option connects the set, so what the option says must be what the server
+ * will connect: its label, detail and preview come from the latest
+ * listCombinedMatches, never from the model's text. An option whose set no
+ * listing holds loses its action (the guard refuses such a set already; this
+ * fails closed if it ever got through).
+ */
+export function withServerPreviews(shown: PresentedChoices, history: BaseMessage[]): PresentedChoices {
+  const options = shown.options.map((option): ChoiceOption => {
+    if (option.action?.tool !== "acceptCombinedMatch") return option;
+    const preview = confirmationPreview({ name: option.action.tool, args: option.action.args }, history);
+    if (!preview) {
+      const { action: _dropped, ...rest } = option;
+      return rest;
+    }
+    const { detail: _modelDetail, ...rest } = option;
+    return { ...rest, label: previewLabel(preview), preview };
+  });
+  return { ...shown, options };
+}
+
+/** The set in words, for the stored option and the model's note on a click. */
+function previewLabel(preview: ConfirmationPreview): string {
+  const money = (cents: number) => `${(cents / 100).toFixed(2)} ${preview.currency}`;
+  const files = preview.files.map((f) => `${f.fileName ?? f.fileId} (${money(f.amount)})`).join(" + ");
+  return `${files} = ${money(preview.sum)}`;
 }
 
 /** An internal app path: one leading slash, no scheme, no protocol-relative `//`. */

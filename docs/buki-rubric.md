@@ -65,9 +65,10 @@ books, and always wait for Approve: `bulkUpdateTransactions`,
 (a set ruled out for good). That is enforced in the graph, not asked of the model.
 A click on a choice card is an approval too: an option there may run
 `bulkUpdateTransactions` or `acceptCombinedMatch` directly, because the User
-picked that exact write. The Approve card for a Combined Match lists its Files
-with their amounts and their sum, taken from the latest listing, never from the
-model's arguments.
+picked that exact write. Whatever the User clicks or approves for a Combined
+Match lists its Files with their amounts and their sum, taken from the latest
+listing, never from the model's words: the Approve card, and each choice option
+that accepts a set, whose label the server replaces before the card is shown.
 
 A click runs only what the server proposed: the card carries a token, and the
 server stored the options with it (`lib/agent/pending-choice.ts`), once, for the

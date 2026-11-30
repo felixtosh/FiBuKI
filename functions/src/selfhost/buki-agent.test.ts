@@ -25,6 +25,7 @@ import {
   isAppPath,
   parseChoiceRequest,
   requiresConfirmation,
+  withServerPreviews,
 } from "@/lib/agent/choices";
 
 function call(id: string, name: string, args: Record<string, unknown>) {
@@ -193,6 +194,58 @@ describe("the trajectory guard on a Combined Match (#875)", () => {
     const held = awaitingConfirmation("acceptCombinedMatch", { transactionId: "tx-ali", fileIds: ["f-a", "f-b"] }, "tok", preview);
     expect(held.preview?.sum).toBe(3312);
     expect(awaitingConfirmation("createSource", { name: "x" }, "tok")).not.toHaveProperty("preview");
+  });
+
+  it("a choice option that accepts a set shows the server's Files and sum, never the model's label", () => {
+    const history = [
+      new HumanMessage("find the receipts for tx-ali"),
+      call("c1", "listCombinedMatches", { transactionId: "tx-ali" }),
+      result("c1", {
+        combinedMatches: [
+          {
+            fileIds: ["f-a", "f-b"], sum: 3312, currency: "EUR",
+            files: [{ fileId: "f-a", amount: 1427, fileName: "ali-a.pdf" }, { fileId: "f-b", amount: 1885, fileName: "ali-b.pdf" }],
+          },
+          {
+            fileIds: ["f-c", "f-d"], sum: 3312, currency: "EUR",
+            files: [{ fileId: "f-c", amount: 3000, fileName: "ali-c.pdf" }, { fileId: "f-d", amount: 312, fileName: null }],
+          },
+        ],
+      }),
+    ];
+    // The model labels the first set with the second set's Files
+    const echoed = presentChoices({
+      question: "Which receipts?",
+      options: [
+        {
+          id: "a", label: "ali-c.pdf + ali-d.pdf, 33.12 EUR", detail: "both from March",
+          actionTool: "acceptCombinedMatch", actionArgs: JSON.stringify({ transactionId: "tx-ali", fileIds: ["f-b", "f-a"] }),
+        },
+        { id: "m", label: "Connect a mailbox", navigate: "/integrations/gmail" },
+      ],
+    });
+    if ("error" in echoed) throw new Error(echoed.error);
+    const shown = withServerPreviews(echoed, history);
+    const [set, mailbox] = shown.options;
+    expect(set.label).toBe("ali-a.pdf (14.27 EUR) + ali-b.pdf (18.85 EUR) = 33.12 EUR");
+    expect(set).not.toHaveProperty("detail");
+    expect(set.preview).toEqual({
+      files: [{ fileId: "f-a", fileName: "ali-a.pdf", amount: 1427 }, { fileId: "f-b", fileName: "ali-b.pdf", amount: 1885 }],
+      sum: 3312,
+      currency: "EUR",
+    });
+    expect(set.action).toEqual({ tool: "acceptCombinedMatch", args: { transactionId: "tx-ali", fileIds: ["f-b", "f-a"] } });
+    expect(mailbox).toEqual({ id: "m", label: "Connect a mailbox", navigate: "/integrations/gmail" });
+
+    // A set no listing returned keeps no action: a click cannot connect it without a preview
+    const unlisted = presentChoices({
+      question: "?",
+      options: [{ id: "x", label: "x", actionTool: "acceptCombinedMatch", actionArgs: JSON.stringify({ transactionId: "tx-ali", fileIds: ["f-a", "f-c"] }) }],
+    });
+    if ("error" in unlisted) throw new Error(unlisted.error);
+    const [orphan] = withServerPreviews(unlisted, history).options;
+    expect(orphan).not.toHaveProperty("action");
+    expect(orphan).not.toHaveProperty("preview");
   });
 
   it("does not count a failed listing", () => {

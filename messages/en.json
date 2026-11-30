@@ -901,6 +901,7 @@
       "acceptCombinedMatch": "Connect these {count} files, together {sum}, to this transaction",
       "rejectCombinedMatch": "Never suggest these {count} files together for this transaction again"
     },
+    "choiceCombinedMatch": "{count} files, together {sum}",
     "confirmPreviewUnnamed": "Unnamed file",
     "rateUp": "Good answer",
     "rateDown": "Bad answer",
