@@ -897,7 +897,9 @@
       "rollbackTransaction": "Restore an earlier version of this transaction",
       "createSource": "Create the bank account “{name}”",
       "addCashPayment": "Add the cash payment “{name}”, {amount} on {date}",
-      "addCashPaymentFromFile": "Add the receipt as a cash payment, connected to it"
+      "addCashPaymentFromFile": "Add the receipt as a cash payment, connected to it",
+      "acceptCombinedMatch": "Connect these {count} files that add up to this transaction",
+      "rejectCombinedMatch": "Never suggest these {count} files together for this transaction again"
     },
     "rateUp": "Good answer",
     "rateDown": "Bad answer",

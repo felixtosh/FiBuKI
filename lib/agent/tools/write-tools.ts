@@ -8,6 +8,7 @@ import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 import { callFirebaseFunction } from "@/lib/api/firebase-callable";
 import {
+  acceptCombinedMatchTool,
   assignPartnerToFileTool,
   assignPartnerToTransactionTool,
   callableErrorMessage,
@@ -22,6 +23,7 @@ import {
   linkReceiptTool,
   makeFileTheOriginalTool,
   markFileAsCopyTool,
+  rejectCombinedMatchTool,
   splitFileTool,
   unlinkCorrectionTool,
   unlinkReceiptTool,
@@ -392,4 +394,6 @@ export const WRITE_TOOLS = [
   matchTransactionPartnersTool,
   createPartnerTool,
   updatePartnerTool,
+  acceptCombinedMatchTool,
+  rejectCombinedMatchTool,
 ];

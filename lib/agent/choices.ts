@@ -23,8 +23,10 @@
 /**
  * Writes that wait for the User's yes: bulk changes, a rollback, a new bank
  * account, a new Cash Payment (a row the agent would otherwise invent in the
- * books). A single connect or Partner assignment does not: it is reversible
- * and the User wants it to feel like magic.
+ * books), a Combined Match accepted or rejected (several Files at once on
+ * one Transaction, or a set ruled out for good). A single connect or Partner
+ * assignment does not: it is reversible and the User wants it to feel like
+ * magic.
  */
 export const TOOLS_REQUIRING_CONFIRMATION = [
   "bulkUpdateTransactions",
@@ -32,6 +34,8 @@ export const TOOLS_REQUIRING_CONFIRMATION = [
   "createSource",
   "addCashPayment",
   "addCashPaymentFromFile",
+  "acceptCombinedMatch",
+  "rejectCombinedMatch",
 ] as const;
 
 export function requiresConfirmation(toolName: string): boolean {
@@ -50,6 +54,7 @@ export const CHOICE_ACTION_TOOLS = [
   "linkCorrection",
   "markFileAsCopy",
   "findReceiptForTransaction",
+  "acceptCombinedMatch",
 ] as const;
 
 export type ChoiceActionTool = (typeof CHOICE_ACTION_TOOLS)[number];

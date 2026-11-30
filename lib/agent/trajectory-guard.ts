@@ -13,6 +13,9 @@
  *   the company was looked up.
  * - A File the agent just downloaded is connected only after its extraction
  *   was read, so the connect is checked against what the document says.
+ * - A Combined Match is accepted or rejected only as a set listCombinedMatches
+ *   returned for that Transaction in this conversation: the files' ids each
+ *   being grounded does not make them a set the matcher proposed.
  * - The same call with the same arguments is not run a third time in a row.
  *
  * A refused call is answered with a tool result that says what to do first,
@@ -29,7 +32,7 @@ export interface ProposedToolCall {
 
 export interface GuardRefusal {
   /** Machine-readable rule, also recorded in the trace. */
-  guard: "ungrounded_id" | "partner_not_searched" | "extraction_not_read" | "repeated_call";
+  guard: "ungrounded_id" | "partner_not_searched" | "extraction_not_read" | "combined_match_not_listed" | "repeated_call";
   error: string;
 }
 
@@ -85,6 +88,46 @@ function choiceActionIds(args: Record<string, unknown>): Array<{ key: string; va
       return [];
     }
   });
+}
+
+const COMBINED_MATCH_RULINGS = new Set(["acceptCombinedMatch", "rejectCombinedMatch"]);
+
+/** The Combined Match rulings a call makes: its own, or those a choice's options would run on a click. */
+function combinedMatchRulings(call: ProposedToolCall): Array<Record<string, unknown>> {
+  if (COMBINED_MATCH_RULINGS.has(call.name)) return [call.args ?? {}];
+  if (call.name !== "presentChoices" || !Array.isArray(call.args.options)) return [];
+  return call.args.options.flatMap((o) => {
+    const option = o as { actionTool?: unknown; actionArgs?: unknown };
+    if (typeof option?.actionTool !== "string" || !COMBINED_MATCH_RULINGS.has(option.actionTool)) return [];
+    try {
+      const parsed = JSON.parse(String(option.actionArgs ?? ""));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? [parsed as Record<string, unknown>] : [{}];
+    } catch {
+      return [{}];
+    }
+  });
+}
+
+const fileSetKey = (ids: unknown) =>
+  Array.isArray(ids) ? [...new Set(ids.filter((v): v is string => typeof v === "string"))].sort().join("|") : "";
+
+/** The file sets listCombinedMatches returned for each Transaction, as sorted keys. */
+function listedCombinedMatches(
+  calls: Array<{ name: string; args: Record<string, unknown>; result?: string }>
+): Map<string, Set<string>> {
+  const listed = new Map<string, Set<string>>();
+  for (const c of calls) {
+    if (c.name !== "listCombinedMatches" || typeof c.args.transactionId !== "string" || !c.result) continue;
+    try {
+      const parsed = JSON.parse(c.result) as { combinedMatches?: Array<{ fileIds?: unknown }> };
+      const sets = listed.get(c.args.transactionId) ?? new Set<string>();
+      for (const m of parsed.combinedMatches ?? []) sets.add(fileSetKey(m.fileIds));
+      listed.set(c.args.transactionId, sets);
+    } catch {
+      /* not a listing: nothing listed */
+    }
+  }
+  return listed;
 }
 
 /** Every tool call the conversation made, with its result text when it has one. */
@@ -188,7 +231,27 @@ export function checkToolCalls(
       }
     }
 
-    // 4. No third identical call in a row.
+    // 4. A Combined Match is ruled on only as a set the matcher listed for that Transaction.
+    const rulings = combinedMatchRulings(call);
+    if (rulings.length > 0) {
+      const listed = listedCombinedMatches(succeeded);
+      const unlisted = rulings.find(
+        (r) => typeof r.transactionId !== "string" || !listed.get(r.transactionId)?.has(fileSetKey(r.fileIds))
+      );
+      if (unlisted) {
+        const txId = typeof unlisted.transactionId === "string" ? unlisted.transactionId : "<transactionId>";
+        refusals.set(key, {
+          guard: "combined_match_not_listed",
+          error:
+            `Refused: these files are not a Combined Match listCombinedMatches returned for transaction ${txId}. ` +
+            `Run listCombinedMatches({ transactionId: "${txId}" }) and pass one set's fileIds exactly as listed; ` +
+            "never assemble a set yourself.",
+        });
+        return;
+      }
+    }
+
+    // 5. No third identical call in a row.
     const signature = JSON.stringify([call.name, call.args]);
     const lastTwo = calls.slice(-2).map((c) => JSON.stringify([c.name, c.args]));
     if (lastTwo.length === 2 && lastTwo.every((s) => s === signature)) {

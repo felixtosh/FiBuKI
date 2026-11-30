@@ -183,7 +183,8 @@ export function ConfirmCard({ pending, docked }: { pending: AwaitingConfirmation
   const { chooseOption, answeredChoices, isLoading } = useChat();
   const answered = answeredChoices.get(pending.token);
   const disabled = !!answered || isLoading;
-  const ids = pending.args.transactionIds;
+  // A bulk change counts its Transactions, a Combined Match its Files (#875)
+  const ids = pending.args.transactionIds ?? pending.args.fileIds;
   const title = t(`confirmTitle.${pending.tool}` as "confirmTitle.bulkUpdateTransactions", {
     count: Array.isArray(ids) ? ids.length : 1,
     name: String(pending.args.name ?? ""),

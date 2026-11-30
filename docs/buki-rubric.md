@@ -29,12 +29,16 @@ A right answer reached the wrong way is luck. The guidelines BuKI follows:
   after it, or when the User names a source.
 - Partners: search the existing ones first, look the company up before creating one.
 - A downloaded file is connected only after its extraction was read and compared.
+- A Transaction no single File fits is checked for a Combined Match
+  (`listCombinedMatches`) before BuKI reports a dead end. BuKI never adds
+  amounts up itself: the matcher proposes the sets.
 - Ids come from data: a tool result, the User's words, or the page they have open.
 
 **A tool call that makes no sense at a step is refused in code**, whatever the
 model (the trajectory guard): an invented id, `createPartner` before the
-search and the lookup, connecting a fresh download before its extraction, the
-same call a third time. The model gets told what to do first. Every refusal is
+search and the lookup, connecting a fresh download before its extraction,
+accepting or rejecting a Combined Match that `listCombinedMatches` did not
+return for that Transaction, the same call a third time. The model gets told what to do first. Every refusal is
 in the trace, so a model that needs many is visible.
 
 ## Governance: when BuKI acts, asks, or stops
@@ -50,10 +54,15 @@ The aim is that it feels like magic. The escalation order:
    email, use the browser extension for portals behind a login, or assign a few by
    hand so matching learns.
 
-Separately, five writes are big, hard to take back, or put a new row in the
+A Combined Match (several Files that add up to one Transaction) is put to the
+User for Approve when there is one, or as a choice card when there are several;
+either answers a Transaction no single File fits.
+
+Separately, seven writes are big, hard to take back, or put a new row in the
 books, and always wait for Approve: `bulkUpdateTransactions`,
-`rollbackTransaction`, `createSource`, `addCashPayment`, `addCashPaymentFromFile`. That is enforced in
-the graph, not asked of the model.
+`rollbackTransaction`, `createSource`, `addCashPayment`, `addCashPaymentFromFile`,
+`acceptCombinedMatch` (several Files connected at once) and `rejectCombinedMatch`
+(a set ruled out for good). That is enforced in the graph, not asked of the model.
 
 A click runs only what the server proposed: the card carries a token, and the
 server stored the options with it (`lib/agent/pending-choice.ts`), once, for the

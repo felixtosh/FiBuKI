@@ -114,6 +114,56 @@ describe("the trajectory guard", () => {
   });
 });
 
+describe("the trajectory guard on a Combined Match (#875)", () => {
+  const listed: BaseMessage[] = [
+    new HumanMessage("find the receipts for this one"),
+    call("c1", "listCombinedMatches", { transactionId: "tx-ali" }),
+    result("c1", { combinedMatches: [{ id: "cm-1", transactionId: "tx-ali", fileIds: ["f-a", "f-b", "f-c"], sum: 3312 }] }),
+    call("c2", "listFiles", {}),
+    result("c2", { files: [{ id: "f-a" }, { id: "f-b" }, { id: "f-d" }] }),
+  ];
+
+  it("lets a listed set through, in any order", () => {
+    const accept = { id: "n1", name: "acceptCombinedMatch", args: { transactionId: "tx-ali", fileIds: ["f-c", "f-a", "f-b"] } };
+    const reject = { id: "n2", name: "rejectCombinedMatch", args: { transactionId: "tx-ali", fileIds: ["f-a", "f-b", "f-c"] } };
+    expect(checkToolCalls([accept, reject], listed).size).toBe(0);
+  });
+
+  it("refuses a set the model assembled from grounded ids, and one ruled on before any listing", () => {
+    const assembled = { id: "n1", name: "acceptCombinedMatch", args: { transactionId: "tx-ali", fileIds: ["f-a", "f-d"] } };
+    expect(checkToolCalls([assembled], listed).get("n1")?.guard).toBe("combined_match_not_listed");
+    const unlisted = [new HumanMessage("tx-ali f-a f-b f-c")];
+    const blind = { id: "n2", name: "rejectCombinedMatch", args: { transactionId: "tx-ali", fileIds: ["f-a", "f-b", "f-c"] } };
+    expect(checkToolCalls([blind], unlisted).get("n2")?.guard).toBe("combined_match_not_listed");
+  });
+
+  it("refuses a listed set offered for another Transaction, and checks the sets a choice would accept on a click", () => {
+    const history = [...listed, call("c3", "getTransaction", { transactionId: "tx-other" }), result("c3", { id: "tx-other" })];
+    const elsewhere = { id: "n1", name: "acceptCombinedMatch", args: { transactionId: "tx-other", fileIds: ["f-a", "f-b", "f-c"] } };
+    expect(checkToolCalls([elsewhere], history).get("n1")?.guard).toBe("combined_match_not_listed");
+    const option = (fileIds: string[]) => ({
+      id: fileIds.join("-"),
+      label: "x",
+      actionTool: "acceptCombinedMatch",
+      actionArgs: JSON.stringify({ transactionId: "tx-ali", fileIds }),
+    });
+    const good = { id: "n2", name: "presentChoices", args: { question: "?", options: [option(["f-a", "f-b", "f-c"])] } };
+    expect(checkToolCalls([good], listed).size).toBe(0);
+    const bad = { id: "n3", name: "presentChoices", args: { question: "?", options: [option(["f-a", "f-b", "f-c"]), option(["f-a", "f-d"])] } };
+    expect(checkToolCalls([bad], listed).get("n3")?.guard).toBe("combined_match_not_listed");
+  });
+
+  it("does not count a failed listing", () => {
+    const failed = [
+      new HumanMessage("tx-ali f-a f-b f-c"),
+      call("c1", "listCombinedMatches", { transactionId: "tx-ali" }),
+      result("c1", { error: "Transaction not found", combinedMatches: [{ fileIds: ["f-a", "f-b", "f-c"] }] }),
+    ];
+    const accept = { id: "n1", name: "acceptCombinedMatch", args: { transactionId: "tx-ali", fileIds: ["f-a", "f-b", "f-c"] } };
+    expect(checkToolCalls([accept], failed).get("n1")?.guard).toBe("combined_match_not_listed");
+  });
+});
+
 describe("presentChoices", () => {
   it("echoes valid options, with each action's arguments parsed", () => {
     const out = presentChoices({
@@ -148,8 +198,10 @@ describe("presentChoices", () => {
     expect(parseChoiceRequest({ toolCallId: "x", optionId: "b" })).toBeNull();
   });
 
-  it("the writes held for approval are the bulk, the rollback, a new bank account and a Cash Payment (by hand or from a File)", () => {
+  it("the writes held for approval are the bulk, the rollback, a new bank account, a Cash Payment (by hand or from a File) and a Combined Match ruling", () => {
     expect(["bulkUpdateTransactions", "rollbackTransaction", "createSource", "addCashPayment", "addCashPaymentFromFile"].every(requiresConfirmation)).toBe(true);
+    expect(["acceptCombinedMatch", "rejectCombinedMatch"].every(requiresConfirmation)).toBe(true);
+    expect(requiresConfirmation("listCombinedMatches")).toBe(false);
     expect(requiresConfirmation("connectFileToTransaction")).toBe(false);
     expect(requiresConfirmation("updateTransaction")).toBe(false);
   });
@@ -239,6 +291,21 @@ describe("the trace and the rubric", () => {
     expect(scoreTrace(good)["governance.ambiguity-offered-as-choice"]).toBe("pass");
     const silent: TraceView = { ...good, steps: steps.slice(0, 1), finalText: "Found something." };
     expect(scoreTrace(silent)["governance.ambiguity-offered-as-choice"]).toBe("fail");
+  });
+
+  it("a Combined Match held for Approve answers a receipt search that found no single File", () => {
+    const steps = [
+      { tool: "findReceiptForTransaction", args: "{}", result: '{"status":"no_match"}' },
+      { tool: "listCombinedMatches", args: "{}", result: '{"combinedMatches":[{"fileIds":["f-a","f-b"]}]}' },
+      { tool: "acceptCombinedMatch", args: "{}", result: '{"status":"awaiting_confirmation"}', awaitingUser: true },
+    ];
+    const view: TraceView = { userMessage: "find the receipt", steps, finalText: "", hitStepLimit: false };
+    const v = scoreTrace(view);
+    expect(v["governance.dead-end-gives-next-steps"]).toBe("pass");
+    expect(v["governance.gated-writes-held"]).toBe("pass");
+    const ran = { ...view, steps: [...steps.slice(0, 2), { tool: "acceptCombinedMatch", args: "{}", result: '{"combinedMatchId":"cm"}' }] };
+    expect(scoreTrace(ran)["governance.gated-writes-held"]).toBe("fail");
+    expect(scoreTrace(ran)["governance.dead-end-gives-next-steps"]).toBe("fail");
   });
 
   it("fails a gated write that ran, and a partner created without a lookup", () => {

@@ -897,7 +897,9 @@
       "rollbackTransaction": "Frühere Version dieser Transaktion wiederherstellen",
       "createSource": "Bankkonto „{name}“ anlegen",
       "addCashPayment": "Barzahlung „{name}“ eintragen, {amount} am {date}",
-      "addCashPaymentFromFile": "Beleg als Barzahlung eintragen und verbinden"
+      "addCashPaymentFromFile": "Beleg als Barzahlung eintragen und verbinden",
+      "acceptCombinedMatch": "Sammelvorschlag zuordnen: {count} Belege mit dieser Transaktion verbinden",
+      "rejectCombinedMatch": "Diese {count} Belege nie wieder gemeinsam für diese Transaktion vorschlagen"
     },
     "rateUp": "Gute Antwort",
     "rateDown": "Schlechte Antwort",

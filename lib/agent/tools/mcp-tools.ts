@@ -61,6 +61,9 @@ export const MCP_TWINS = {
   getReceiptLink: "get_receipt_link",
   splitFile: "split_file",
   dismissSplitSuggestion: "dismiss_split_suggestion",
+  listCombinedMatches: "list_combined_matches",
+  acceptCombinedMatch: "accept_combined_match",
+  rejectCombinedMatch: "reject_combined_match",
 } as const;
 
 type ChatTwin = keyof typeof MCP_TWINS;
@@ -541,6 +544,36 @@ export const dismissSplitSuggestionTool = wrap(
   mcpSchema("dismiss_split_suggestion")
 );
 
+// Combined Match (#875, #879): several Files that add up to one Transaction.
+// The matcher proposes the sets; the chat lists them, and accepting or
+// rejecting one waits for the User's Approve (lib/agent/choices.ts).
+
+export const listCombinedMatchesTool = wrap(
+  "listCombinedMatches",
+  "Combined Matches for one transaction: sets of 2 to 4 unconnected files whose amounts add up to the " +
+    "transaction's amount to the cent, best first, each with its files, their amounts in cents, the sum and the " +
+    "confidence. Use it when a transaction holds no file and no single file matches it (findReceiptForTransaction " +
+    "found none, or only files for part of the amount): several receipts may pay it together. An empty list means " +
+    "the matcher proposes no set; never add amounts up yourself.",
+  mcpSchema("list_combined_matches")
+);
+
+export const acceptCombinedMatchTool = wrap(
+  "acceptCombinedMatch",
+  "Accept one Combined Match from listCombinedMatches: connects every one of its files to the transaction in one " +
+    "action. Pass the set's fileIds exactly as listCombinedMatches returned them. Refused when the set is not a " +
+    "current Combined Match for that transaction. REQUIRES USER CONFIRMATION.",
+  mcpSchema("accept_combined_match")
+);
+
+export const rejectCombinedMatchTool = wrap(
+  "rejectCombinedMatch",
+  "Reject one Combined Match from listCombinedMatches: this set of files does not belong to the transaction. " +
+    "Only this exact set is never proposed again; each file can still match alone or in another set. Only when " +
+    "the user says the set is wrong. REQUIRES USER CONFIRMATION.",
+  mcpSchema("reject_combined_match")
+);
+
 /** Every wrapper, for the guard test. The agent lists them in READ_TOOLS / WRITE_TOOLS / SEARCH_TOOLS. */
 export const MCP_TOOLS = [
   listSourcesTool,
@@ -572,4 +605,7 @@ export const MCP_TOOLS = [
   getReceiptLinkTool,
   splitFileTool,
   dismissSplitSuggestionTool,
+  listCombinedMatchesTool,
+  acceptCombinedMatchTool,
+  rejectCombinedMatchTool,
 ];
