@@ -22,7 +22,8 @@
  */
 
 import { Timestamp } from "firebase-admin/firestore";
-import { storedSuggestionsOf, transactionsForFile } from "./matcher";
+import { storedSuggestionsOf, transactionsForFile, type Match, type StoredSuggestion } from "./matcher";
+import { SCORING_CONFIG } from "./transactionScoring";
 import { transactionSuggestionsActivity } from "./suggestionActivity";
 import { logActivity } from "../utils/activity";
 
@@ -69,4 +70,41 @@ export async function rescoreFileSuggestions(
   });
 
   return { rescored: true, suggestionCount: suggestions.length };
+}
+
+/**
+ * Store a refund line as a suggestion on its original's File (#882, ADR-0010
+ * D9), the matcher's `refundOriginalsFor` ranking, beside what the File
+ * already suggests: a Transaction's suggestions are read from its candidates'
+ * Files. Unlike a re-score, it also reaches a File the User connected by
+ * hand: that decided the File's payment, not its refunds. Nothing is
+ * connected or taken apart; a File still in its pipeline is left to its
+ * trigger.
+ */
+export async function storeRefundSuggestions(
+  db: FirebaseFirestore.Firestore,
+  fileId: string,
+  refunds: Match[]
+): Promise<boolean> {
+  const ref = db.collection("files").doc(fileId);
+  const snap = await ref.get();
+  if (!snap.exists) return false;
+  const data = snap.data()!;
+  if (data.transactionMatchComplete !== true) return false;
+
+  const fresh = storedSuggestionsOf(refunds);
+  if (fresh.length === 0) return false;
+  const replaced = new Set(fresh.map((s) => s.transactionId));
+  const before: StoredSuggestion[] = Array.isArray(data.transactionSuggestions) ? data.transactionSuggestions : [];
+  const suggestions = [...before.filter((s) => !replaced.has(s.transactionId)), ...fresh]
+    .sort((a, b) => b.confidence - a.confidence)
+    .slice(0, SCORING_CONFIG.MAX_SUGGESTIONS);
+  if (JSON.stringify(suggestions) === JSON.stringify(before)) return false;
+  const logged = transactionSuggestionsActivity(before, suggestions, "a refund line of its Partner");
+  await ref.update({
+    transactionSuggestions: suggestions,
+    updatedAt: Timestamp.now(),
+    ...(logged ? logActivity(logged) : {}),
+  });
+  return true;
 }

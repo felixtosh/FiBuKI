@@ -53,7 +53,7 @@ export function isOtherSide(fileData: Data, txAmount: unknown): boolean {
  * How a money-in line fits a purchase File as its refund (D9): "full" when
  * it gives back the File's total, "partial" when it gives back one of its
  * line items or a whole multiple of one, null otherwise. The File is dated
- * before the refund, at most REFUND_WINDOW_DAYS before. Whether the File is
+ * on or before the refund's day, at most REFUND_WINDOW_DAYS before. Whether the File is
  * paid and whose it is are the caller's to check.
  */
 export function refundFitOf(fileData: Data, txData: Data): "full" | "partial" | null {
@@ -66,9 +66,11 @@ export function refundFitOf(fileData: Data, txData: Data): "full" | "partial" | 
   const fileDate = toDateSafe(fileData.extractedDate);
   const txDate = toDateSafe(txData.date);
   if (!fileDate || !txDate) return null;
-  // Stored dates are UTC midnight of the Vienna day: compare the day parts.
-  const days = Math.round((dayStart(txDate) - dayStart(fileDate)) / MS_PER_DAY);
-  if (days <= 0 || days > REFUND_WINDOW_DAYS) return null;
+  // Whole days, rounded as the matcher rounds a stored day (UTC midnight of
+  // the Vienna day, or a legacy row's local midnight). The same day counts:
+  // an order refunded in part the day it was charged.
+  const days = Math.round((txDate.getTime() - fileDate.getTime()) / MS_PER_DAY);
+  if (days < 0 || days > REFUND_WINDOW_DAYS) return null;
 
   if (refund === total) return "full";
   if (refund > total) return null;
@@ -79,8 +81,4 @@ export function refundFitOf(fileData: Data, txData: Data): "full" | "partial" | 
     if (refund % amount === 0) return "partial";
   }
   return null;
-}
-
-function dayStart(date: Date): number {
-  return Date.parse(date.toISOString().slice(0, 10));
 }

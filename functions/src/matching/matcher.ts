@@ -15,6 +15,12 @@
  *   from suggestions and auto-connect. A User's search lifts the hidden rule
  *   and shows those pairs marked, so a manual pick stays possible; what that
  *   pick does is the File Connection writer's business (#612).
+ * - **the side of the bank** (#882, `refundOriginal.ts`): outside a User's
+ *   search, a purchase File is matched only with money going out and its
+ *   Invoice Correction only with money coming in. A purchase File reaches a
+ *   money-in line only as that refund's original (ADR-0010 D9), ranked by
+ *   the refund rule (`refundOriginalsFor`, `refundLinesFor`) and connected
+ *   only by `selectRefundConnect`.
  * - **the date window**: within MATCH_WINDOW_DAYS of the File's date,
  *   reaching forward to a week past its Due Date or Debit Date (#614); an
  *   undated File around that date, or without one against the
@@ -41,6 +47,7 @@ import {
   connectFiles,
   writeConnectionScores,
   type ConnectionScore,
+  type ConnectOutcome,
 } from "../fileConnections/writer";
 import { deriveDocumentationState } from "../documents/documentationState";
 import { REMAINDER_CLOSE_TOLERANCE, deriveCoverage, filePaymentTotal, isRemainderClosed } from "./coverage";
@@ -61,7 +68,7 @@ import {
   MATCH_WINDOW_MAX_ANCHOR_DAYS,
 } from "./matchWindow";
 import { matchesTransactionSearch } from "./transactionSearch";
-import { isOtherSide } from "./refundOriginal";
+import { REFUND_WINDOW_DAYS, isCorrectionFile, isOtherSide, paymentSideOf, refundFitOf } from "./refundOriginal";
 import {
   SCORING_CONFIG,
   buildScoringOptions,
@@ -662,6 +669,18 @@ export interface TransactionsForFileResult {
    * instalment picks are held to the File's total with (#716).
    */
   outstanding?: number | null;
+  /**
+   * For an Invoice Correction (#882): its original, and the Transactions
+   * holding that original only as a refund's original (D9). The correction
+   * was scored on them as if the original were not there, and connecting it
+   * takes that connection apart.
+   */
+  refundOriginalGivesWay?: RefundOriginalGivesWay;
+}
+
+export interface RefundOriginalGivesWay {
+  fileId: string;
+  transactionIds: Set<string>;
 }
 
 const NO_TRANSACTIONS = (ineligible: IneligibleReason | null): TransactionsForFileResult => ({
@@ -762,7 +781,12 @@ async function windowMatches(
           hiddenReasonOf(file.id, file.data, doc.id, doc.data() ?? {}) === null &&
           !isOtherSide(file.data, doc.data()?.amount)
       );
-      const connectedFiles = withoutFile(connected, file.id);
+      // An Invoice Correction is judged against its refund line as if the
+      // original the refund rule put there (D9) were not on it: the note
+      // documents that refund, and the original gives way (#882).
+      let connectedFiles = withoutFile(connected, file.id);
+      const givesWay = await refundOriginalOnLines(db, userId, file, connectedFiles);
+      if (givesWay) connectedFiles = withoutFileOn(connectedFiles, givesWay.fileId, givesWay.transactionIds);
       const documentedAmounts = documentedAmountsOf(connectedFiles);
       const partner = await partnerFor(file.data.partnerId);
       const fileOutstanding = file.id ? outstanding.get(file.id) : undefined;
@@ -775,8 +799,15 @@ async function windowMatches(
         ecbRates,
         fileOutstanding
       )
-        .map((m): Match => ({ ...m, fileId: file.id }))
-        .sort(byConfidence);
+        .map((m): Match => ({ ...m, fileId: file.id }));
+      // D9 (#882): a paid purchase File's refund lines, ranked by the refund
+      // rule, never by the scorer.
+      if (file.id && paymentSideOf(file.data) === "out") {
+        for (const refund of await refundLinesFor(db, userId, { id: file.id, data: file.data })) {
+          if (!excluded.has(refund.match.transactionId)) matches.push(refund.match);
+        }
+      }
+      matches.sort(byConfidence);
       return {
         ineligible: null,
         matches,
@@ -785,9 +816,54 @@ async function windowMatches(
         connectedFiles,
         documentedAmounts,
         ...(fileOutstanding !== undefined ? { outstanding: fileOutstanding } : {}),
+        ...(givesWay ? { refundOriginalGivesWay: givesWay } : {}),
       };
     })
   );
+}
+
+/**
+ * For an Invoice Correction: the Transactions that hold its linked original
+ * as a refund's original (`refund_original`, D9) and no other File. Null
+ * when there are none, or the File is no correction.
+ */
+async function refundOriginalOnLines(
+  db: Db,
+  userId: string,
+  file: MatcherFile,
+  connected: Map<string, ConnectedFile[]>
+): Promise<RefundOriginalGivesWay | null> {
+  const originalId = file.data.correctionLink?.fileId;
+  if (typeof originalId !== "string" || !isCorrectionFile(file.data)) return null;
+  const wanted = new Set(
+    [...connected].filter(([, files]) => files.every((f) => f.fileId === originalId)).map(([txId]) => txId)
+  );
+  if (wanted.size === 0) return null;
+  const records = await db
+    .collection("fileConnections")
+    .where("fileId", "==", originalId)
+    .where("userId", "==", userId)
+    .get();
+  const lines = new Set<string>();
+  for (const record of records.docs) {
+    const { transactionId, autoConnectReason } = record.data();
+    if (wanted.has(transactionId) && autoConnectReason === "refund_original") lines.add(transactionId);
+  }
+  return lines.size > 0 ? { fileId: originalId, transactionIds: lines } : null;
+}
+
+/** The Files on each Transaction, with `fileId` left off the named ones. */
+function withoutFileOn(
+  connected: Map<string, ConnectedFile[]>,
+  fileId: string,
+  transactionIds: Set<string>
+): Map<string, ConnectedFile[]> {
+  const out = new Map<string, ConnectedFile[]>();
+  for (const [txId, files] of connected) {
+    const rest = transactionIds.has(txId) ? files.filter((f) => f.fileId !== fileId) : files;
+    if (rest.length > 0) out.set(txId, rest);
+  }
+  return out;
 }
 
 /** Score one File against chosen Transactions, marking held-back pairs when `markHidden`. */
@@ -922,7 +998,12 @@ export async function filesForTransaction(
       })
       .map((f) => ({ ...f, hidden: null }));
   }
-  if (candidates.length === 0) return { matches: [], totalCandidates: 0, rejectedFileIds };
+  // D9 (#882): a money-in line's refund originals, ranked by the refund rule,
+  // never by the scorer. A purchase File reaches a money-in line no other way.
+  const refunds = search ? [] : (await refundOriginalsFor(db, userId, txDoc)).map((r) => r.match);
+  if (candidates.length === 0) {
+    return { matches: refunds, totalCandidates: refunds.length, rejectedFileIds };
+  }
 
   // No candidate is on this Transaction, so what its Files explain is the
   // figure the trigger reads with the candidate excluded.
@@ -949,7 +1030,11 @@ export async function filesForTransaction(
       return f.hidden ? { ...score, fileId: f.id, hidden: f.hidden } : { ...score, fileId: f.id };
     })
   );
-  return { matches: matches.sort(byConfidence), totalCandidates: candidates.length, rejectedFileIds };
+  return {
+    matches: [...matches, ...refunds].sort(byConfidence),
+    totalCandidates: candidates.length + refunds.length,
+    rejectedFileIds,
+  };
 }
 
 // ============================================================================
@@ -1086,6 +1171,11 @@ export interface AutoConnectPick {
    * printed evidence (#615, ADR-0013).
    */
   autoConnectReason?: "remainder_same_day" | "paired" | "instalment";
+  /**
+   * Set for an Invoice Correction on its refund line where the refund rule
+   * put its original (#882): connecting it takes that connection apart.
+   */
+  replacesRefundOriginal?: true;
 }
 
 /** Why a match at the auto-connect threshold stays a suggestion; logged by the trigger. */
@@ -1211,7 +1301,11 @@ export async function selectAutoConnects(
       continue;
     }
     if (!isRemainderMatch(match)) {
-      picks.push({ match });
+      picks.push(
+        result.refundOriginalGivesWay?.transactionIds.has(match.transactionId)
+          ? { match, replacesRefundOriginal: true }
+          : { match }
+      );
       continue;
     }
     // #239 left every Remainder Match a suggestion: it claims a split the
@@ -1537,19 +1631,33 @@ export async function autoConnect(
   picks: AutoConnectPick[]
 ): Promise<{ connected: AutoConnectPick[]; heldConnected: AutoConnectPick[] }> {
   if (picks.length === 0) return { connected: [], heldConnected: [] };
-  const outcomes = await connectFiles(
-    db,
-    userId,
-    picks.map(({ match, autoConnectReason }) => ({
-      fileId,
-      transactionId: match.transactionId,
-      matchSources: match.matchSources,
-      matchConfidence: match.confidence,
-      scoreBreakdown: match.breakdown,
-      ...(autoConnectReason ? { autoConnectReason } : {}),
-    })),
-    { origin: "auto", onlyUnconnectedFile: true }
-  );
+  const pairOf = ({ match, autoConnectReason }: AutoConnectPick) => ({
+    fileId,
+    transactionId: match.transactionId,
+    matchSources: match.matchSources,
+    matchConfidence: match.confidence,
+    scoreBreakdown: match.breakdown,
+    ...(autoConnectReason ? { autoConnectReason } : {}),
+  });
+  // An Invoice Correction takes its refund line from its original (#882):
+  // the writer takes the original's automated connection apart, and refuses
+  // if a person made it.
+  const replacing = picks.filter((p) => p.replacesRefundOriginal);
+  const plain = picks.filter((p) => !p.replacesRefundOriginal);
+  const outcomeOf = new Map<AutoConnectPick, ConnectOutcome>();
+  if (plain.length > 0) {
+    const outcomes = await connectFiles(db, userId, plain.map(pairOf), { origin: "auto", onlyUnconnectedFile: true });
+    plain.forEach((p, i) => outcomeOf.set(p, outcomes[i]));
+  }
+  if (replacing.length > 0) {
+    const outcomes = await connectFiles(db, userId, replacing.map(pairOf), {
+      origin: "auto",
+      onlyUnconnectedFile: true,
+      replaceAutomated: true,
+    });
+    replacing.forEach((p, i) => outcomeOf.set(p, outcomes[i]));
+  }
+  const outcomes = picks.map((p) => outcomeOf.get(p)!);
   return {
     connected: picks.filter((_, i) => outcomes[i].status === "connected"),
     heldConnected: picks.filter((_, i) => {
@@ -1651,4 +1759,184 @@ export async function scoreConnectionRecords(
     });
   }
   return scores;
+}
+
+// ============================================================================
+// A refund's original (ADR-0010 D9, #882)
+// ============================================================================
+
+/**
+ * A refund's original is never scored by the core: the bank line is the
+ * money coming back, not a payment of the File. Its Confidence stays below
+ * AUTO_MATCH_THRESHOLD, so no surface connects one on its score alone; only
+ * `selectRefundConnect` does, on the D9 rule.
+ */
+const REFUND_CONFIDENCE = {
+  full: SCORING_CONFIG.AUTO_MATCH_THRESHOLD - 1,
+  partial: SCORING_CONFIG.SUGGESTION_THRESHOLD + 20,
+} as const;
+
+export interface RefundOriginal {
+  match: Match & { fileId: string };
+  fit: "full" | "partial";
+}
+
+function refundMatch(fileId: string, txDoc: TxDoc, fit: "full" | "partial"): Match & { fileId: string } {
+  const txData = txDoc.data() ?? {};
+  return {
+    transactionId: txDoc.id,
+    fileId,
+    confidence: REFUND_CONFIDENCE[fit],
+    matchSources: ["partner", "amount_exact"],
+    breakdown: { amount: 0, date: 0, partner: 0, iban: 0, reference: 0, hint: 0, hardFacts: 0, refundOriginal: fit },
+    preview: {
+      date: txData.date,
+      amount: txData.amount,
+      currency: txData.currency || "EUR",
+      name: txData.name || "",
+      partner: txData.partner || null,
+    },
+  };
+}
+
+/**
+ * The purchase Files of these that may be a refund's original at all: paid
+ * by a money-out line, and with no Invoice Correction linked to them (a
+ * refund with a credit note is that note's, case 2 of #882).
+ */
+async function refundableFiles<F extends { id: string; data: Data }>(db: Db, userId: string, files: F[]): Promise<F[]> {
+  const purchases = files.filter(
+    (f) => paymentSideOf(f.data) === "out" && Array.isArray(f.data.transactionIds) && f.data.transactionIds.length > 0
+  );
+  if (purchases.length === 0) return [];
+  const payerIds = [...new Set(purchases.flatMap((f) => f.data.transactionIds as string[]))];
+  const moneyOut = new Set<string>();
+  for (let i = 0; i < payerIds.length; i += IN_LIMIT) {
+    const snapshot = await db
+      .collection("transactions")
+      .where("__name__", "in", payerIds.slice(i, i + IN_LIMIT))
+      .get();
+    for (const doc of snapshot.docs) {
+      const data = doc.data();
+      if (data.userId === userId && typeof data.amount === "number" && data.amount < 0) moneyOut.add(doc.id);
+    }
+  }
+  const out: F[] = [];
+  for (const f of purchases) {
+    if (!(f.data.transactionIds as string[]).some((id) => moneyOut.has(id))) continue;
+    const corrections = await db
+      .collection("files")
+      .where("userId", "==", userId)
+      .where("correctionLink.fileId", "==", f.id)
+      .limit(1)
+      .get();
+    if (corrections.empty) out.push(f);
+  }
+  return out;
+}
+
+/**
+ * The purchase Files a money-in line may give money back for (D9), ranked:
+ * the Partner's paid purchase Files dated on or before the line, at most
+ * REFUND_WINDOW_DAYS before it, whose total, or one of whose line items or
+ * a whole multiple of one, the line gives back. A pair either side rejected
+ * and a File already on the line are left out. The caller has checked that
+ * `txDoc` is the User's.
+ */
+export async function refundOriginalsFor(db: Db, userId: string, txDoc: TxDoc): Promise<RefundOriginal[]> {
+  const txData = txDoc.data() ?? {};
+  if (typeof txData.amount !== "number" || txData.amount <= 0) return [];
+  // The same Partner. A Platform (#876) joins here as the second signal.
+  if (!txData.partnerId) return [];
+  const snapshot = await db
+    .collection("files")
+    .where("userId", "==", userId)
+    .where("partnerId", "==", txData.partnerId)
+    .get();
+  const fits = new Map<string, "full" | "partial">();
+  const possible = snapshot.docs
+    .map((doc) => ({ id: doc.id as string, data: doc.data() }))
+    .filter((f) => {
+      if (Array.isArray(f.data.transactionIds) && f.data.transactionIds.includes(txDoc.id)) return false;
+      if (hiddenReasonOf(f.id, f.data, txDoc.id, txData) !== null) return false;
+      const fit = refundFitOf(f.data, txData);
+      if (fit) fits.set(f.id, fit);
+      return fit !== null;
+    });
+  const files = await refundableFiles(db, userId, await matchableFiles(db, possible));
+  return files
+    .map((f) => ({ match: refundMatch(f.id, txDoc, fits.get(f.id)!), fit: fits.get(f.id)! }))
+    .sort((a, b) => byConfidence(a.match, b.match));
+}
+
+/**
+ * The money-in lines of a purchase File's Partner it may be the original of
+ * (D9), the mirror of `refundOriginalsFor`: the File's refund window, the
+ * same fit, the same exclusions. Empty for a File that is no paid purchase.
+ */
+export async function refundLinesFor(
+  db: Db,
+  userId: string,
+  file: { id: string; data: Data }
+): Promise<RefundOriginal[]> {
+  const partnerId = file.data.partnerId;
+  if (!partnerId || paymentSideOf(file.data) !== "out") return [];
+  const fileDate = toDateSafe(file.data.extractedDate);
+  if (!fileDate) return [];
+  const [matchable] = await matchableFiles(db, [file]);
+  if (!matchable || (await refundableFiles(db, userId, [file])).length === 0) return [];
+
+  const first = dayNumber(fileDate);
+  const snapshot = await db
+    .collection("transactions")
+    .where("userId", "==", userId)
+    .where("date", ">=", Timestamp.fromMillis(dayRange(first).start))
+    .where("date", "<=", Timestamp.fromMillis(dayRange(first + REFUND_WINDOW_DAYS).end))
+    .get();
+  const on = new Set<string>(Array.isArray(file.data.transactionIds) ? file.data.transactionIds : []);
+  const out: RefundOriginal[] = [];
+  for (const doc of snapshot.docs) {
+    const txData = doc.data();
+    if (txData.partnerId !== partnerId || on.has(doc.id)) continue;
+    if (hiddenReasonOf(file.id, file.data, doc.id, txData) !== null) continue;
+    const fit = refundFitOf(file.data, txData);
+    if (fit) out.push({ match: refundMatch(file.id, doc, fit), fit });
+  }
+  return out.sort((a, b) => byConfidence(a.match, b.match));
+}
+
+/** Whether a line holds nothing yet: no File, no No-receipt Category. */
+function holdsNothing(txData: Data): boolean {
+  return !(Array.isArray(txData.fileIds) && txData.fileIds.length > 0) && !txData.noReceiptCategoryId;
+}
+
+/**
+ * Whether a money-in line connects its original by itself (D9): it holds
+ * nothing yet, exactly one File is its candidate and gives back that File's
+ * full total, that File has no other such line holding nothing, and both are
+ * dated in the open stretch (ADR-0018). Anything else stays a suggestion.
+ */
+export async function selectRefundConnect(
+  db: Db,
+  userId: string,
+  txDoc: TxDoc
+): Promise<{ pick: RefundOriginal | null; candidates: RefundOriginal[] }> {
+  const txData = txDoc.data() ?? {};
+  const candidates = await refundOriginalsFor(db, userId, txDoc);
+  if (candidates.length !== 1 || candidates[0].fit !== "full" || !holdsNothing(txData)) {
+    return { pick: null, candidates };
+  }
+  const [only] = candidates;
+  const fileSnap = await db.collection("files").doc(only.match.fileId).get();
+  const file = { id: fileSnap.id, data: fileSnap.data() ?? {} };
+  const rivals = (await refundLinesFor(db, userId, file)).filter(
+    (r) => r.fit === "full" && r.match.transactionId !== txDoc.id
+  );
+  for (const rival of rivals) {
+    const rivalSnap = await db.collection("transactions").doc(rival.match.transactionId).get();
+    if (holdsNothing(rivalSnap.data() ?? {})) return { pick: null, candidates };
+  }
+  const scope = automationScope(db, userId);
+  if (!(await scope.actsOnFile(file.data)) || !(await scope.acts(txData.date))) return { pick: null, candidates };
+  return { pick: only, candidates };
 }

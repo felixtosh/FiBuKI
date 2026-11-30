@@ -115,8 +115,11 @@ export interface ConnectPair {
    * evidence. `paired` (#571): the File followed its Receipt Link's other
    * File onto the Transaction, past the Coverage gate. `instalment` (#615):
    * one payment of several of the File, on printed evidence (ADR-0013).
+   * `refund_original` (#882, ADR-0010 D9): a paid purchase File on the
+   * refund line of its Partner that gives back its full total, the only
+   * candidate either way.
    */
-  autoConnectReason?: "remainder_same_day" | "paired" | "instalment";
+  autoConnectReason?: "remainder_same_day" | "paired" | "instalment" | "refund_original";
   aiReasoning?: string;
   sourceInfo?: FileConnectionSourceInfo;
   /** A stored label other than the origin's own; only those in CONNECTION_TYPE_LABELS. */
@@ -137,8 +140,8 @@ export interface ConnectOptions {
    * Refuse a File that already holds a File Connection to another
    * Transaction, decided inside the transaction from the File as stored, so
    * a run that judged the File unconnected cannot connect it once another
-   * run has (#841). A further instalment (#615) and a paired connect (#571)
-   * are exempt, as the matcher exempts them; pairs written in the same
+   * run has (#841). A further instalment (#615), a paired connect (#571)
+   * and a refund's original (#882) are exempt, as the matcher exempts them; pairs written in the same
    * Firestore transaction do not count against each other.
    */
   onlyUnconnectedFile?: boolean;
@@ -650,7 +653,10 @@ async function planConnects(
       continue;
     }
 
-    const exempt = pair.autoConnectReason === "instalment" || pair.autoConnectReason === "paired";
+    const exempt =
+      pair.autoConnectReason === "instalment" ||
+      pair.autoConnectReason === "paired" ||
+      pair.autoConnectReason === "refund_original";
     const onAnother = (storedTransactionIds.get(fileId) ?? []).some((id) => id !== transactionId);
     if (options.onlyUnconnectedFile && !exempt && onAnother) {
       outcomes.push(refusal(fileId, transactionId, "locked", "failed-precondition", FILE_ALREADY_CONNECTED_MESSAGE));

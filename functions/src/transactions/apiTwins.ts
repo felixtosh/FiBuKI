@@ -155,7 +155,7 @@ export interface FileMove {
   matchConfidence?: number;
   matchSources?: unknown;
   scoreBreakdown?: unknown;
-  autoConnectReason?: "remainder_same_day" | "paired" | "instalment";
+  autoConnectReason?: "remainder_same_day" | "paired" | "instalment" | "refund_original";
   aiReasoning?: string;
   sourceInfo?: FileConnectionSourceInfo;
   /**
@@ -284,7 +284,7 @@ function lostState(api: Data, csv: Data): string[] {
   return lost;
 }
 
-const AUTO_CONNECT_REASONS = new Set(["remainder_same_day", "paired", "instalment"]);
+const AUTO_CONNECT_REASONS = new Set(["remainder_same_day", "paired", "instalment", "refund_original"]);
 const PARTNER_MATCHED_BY = new Set(["manual", "suggestion", "auto", "ai", "api"]);
 const CATEGORY_MATCHED_BY = new Set(["manual", "suggestion", "auto"]);
 
