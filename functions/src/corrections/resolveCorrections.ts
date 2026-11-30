@@ -132,11 +132,7 @@ function resolveOne(
 
   const original = input.filesById.get(found.originalId);
   if (original && found.correctionFile) {
-    const others = (original.transactionIds ?? [])
-      .filter((id) => id !== tx.id)
-      .map((id) => txById.get(id)?.amount)
-      .filter((a): a is number => typeof a === "number");
-    const settled = settlementOf(tx, original, files, others, input.invoicesById);
+    const settled = settlementOf(tx, original, files, input.invoicesById);
     if (settled) return settledCorrection(tx, original, found.basis, settled, files, input);
   }
   const correctionFileIds = found.correctionFile ? [found.correctionFile.id] : [];
@@ -175,26 +171,26 @@ function resolveOne(
  * An Invoice Correction settled with its original in one payment (#895): a
  * supplier credits part of an invoice it never charged, and charges the
  * difference once. The line carries the original and only corrections linked
- * to it, nothing paid the original on the other side of the bank (that would
- * make this line a refund), and its amount is the original's total less the
- * corrections', to the reconcile tolerance. Anything else is not a
- * settlement, and the line resolves as before.
+ * to it, the original is connected to no other Transaction (one on the
+ * other side makes this line a refund; one on the same side already claimed
+ * the original, and settling here would claim it twice), and its amount is
+ * the original's total less the corrections', to the reconcile tolerance.
+ * Anything else is not a settlement, and the line resolves as before.
  *
  * Pure, and shared with the correction view, so the UVA and `get_correction`
  * read one settlement the same way.
  */
 export function settlementOf(
-  tx: Pick<TransactionRecord, "amount" | "fileIds">,
+  tx: Pick<TransactionRecord, "id" | "amount" | "fileIds">,
   original: CorrectionFileRecord,
   filesOnLine: CorrectionFileRecord[],
-  originalsOtherAmounts: number[],
   invoicesById?: Map<string, CorrectionInvoiceRecord>
 ): SettledCorrection | null {
   const fileIds = tx.fileIds ?? [];
   if (!tx.amount || !fileIds.includes(original.id)) return null;
+  if ((original.transactionIds ?? []).some((id) => id !== tx.id)) return null;
   const corrections = filesOnLine.filter((f) => linkedOriginalFileId(f, invoicesById)?.fileId === original.id);
   if (corrections.length === 0 || fileIds.length !== corrections.length + 1) return null;
-  if (originalsOtherAmounts.some((a) => Math.sign(a) === -Math.sign(tx.amount))) return null;
   const originalGross = payableTotalOf(original);
   const correctionGross = corrections.reduce((s, f) => s + Math.abs(f.extractedAmount ?? 0), 0);
   if (originalGross == null || correctionGross === 0 || correctionGross >= originalGross) return null;

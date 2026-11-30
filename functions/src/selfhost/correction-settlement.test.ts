@@ -114,6 +114,23 @@ describe("an invoice and its credit note settled in one charge (#895)", () => {
     expect(view.original.paidBy.map((t) => t.id)).toEqual(["t-charge"]);
   });
 
+  it("names only the earlier payment when the invoice was also paid on another line", async () => {
+    await seedSettled();
+    await db.collection("files").doc("f-invoice").update({ transactionIds: ["t-paid", "t-charge"] });
+    await db.collection("transactions").doc("t-paid").set({
+      userId: ME,
+      sourceId: "src-1",
+      date: day("2025-06-30"),
+      amount: -1404,
+      currency: "EUR",
+      fileIds: ["f-invoice"],
+    });
+    const view = (await handleTool(ME, "get_correction", { fileId: "f-credit" })) as {
+      original: { paidBy: Array<{ id: string }> };
+    };
+    expect(view.original.paidBy.map((t) => t.id)).toEqual(["t-paid"]);
+  });
+
   it("shows the charge as fully documented, and the invoice as paid in full", async () => {
     await seedSettled();
     const connected = await loadConnectedFiles(["t-charge"]);

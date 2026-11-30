@@ -529,12 +529,10 @@ async function paidByOf(
       const f = await readOwnedOrNull(db, "files", userId, id);
       if (f) filesOnLine.push({ ...(f.data as CorrectionFileRecord), id: f.id });
     }
-    const others = refs.filter((r) => r.id !== t.id).map((r) => r.amount);
     const settled = settlementOf(
-      { amount: line.data.amount ?? 0, fileIds: line.data.fileIds ?? [] },
+      { id: line.id, amount: line.data.amount ?? 0, fileIds: line.data.fileIds ?? [] },
       { ...(original.data as CorrectionFileRecord), id: original.id },
-      filesOnLine,
-      others
+      filesOnLine
     );
     if (settled) out.push(t);
   }

@@ -144,6 +144,16 @@ describe("an Invoice Correction settled with its original in one charge (#895)",
     expect(resolve([wrong], [invoice(), creditNote()]).get("t-charge")).toMatchObject({ status: "unlinked" });
   });
 
+  it("does not settle when the original is connected to any other Transaction, on either side", () => {
+    // Paid in full in June, then connected again with its credit note: June
+    // claimed the Vorsteuer, August must not claim it a second time.
+    const paid = tx("t-paid", "2025-06-30", -1404, ["f-invoice"]);
+    const files = [invoice({ transactionIds: ["t-paid", "t-charge"] }), creditNote()];
+    const c = resolve([charge], files, [paid]).get("t-charge");
+    expect(c).not.toHaveProperty("settlement");
+    expect(uvaFor([charge], files, [paid]).kennzahlen["060"]).toBeUndefined();
+  });
+
   it("leaves a refund line carrying both Files a refund when the original was paid elsewhere", () => {
     const paid = tx("t-paid", "2025-07-01", -1404, ["f-invoice"]);
     const refund = tx("t-refund", "2025-08-04", 1170, ["f-invoice", "f-credit"]);
