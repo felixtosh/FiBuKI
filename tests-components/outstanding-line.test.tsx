@@ -66,3 +66,27 @@ describe("the line's words", () => {
     expect(de.files.outstanding.figure).toContain("{total}");
   });
 });
+
+describe("outstandingLineState for an invoice settled with its credit note (#895)", () => {
+  const original: OutstandingLineFile = {
+    id: "f-invoice",
+    extractedAmount: 1404,
+    extractedCurrency: "EUR",
+    extractionComplete: true,
+    partnerId: "p-soft",
+    transactionIds: ["t-charge"],
+  };
+  const credit: OutstandingLineFile = {
+    id: "f-credit",
+    extractedAmount: -1170,
+    extractedCurrency: "EUR",
+    extractionComplete: true,
+    partnerId: "p-soft",
+    correctionLink: { fileId: "f-invoice" },
+    transactionIds: ["t-charge"],
+  };
+
+  it("reads the invoice as paid by the smaller charge, as the server does", () => {
+    expect(outstandingLineState(original, [paying("t-charge", 234)], [original, credit])).toEqual({ kind: "paid" });
+  });
+});
