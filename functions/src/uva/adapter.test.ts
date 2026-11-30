@@ -323,6 +323,7 @@ describe("buildUvaTransaction", () => {
       "zero-value",
       "receipt-lost",
       "bank-rewards",
+      "compensation-grants",
     ]) {
       expect(TEMPLATE_VAT_TREATMENT[id], id).toBeDefined();
     }

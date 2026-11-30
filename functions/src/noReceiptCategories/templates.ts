@@ -15,6 +15,8 @@ export interface NoReceiptCategoryTemplate {
   requiresConfirmation?: boolean;
   /** UVA treatment; copied onto a User's category when it is seeded. */
   vatTreatment?: "exempt-class" | "documented-elsewhere" | "needs-receipt";
+  /** Money in only ("in"); left out, the category fits either direction. */
+  direction?: "in";
 }
 
 /**
@@ -42,6 +44,16 @@ export const NO_RECEIPT_CATEGORY_TEMPLATES: NoReceiptCategoryTemplate[] = [
     description: "Interest-like bonuses paid by the bank itself (§ 6 (1) 8 UStG)",
     helperText: "Only for interest-like bonuses the bank pays on your account (e.g., welcome or loyalty interest bonuses). Cashback and referral bonuses do NOT belong here and still need a document.",
     vatTreatment: "exempt-class",
+  },
+  {
+    // Business income that pays for no supply, so it is not taxable turnover
+    // and reaches no Kennzahl (#883). Unlike Private, it stays in the books.
+    id: "compensation-grants",
+    name: "Compensation & Grants (no VAT)",
+    description: "Business income that pays for no goods or service: compensation, damages, public grants",
+    helperText: "e.g., EU flight delay compensation, insurance payouts, damages, public grants. Not for payments for goods or services you sold.",
+    vatTreatment: "exempt-class",
+    direction: "in",
   },
   {
     id: "internal-transfers",
@@ -102,6 +114,17 @@ export function getCategoryTemplate(
   templateId: string
 ): NoReceiptCategoryTemplate | undefined {
   return NO_RECEIPT_CATEGORY_TEMPLATES.find((t) => t.id === templateId);
+}
+
+/**
+ * Whether a category made from this template may be given a Transaction of
+ * this amount: a money-in-only template takes positive amounts only. An
+ * unknown template fits either direction.
+ */
+export function templateFitsAmount(templateId: unknown, amount: unknown): boolean {
+  const template = typeof templateId === "string" ? getCategoryTemplate(templateId) : undefined;
+  if (template?.direction !== "in") return true;
+  return typeof amount === "number" && amount > 0;
 }
 
 /**

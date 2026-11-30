@@ -96,6 +96,7 @@ import {
   removeNoReceiptCategoryFromTransaction,
   setNoReceiptCategoryForTransactions,
 } from "../noReceiptCategories/categories";
+import { getCategoryTemplate } from "../noReceiptCategories/templates";
 import { TOOL_DEFINITIONS, TOOL_NAMES } from "./definitions";
 import type { ToolName } from "./definitions";
 import type { AccountKind } from "../sources/accountKind";
@@ -2215,7 +2216,11 @@ export async function listNoReceiptCategories(userId: string) {
     .orderBy("name", "asc")
     .get();
 
-  return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  // A money-in-only category (#883) says so: it refuses a money-out line.
+  return snapshot.docs.map((doc) => {
+    const direction = getCategoryTemplate(doc.data().templateId)?.direction;
+    return { id: doc.id, ...doc.data(), ...(direction ? { direction } : {}) };
+  });
 }
 
 export async function assignNoReceiptCategory(userId: string, args: Record<string, unknown>) {

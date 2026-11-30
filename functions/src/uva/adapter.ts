@@ -157,6 +157,9 @@ export const TEMPLATE_VAT_TREATMENT: Record<string, VatTreatment> = {
   // statement line is the document, and there is no VAT in either direction
   // (#169). Cashback and referral bonuses stay on the default lane.
   "bank-rewards": "exempt-class",
+  // Compensation, damages and grants pay for no supply, so they are not
+  // taxable turnover and reach no Kennzahl (#883). Money in only.
+  "compensation-grants": "exempt-class",
   "taxes-government": "exempt-class",
   payroll: "exempt-class",
   "internal-transfers": "documented-elsewhere",

@@ -19,6 +19,7 @@ import {
   triggerCategoryMatchingForAll,
 } from "@/lib/operations";
 import { useAuth } from "@/components/auth";
+import { NO_RECEIPT_CATEGORY_TEMPLATES } from "@/lib/data/no-receipt-category-templates";
 // Category suggestions now come from transaction.categorySuggestions (computed on backend)
 // No client-side matching functions needed
 
@@ -77,9 +78,16 @@ export function useNoReceiptCategories() {
   // Track if we've already attempted initialization to avoid repeated checks
   const initAttemptedRef = useRef(false);
 
-  // Auto-initialize categories if none exist (but not during active imports)
+  // A template the User has no category for: none yet, or one added since they
+  // were seeded (#883).
+  const missingTemplate = useMemo(() => {
+    const have = new Set(categories.map((c) => c.templateId));
+    return NO_RECEIPT_CATEGORY_TEMPLATES.some((t) => !have.has(t.id));
+  }, [categories]);
+
+  // Auto-initialize what is missing (but not during active imports)
   useEffect(() => {
-    if (!loading && categories.length === 0 && !initializing && userId && !initAttemptedRef.current) {
+    if (!loading && missingTemplate && !initializing && userId && !initAttemptedRef.current) {
       // Mark that we've attempted to avoid repeated queries
       initAttemptedRef.current = true;
 
@@ -105,7 +113,7 @@ export function useNoReceiptCategories() {
 
       checkAndInitialize();
     }
-  }, [loading, categories.length, initializing, userId]);
+  }, [loading, missingTemplate, initializing, userId]);
 
   // Reset init attempted flag when userId changes
   useEffect(() => {

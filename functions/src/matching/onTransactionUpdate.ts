@@ -357,6 +357,7 @@ export const onTransactionUpdate = onDocumentUpdated(
         reference: after.reference || null,
         noReceiptCategoryId: after.noReceiptCategoryId || null,
         fileIds: after.fileIds || [],
+        amount: after.amount ?? 0,
       };
 
       if (!isEligibleForCategoryMatching(transaction)) {

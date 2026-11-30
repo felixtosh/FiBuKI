@@ -151,6 +151,7 @@ export const onCategoryUpdate = onDocumentUpdated(
           reference: txData.reference || null,
           noReceiptCategoryId: txData.noReceiptCategoryId || null,
           fileIds: txData.fileIds || [],
+          amount: txData.amount ?? 0,
         };
 
         // Skip if has files attached

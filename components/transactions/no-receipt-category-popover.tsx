@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { UserNoReceiptCategory, CategorySuggestion } from "@/types/no-receipt-category";
 import { Transaction } from "@/types/transaction";
 import { cn } from "@/lib/utils";
+import { templateFitsAmount } from "@/lib/data/no-receipt-category-templates";
 
 interface NoReceiptCategoryPopoverProps {
   categories: UserNoReceiptCategory[];
@@ -34,8 +35,9 @@ export function NoReceiptCategoryPopover({
   const suggestions = transaction.categorySuggestions || [];
   const suggestionMap = new Map(suggestions.map((s) => [s.categoryId, s]));
 
-  // Filter categories by search
+  // Filter categories by search; a money-in-only one is not offered for money out (#883)
   const filteredCategories = categories.filter((category) => {
+    if (!templateFitsAmount(category.templateId, transaction.amount)) return false;
     if (!search) return true;
     const searchLower = search.toLowerCase();
     return (

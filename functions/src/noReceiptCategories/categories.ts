@@ -28,7 +28,7 @@ import { activityEntry, logActivity, type ActivityActor } from "../utils/activit
 import { toDateSafe } from "../utils/toDateSafe";
 import { shouldAutoApplyCategory, type CategoryData, type CategorySuggestion } from "../utils/category-matcher";
 import { categoryMatchActivity } from "../matching/categoryActivity";
-import { NO_RECEIPT_CATEGORY_TEMPLATES } from "./templates";
+import { NO_RECEIPT_CATEGORY_TEMPLATES, templateFitsAmount } from "./templates";
 
 type Db = FirebaseFirestore.Firestore;
 type Data = Record<string, unknown>;
@@ -614,6 +614,15 @@ export interface AssignNoReceiptCategoryResult {
   partnerAdded: boolean;
 }
 
+/** A money-in-only category (#883) refuses a Transaction that is not money in. */
+function assertCategoryFitsAmount(category: Data, transaction: Data): void {
+  if (templateFitsAmount(category.templateId, transaction.amount)) return;
+  throw new HttpsError(
+    "failed-precondition",
+    `Category "${category.name ?? category.templateId}" is for money in only`
+  );
+}
+
 function isDocId(id: unknown): id is string {
   return typeof id === "string" && id.length > 0 && !id.includes("/");
 }
@@ -692,6 +701,7 @@ export async function assignNoReceiptCategoryToTransaction(
   if (!txBefore.exists || txBefore.data()?.userId !== userId) throw new Error(notFound.transaction);
   await assertTransactionEditable(db, userId, txBefore.data()!);
   if (!categoryBefore.exists || categoryBefore.data()?.userId !== userId) throw new Error(notFound.category);
+  assertCategoryFitsAmount(categoryBefore.data()!, txBefore.data()!);
 
   const { lessons, own } = lessonsFor(options);
   // The Transaction and category's one lesson; a retried callback writes the same one.
@@ -704,6 +714,7 @@ export async function assignNoReceiptCategoryToTransaction(
     if (!categorySnap.exists || categorySnap.data()?.userId !== userId) throw new Error(notFound.category);
     const txData = txSnap.data()!;
     const categoryData = categorySnap.data()!;
+    assertCategoryFitsAmount(categoryData, txData);
 
     // Confirming the category the Transaction already has (the check mark on
     // an automatic one) re-assigns it as the User's own; it is not one more

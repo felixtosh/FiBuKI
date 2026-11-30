@@ -11,6 +11,7 @@
 
 import { Timestamp } from "firebase-admin/firestore";
 import { matchPatternFlexible } from "./pattern-utils";
+import { templateFitsAmount } from "../noReceiptCategories/templates";
 
 // ============ Types ============
 
@@ -53,6 +54,7 @@ export type NoReceiptCategoryId =
   | "bank-fees"
   | "interest"
   | "bank-rewards"
+  | "compensation-grants"
   | "internal-transfers"
   | "payment-provider-settlements"
   | "taxes-government"
@@ -82,6 +84,8 @@ export interface TransactionData {
   noReceiptCategoryId: string | null;
   /** Has files attached */
   fileIds: string[];
+  /** In cents; a money-in-only category matches positive amounts only (#883) */
+  amount: number;
 }
 
 export interface CategorySuggestion {
@@ -163,6 +167,11 @@ export function matchTransactionToCategories(
 
     // Skip inactive categories
     if (!category.isActive) {
+      continue;
+    }
+
+    // A money-in-only category is never suggested for money out (#883)
+    if (!templateFitsAmount(category.templateId, transaction.amount)) {
       continue;
     }
 
