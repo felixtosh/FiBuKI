@@ -15,6 +15,7 @@ import { __resetTriggerShim } from "./trigger-shim";
 
 // REAL application code, unmodified:
 import { handleTool } from "../tools/handlers";
+import { payeeFillFromFiles, payeeLineOf } from "../partners/payeeRule";
 import { connectFileToTransactionCallable } from "../files/connectFileToTransaction";
 import { matchFilePartner } from "../matching/matchFilePartner";
 
@@ -175,6 +176,21 @@ describe.each(WRITERS)("a Platform charge without a Partner, through %s", (_name
   it("keeps the Platform it already has", async () => {
     await write({ tx: { partnerId: "p-amazon", partnerMatchedBy: "auto" }, name: "AMZN Mktp DE*2K4LX81", filePartnerId: "p-seller-hk" });
     expect((await tx()).partnerId).toBe("p-amazon");
+  });
+});
+
+// #887's guard needs the bank line; the rule's input type requires all of it,
+// so a caller cannot hand over the Partner alone and skip the guard.
+describe("the payee rule's input", () => {
+  it("is read from a stored Transaction with its whole bank line", () => {
+    const line = payeeLineOf({ partnerId: null, partner: "AMZN Mktp DE*2K4LX81", amount: -2020 });
+    expect(line).toEqual({ partnerId: null, name: null, partner: "AMZN Mktp DE*2K4LX81", partnerName: null });
+    expect(payeeFillFromFiles(line, [{ partnerId: "p-seller-hk" }])).toBeNull();
+  });
+
+  it("refuses a Partner without its bank line at compile time", () => {
+    // @ts-expect-error a Partner alone would skip the Platform guard (#887)
+    expect(payeeFillFromFiles({ partnerId: null }, [{ partnerId: "p-seller-hk" }])).not.toBeNull();
   });
 });
 

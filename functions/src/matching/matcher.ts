@@ -70,7 +70,6 @@ import {
   type CombinedUnit,
 } from "./combinedMatch";
 import { platformOfBankLine, platformsOfDocument } from "./platforms";
-import { learnedPlatformsOf } from "./learnedPlatforms";
 import { hasUndocumentedRival, isSameDayEvidence } from "./remainderAutoConnect";
 import { loadScoringEcbRates } from "./scoringEcbRates";
 import {
@@ -517,6 +516,18 @@ export interface Match extends TransactionMatchScore {
   hidden?: HiddenReason;
 }
 
+/**
+ * The Platforms a File was sold through, by id: the one that wrote, issued or
+ * sent it (#876), and the ones its Partner learned from the User's
+ * connections (#880). `partner` is the File's Partner's scoring context,
+ * which carries learned Platforms only for a Partner the User owns (#411).
+ * The one derivation: a purchase line scores with it, a refund line (#888)
+ * finds its originals with it.
+ */
+function platformsOfFile(fileData: Data, partner: PartnerScoringContext): string[] {
+  return [...new Set([...platformsOfDocument(fileData), ...(partner.platforms ?? [])])];
+}
+
 /** One Partner scoring context per Partner per run, as the trigger reads it per File. */
 function partnerCache(db: Db, userId: string) {
   const cache = new Map<string, Promise<PartnerScoringContext>>();
@@ -627,13 +638,8 @@ function scoreAgainst(
     ...toFileMatchingData(fileData),
     outstanding,
     transactionIds: Array.isArray(fileData.transactionIds) ? (fileData.transactionIds as string[]) : [],
+    platforms: platformsOfFile(fileData, partner),
   };
-  // #880: the Platforms the File's Partner learned from the User's
-  // connections join the ones the document names.
-  const learned = partner.platforms ?? [];
-  if (learned.length > 0) {
-    fileMatchingData.platforms = [...new Set([...(fileMatchingData.platforms ?? []), ...learned])];
-  }
   return transactions.map((doc) => {
     const stored = doc.data() ?? {};
     const documentationState = documentationStateFor(file.id, fileData, doc.id, stored, connected.get(doc.id) ?? []);
@@ -2312,43 +2318,16 @@ export interface RefundOriginal {
  */
 type RefundSource = { source: "partner" } | { source: "platform"; platform: string };
 
-/**
- * The Platforms a File was sold through, as the purchase side reads them:
- * the ones its document names, and the ones its Partner learned from the
- * User's own connections (#880). `learned` caches the latter per Partner.
- */
-async function refundPlatformsOf(
-  db: Db,
-  userId: string,
-  fileData: Data,
-  learned: Map<string, Promise<string[]>>
-): Promise<string[]> {
-  const named = platformsOfDocument(fileData);
-  const partnerId = fileData.partnerId;
-  if (typeof partnerId !== "string" || partnerId === "") return named;
-  if (!learned.has(partnerId)) {
-    learned.set(
-      partnerId,
-      learnedPlatformsOf(db, userId, partnerId).catch((error) => {
-        console.warn(`[Refund] Failed to read learned Platforms of ${partnerId}:`, error);
-        return [] as string[];
-      })
-    );
-  }
-  return [...new Set([...named, ...(await learned.get(partnerId)!)])];
-}
-
+/** Why a File may be a refund line's original, or null: see `RefundSource`. */
 async function refundSourceOf(
-  db: Db,
-  userId: string,
   fileData: Data,
   txData: Data,
-  learned: Map<string, Promise<string[]>>
+  partnerOf: (partnerId: string | null | undefined) => Promise<PartnerScoringContext>
 ): Promise<RefundSource | null> {
   if (txData.partnerId && fileData.partnerId === txData.partnerId) return { source: "partner" };
   const payee = platformOfBankLine(txData);
   if (!payee) return null;
-  return (await refundPlatformsOf(db, userId, fileData, learned)).includes(payee.id)
+  return platformsOfFile(fileData, await partnerOf(fileData.partnerId)).includes(payee.id)
     ? { source: "platform", platform: payee.name }
     : null;
 }
@@ -2357,14 +2336,14 @@ function refundMatch(
   fileId: string,
   txDoc: TxDoc,
   fit: "full" | "partial",
-  why: RefundSource
+  refundSource: RefundSource
 ): Match & { fileId: string } {
   const txData = txDoc.data() ?? {};
   return {
     transactionId: txDoc.id,
     fileId,
     confidence: REFUND_CONFIDENCE[fit],
-    matchSources: [why.source, fit === "full" ? "amount_exact" : "amount_close"],
+    matchSources: [refundSource.source, fit === "full" ? "amount_exact" : "amount_close"],
     breakdown: {
       amount: 0,
       date: 0,
@@ -2374,7 +2353,7 @@ function refundMatch(
       hint: 0,
       hardFacts: 0,
       refundOriginal: fit,
-      ...(why.source === "platform" ? { platform: why.platform } : {}),
+      ...(refundSource.source === "platform" ? { platform: refundSource.platform } : {}),
     },
     preview: {
       date: txData.date,
@@ -2458,22 +2437,25 @@ export async function refundOriginalsFor(db: Db, userId: string, txDoc: TxDoc): 
       if (fit) fits.set(f.id, fit);
       return fit !== null;
     });
-  const learned = new Map<string, Promise<string[]>>();
-  const why = new Map<string, RefundSource>();
-  for (const f of possible) {
-    const source = await refundSourceOf(db, userId, f.data, txData, learned);
-    if (source) why.set(f.id, source);
-  }
+  // Each Partner's context (its learned Platforms) is read once, all at once.
+  const partnerOf = partnerCache(db, userId);
+  const refundSources = new Map<string, RefundSource>();
+  await Promise.all(
+    possible.map(async (f) => {
+      const refundSource = await refundSourceOf(f.data, txData, partnerOf);
+      if (refundSource) refundSources.set(f.id, refundSource);
+    })
+  );
   const files = await refundableFiles(
     db,
     userId,
     await matchableFiles(
       db,
-      possible.filter((f) => why.has(f.id))
+      possible.filter((f) => refundSources.has(f.id))
     )
   );
   return files
-    .map((f) => ({ match: refundMatch(f.id, txDoc, fits.get(f.id)!, why.get(f.id)!), fit: fits.get(f.id)! }))
+    .map((f) => ({ match: refundMatch(f.id, txDoc, fits.get(f.id)!, refundSources.get(f.id)!), fit: fits.get(f.id)! }))
     .sort((a, b) => byConfidence(a.match, b.match));
 }
 
@@ -2489,8 +2471,8 @@ export async function refundLinesFor(
   file: { id: string; data: Data }
 ): Promise<RefundOriginal[]> {
   if (paymentSideOf(file.data) !== "out") return [];
-  const learned = new Map<string, Promise<string[]>>();
-  if (!file.data.partnerId && (await refundPlatformsOf(db, userId, file.data, learned)).length === 0) return [];
+  const partnerOf = partnerCache(db, userId);
+  if (!file.data.partnerId && platformsOfFile(file.data, await partnerOf(null)).length === 0) return [];
   const fileDate = toDateSafe(file.data.extractedDate);
   if (!fileDate) return [];
   const [matchable] = await matchableFiles(db, [file]);
@@ -2511,8 +2493,8 @@ export async function refundLinesFor(
     if (hiddenReasonOf(file.id, file.data, doc.id, txData) !== null) continue;
     const fit = refundFitOf(file.data, txData);
     if (!fit) continue;
-    const why = await refundSourceOf(db, userId, file.data, txData, learned);
-    if (why) out.push({ match: refundMatch(file.id, doc, fit, why), fit });
+    const refundSource = await refundSourceOf(file.data, txData, partnerOf);
+    if (refundSource) out.push({ match: refundMatch(file.id, doc, fit, refundSource), fit });
   }
   return out.sort((a, b) => byConfidence(a.match, b.match));
 }

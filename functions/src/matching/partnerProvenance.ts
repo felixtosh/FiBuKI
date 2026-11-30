@@ -22,7 +22,7 @@
  */
 
 import { Timestamp } from "firebase-admin/firestore";
-import { payeeFillFromFiles, type FilePartnerRef, type PayeeFill } from "../partners/payeeRule";
+import { payeeFillFromFiles, payeeLineOf, type FilePartnerRef, type PayeeFill } from "../partners/payeeRule";
 
 type Doc = FirebaseFirestore.DocumentData;
 type Ref = FirebaseFirestore.DocumentReference;
@@ -135,7 +135,7 @@ export async function partnerRevertForRemovedConnection(
 
   // The bank line goes along: a Platform's charge is never filled from its
   // Files (#887), so a seller it took before that rule goes here.
-  const fill = payeeFillFromFiles({ ...txData, partnerId: null }, remaining);
+  const fill = payeeFillFromFiles({ ...payeeLineOf(txData), partnerId: null }, remaining);
   if (fill && fill.partnerId === txData.partnerId) return none;
 
   const fileName = typeof fileData.fileName === "string" && fileData.fileName ? fileData.fileName : fileId;

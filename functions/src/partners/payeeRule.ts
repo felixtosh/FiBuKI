@@ -51,15 +51,36 @@ export function agreedFilePartnerId(files: readonly FilePartnerRef[]): string | 
 }
 
 /**
+ * A Transaction as the payee rule reads it: its Partner and its whole bank
+ * line, which says whether a Platform is the payee (#887). Every field is
+ * required, null when the line has none, so a caller cannot pass the Partner
+ * alone and skip the Platform check; `payeeLineOf` reads one from a stored
+ * Transaction.
+ */
+export type PayeeLine = { partnerId: string | null } & { [K in keyof BankLineFields]-?: BankLineFields[K] };
+
+const textOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
+
+/** A stored Transaction's Partner and bank line, as the payee rule reads them. */
+export function payeeLineOf(data: Record<string, unknown>): PayeeLine {
+  return {
+    partnerId: textOrNull(data.partnerId) || null,
+    name: textOrNull(data.name),
+    partner: textOrNull(data.partner),
+    partnerName: textOrNull(data.partnerName),
+  };
+}
+
+/**
  * What a Transaction's Partner becomes from its connected Files: the fill to
  * write, or null to leave the Transaction as it is.
  *
  * `transaction` carries its bank line, which says whether a Platform is the
- * payee. `files` is every File connected to the Transaction once the current change
+ * payee (`payeeLineOf`). `files` is every File connected to the Transaction once the current change
  * has landed, the one being connected included.
  */
 export function payeeFillFromFiles(
-  transaction: { partnerId?: string | null } & BankLineFields,
+  transaction: PayeeLine,
   files: readonly FilePartnerRef[]
 ): PayeeFill | null {
   if (transaction.partnerId) return null;

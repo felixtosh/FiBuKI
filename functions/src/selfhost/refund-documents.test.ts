@@ -459,6 +459,20 @@ describe("#888: a Platform's refund line gets the seller's document", () => {
     expect(originals[0].match.breakdown.platform).toBe("Amazon");
   });
 
+  it("learns no Platform from a Partner another User owns, as the purchase side does not (#411)", async () => {
+    await db.collection("partners").doc("p-seller").set({ userId: "someone-else", name: "Shenzhen Lianchuang", aliases: [] });
+    const plain = {
+      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nBestellt über Amazon.de",
+      extractedInvoicingAgent: null,
+    };
+    await seedPaidSellerOrder("f-old-1", "t-old-1", "2025-10-01", 1299, plain);
+    await seedPaidSellerOrder("f-old-2", "t-old-2", "2025-10-08", 4550, plain);
+    await seedPaidSellerOrder("f-seller", "t-charge", "2025-11-13", 3008, plain);
+    await seedLine("t-refund", "2025-12-11", 3008, { name: "AMZN Mktp DE", partnerId: "p-amzn" });
+
+    expect(await refundOriginalsFor(db as never, ME, await txDoc("t-refund"))).toEqual([]);
+  });
+
   it("finds a driver company's receipt for an Uber refund line that has no Partner", async () => {
     await seedPartner("p-taxi", "Taxi Muster GmbH");
     await seedFile("f-ride", {
