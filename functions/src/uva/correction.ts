@@ -31,6 +31,9 @@ export function bookingSide(tx: {
   correction?: UvaCorrection | null;
 }): BookingSide {
   const c = tx.correction;
+  // An original settled with its correction on this line (#895) is paid by
+  // it: the line books on the original's own side, net of the correction.
+  if (c?.status === "linked" && c.settlement) return c.kind;
   if (c?.status === "linked") {
     return c.kind === "purchase" ? "purchase-correction" : "sale-correction";
   }
@@ -104,6 +107,29 @@ export function priorCorrectedOf(
     prior = addGroups(prior, groups);
   }
   return prior;
+}
+
+/**
+ * A settlement (#895), per rate: what the original claimed (or owed), what
+ * its corrections on the same line reverse of it, and what is left, which is
+ * what the line books. The reversal is `correctionAmounts` over the
+ * corrections' total, as a refund of that size would reverse.
+ */
+export function settlementAmounts(
+  claimed: CorrectionRateGroup[],
+  originalGross: number,
+  correctionGross: number,
+  priorCorrected: CorrectionRateGroup[] = []
+): { claimed: CorrectionRateGroup[]; reversed: CorrectionAmounts; net: CorrectionRateGroup[] } {
+  const kept = claimed.filter((g) => g.rate !== 0 && g.vat > 0);
+  const reversed = correctionAmounts(correctionGross, kept, originalGross, priorCorrected);
+  const net = kept
+    .map((g) => {
+      const r = reversed.groups.find((x) => x.rate === g.rate);
+      return { rate: g.rate, net: g.net - (r?.net ?? 0), vat: g.vat - (r?.vat ?? 0) };
+    })
+    .filter((g) => g.net !== 0 || g.vat !== 0);
+  return { claimed: kept, reversed, net };
 }
 
 function addGroups(a: CorrectionRateGroup[], b: CorrectionRateGroup[]): CorrectionRateGroup[] {

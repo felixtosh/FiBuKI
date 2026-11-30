@@ -17,7 +17,7 @@
  */
 
 import { deriveRateGroups } from "./calculateUva";
-import { bookingSide, correctionAmounts } from "./correction";
+import { bookingSide, correctionAmounts, settlementAmounts } from "./correction";
 import { isSameCurrency } from "../fx/fxPlausibility";
 import type { EcbRateTable } from "../fx/ecbRates";
 import type {
@@ -100,6 +100,23 @@ export function deriveTransactionVat(
   // (#564). Unlinked, it keeps the safe default the UVA preview books: money
   // in at 20% revenue, money out claiming nothing.
   const correction = tx.correction;
+  if (correction?.status === "linked" && correction.settlement) {
+    // Settled with its correction on this line (#895): what the original
+    // claimed less what the correction reverses, on the original's side.
+    const { net } = settlementAmounts(
+      correction.original.claimed,
+      correction.original.gross,
+      correction.settlement.correctionGross,
+      correction.priorCorrected
+    );
+    return {
+      kind: "groups",
+      step: bookingSide(tx) === "purchase" ? "purchase-correction" : "sale-correction",
+      groups: net.map((g) => ({ ...g, gross: g.net + g.vat })),
+      foreignVat: [],
+      nonClaimableVat: [],
+    };
+  }
   if (correction?.status === "linked") {
     const amounts = correctionAmounts(
       Math.abs(tx.amount),

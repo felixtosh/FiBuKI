@@ -25,7 +25,7 @@ import { assessTip, documentsTotalWithTip, isTipPartialPayment } from "./tip";
 import { assessImpliedFx, isSameCurrency } from "../fx/fxPlausibility";
 import { ecbCrossRate, type EcbRateTable } from "../fx/ecbRates";
 import { singleDocumentRate } from "../extraction/lineItemReconciliation";
-import { bookingSide, correctionAmounts } from "./correction";
+import { bookingSide, correctionAmounts, settlementAmounts } from "./correction";
 import type {
   DerivationStep,
   ForeignVatEntry,
@@ -365,6 +365,10 @@ export function calculateUva(input: UvaCalculationInput): UvaReportResult {
     c: Extract<UvaCorrection, { status: "linked" }>,
     bank: number
   ) {
+    if (c.settlement) {
+      applySettlement(tx, c, c.settlement.correctionGross);
+      return;
+    }
     const amounts = correctionAmounts(bank, c.original.claimed, c.original.gross, c.priorCorrected);
     recordCorrection(tx, c, amounts);
     const vat = amounts.groups.reduce((s, g) => s + g.vat, 0);
@@ -397,6 +401,46 @@ export function calculateUva(input: UvaCalculationInput): UvaReportResult {
       outputVat: -vat,
       extraFileIds: [c.original.fileId],
     });
+  }
+
+  /**
+   * An original settled with its corrections on one payment (#895). The line
+   * pays the original, so a purchase claims the original's Vorsteuer in KZ
+   * 060 and reverses the corrections' share of it in KZ 067, as a refund of
+   * that size would; a sale owes what the original owed less what its
+   * corrections give back, in KZ 000 and the rate fields.
+   */
+  function applySettlement(
+    tx: UvaTransaction,
+    c: Extract<UvaCorrection, { status: "linked" }>,
+    correctionGross: number
+  ) {
+    const s = settlementAmounts(c.original.claimed, c.original.gross, correctionGross, c.priorCorrected);
+    recordCorrection(tx, c, s.reversed);
+    const claimedVat = s.claimed.reduce((sum, g) => sum + g.vat, 0);
+    const reversedVat = s.reversed.groups.reduce((sum, g) => sum + g.vat, 0);
+    if (c.kind === "purchase") {
+      if (claimedVat !== 0) addKz("060", claimedVat, "purchase-correction");
+      if (reversedVat !== 0) addKz("067", -reversedVat, "purchase-correction");
+      totalInputVat += claimedVat - reversedVat;
+      recordDerivation(tx, { step: "purchase-correction", inputVat: claimedVat - reversedVat });
+      return;
+    }
+    const perKz = new Map<string, number>();
+    let totalNet = 0;
+    for (const g of s.net) {
+      totalNet += g.net;
+      totalOutputVat += g.vat;
+      const acc = outputByRate.get(g.rate) ?? { base: 0, vat: 0 };
+      acc.base += g.net;
+      acc.vat += g.vat;
+      outputByRate.set(g.rate, acc);
+      const code = OUTPUT_BASE_KZ[g.rate];
+      if (code) perKz.set(code, (perKz.get(code) ?? 0) + g.net);
+    }
+    if (totalNet !== 0) addKz("000", totalNet, "sale-correction");
+    for (const [code, cents] of perKz) addKz(code, cents, "sale-correction");
+    recordDerivation(tx, { step: "sale-correction", outputVat: claimedVat - reversedVat });
   }
 
   function recordCorrection(

@@ -27,7 +27,8 @@ import { deriveTransactionVat } from "../uva/transactionVat";
 import { priorCorrectedOf } from "../uva/correction";
 import { classifyCorrectionDocument } from "./classifyCorrectionDocument";
 import type { EcbRateTable } from "../fx/ecbRates";
-import type { CorrectionBasis, CorrectionRateGroup, UvaCorrection } from "../uva/types";
+import { RECONCILE_TOLERANCE_CENTS } from "../uva/calculateUva";
+import type { CorrectionBasis, CorrectionRateGroup, SettledCorrection, UvaCorrection } from "../uva/types";
 
 /** Who set a correction link (#564). */
 export type CorrectionLinkSetBy = "auto" | "suggested-accepted" | "manual";
@@ -130,6 +131,14 @@ function resolveOne(
   }
 
   const original = input.filesById.get(found.originalId);
+  if (original && found.correctionFile) {
+    const others = (original.transactionIds ?? [])
+      .filter((id) => id !== tx.id)
+      .map((id) => txById.get(id)?.amount)
+      .filter((a): a is number => typeof a === "number");
+    const settled = settlementOf(tx, original, files, others, input.invoicesById);
+    if (settled) return settledCorrection(tx, original, found.basis, settled, files, input);
+  }
   const correctionFileIds = found.correctionFile ? [found.correctionFile.id] : [];
   // The original pays on the other side of the bank from its refund.
   const payers = (original?.transactionIds ?? [])
@@ -159,6 +168,77 @@ function resolveOne(
     priorCorrected: priorCorrectedOf(earlier, claim.claimed, claim.gross),
     printedVat: found.correctionFile ? printedVatOf(found.correctionFile) : null,
     correctionFileId: found.correctionFile?.id ?? null,
+  };
+}
+
+/**
+ * An Invoice Correction settled with its original in one payment (#895): a
+ * supplier credits part of an invoice it never charged, and charges the
+ * difference once. The line carries the original and only corrections linked
+ * to it, nothing paid the original on the other side of the bank (that would
+ * make this line a refund), and its amount is the original's total less the
+ * corrections', to the reconcile tolerance. Anything else is not a
+ * settlement, and the line resolves as before.
+ *
+ * Pure, and shared with the correction view, so the UVA and `get_correction`
+ * read one settlement the same way.
+ */
+export function settlementOf(
+  tx: Pick<TransactionRecord, "amount" | "fileIds">,
+  original: CorrectionFileRecord,
+  filesOnLine: CorrectionFileRecord[],
+  originalsOtherAmounts: number[],
+  invoicesById?: Map<string, CorrectionInvoiceRecord>
+): SettledCorrection | null {
+  const fileIds = tx.fileIds ?? [];
+  if (!tx.amount || !fileIds.includes(original.id)) return null;
+  const corrections = filesOnLine.filter((f) => linkedOriginalFileId(f, invoicesById)?.fileId === original.id);
+  if (corrections.length === 0 || fileIds.length !== corrections.length + 1) return null;
+  if (originalsOtherAmounts.some((a) => Math.sign(a) === -Math.sign(tx.amount))) return null;
+  const originalGross = payableTotalOf(original);
+  const correctionGross = corrections.reduce((s, f) => s + Math.abs(f.extractedAmount ?? 0), 0);
+  if (originalGross == null || correctionGross === 0 || correctionGross >= originalGross) return null;
+  if (Math.abs(Math.abs(tx.amount) - (originalGross - correctionGross)) > RECONCILE_TOLERANCE_CENTS) return null;
+  return { correctionGross, correctionFileIds: corrections.map((f) => f.id) };
+}
+
+/**
+ * The settled line as the UVA reads it: the original paid by this line at
+ * its full total, so its claim is what it claims alone, and the corrections
+ * reverse their share of that claim on the same line.
+ */
+function settledCorrection(
+  tx: TransactionRecord,
+  original: CorrectionFileRecord,
+  basis: CorrectionBasis,
+  settlement: SettledCorrection,
+  filesOnLine: CorrectionFileRecord[],
+  input: ResolveCorrectionsInput
+): UvaCorrection {
+  const gross = payableTotalOf(original)!;
+  const claim = originalClaim(
+    original,
+    [{ ...tx, amount: Math.sign(tx.amount) * gross, fileIds: [original.id] }],
+    input
+  );
+  const printed = filesOnLine
+    .filter((f) => settlement.correctionFileIds.includes(f.id))
+    .map(printedVatOf)
+    .filter((v): v is number => v !== null);
+  return {
+    status: "linked",
+    kind: tx.amount < 0 ? "purchase" : "sale",
+    basis,
+    original: {
+      fileId: original.id,
+      paidByTransactionIds: [tx.id],
+      gross: claim.gross,
+      claimed: claim.claimed,
+    },
+    priorCorrected: [],
+    printedVat: printed.length > 0 ? printed.reduce((s, v) => s + v, 0) : null,
+    correctionFileId: settlement.correctionFileIds[0] ?? null,
+    settlement,
   };
 }
 

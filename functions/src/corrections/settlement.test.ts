@@ -1,0 +1,155 @@
+/**
+ * An Invoice Correction settled with its original in one payment (#895).
+ *
+ * A subscription invoice of 14,04 and its credit note of -11,70 are charged
+ * together as one 2,34 card payment. Both Files sit on that Transaction, and
+ * the credit note is linked to the invoice. The Transaction pays the original
+ * net of its correction: the original's Vorsteuer is claimed and the
+ * correction's share of it reversed on the same line.
+ */
+
+import { describe, it, expect } from "vitest";
+import { resolveCorrections, type CorrectionFileRecord } from "./resolveCorrections";
+import { calculateUva } from "../uva/calculateUva";
+import { buildUvaTransactions, type TransactionRecord } from "../uva/adapter";
+import { deriveTransactionVat } from "../uva/transactionVat";
+import { bookingSide } from "../uva/correction";
+
+const day = (iso: string) => ({ toDate: () => new Date(`${iso}T00:00:00Z`) });
+
+const tx = (id: string, date: string, amount: number, fileIds: string[]): TransactionRecord => ({
+  id,
+  date: day(date),
+  amount,
+  fileIds,
+});
+
+const invoice = (over: Partial<CorrectionFileRecord> = {}): CorrectionFileRecord => ({
+  id: "f-invoice",
+  extractedAmount: 1404,
+  extractedVatAmount: 234,
+  extractedVatPercent: 20,
+  extractedDate: day("2025-06-29"),
+  invoiceDirection: "incoming",
+  transactionIds: ["t-charge"],
+  ...over,
+});
+
+const creditNote = (over: Partial<CorrectionFileRecord> = {}): CorrectionFileRecord => ({
+  id: "f-credit",
+  extractedAmount: -1170,
+  extractedVatAmount: -195,
+  extractedVatPercent: 20,
+  extractedDate: day("2025-07-29"),
+  extractedReferencedInvoiceNumber: "INV-1",
+  invoiceDirection: "incoming",
+  correctionLink: { fileId: "f-invoice", setBy: "manual" },
+  transactionIds: ["t-charge"],
+  ...over,
+});
+
+const charge = tx("t-charge", "2025-08-04", -234, ["f-invoice", "f-credit"]);
+
+function resolve(transactions: TransactionRecord[], files: CorrectionFileRecord[], others: TransactionRecord[] = []) {
+  return resolveCorrections({
+    transactions,
+    filesById: new Map(files.map((f) => [f.id, f])),
+    transactionsById: new Map(others.map((t) => [t.id, t])),
+  });
+}
+
+function uvaFor(transactions: TransactionRecord[], files: CorrectionFileRecord[], others: TransactionRecord[] = []) {
+  const corrections = resolve(transactions, files, others);
+  return calculateUva({
+    period: { year: 2025, period: 3, type: "quarterly" },
+    transactions: buildUvaTransactions(transactions, {
+      filesById: new Map(files.map((f) => [f.id, f])),
+      categoriesById: new Map(),
+      correctionByTransactionId: corrections,
+    }),
+  });
+}
+
+describe("an Invoice Correction settled with its original in one charge (#895)", () => {
+  it("settles the pair on the charge: the original is paid by it, at its full total", () => {
+    const c = resolve([charge], [invoice(), creditNote()]).get("t-charge");
+    expect(c).toEqual({
+      status: "linked",
+      kind: "purchase",
+      basis: "link",
+      original: {
+        fileId: "f-invoice",
+        paidByTransactionIds: ["t-charge"],
+        gross: 1404,
+        claimed: [{ rate: 20, net: 1170, vat: 234 }],
+      },
+      priorCorrected: [],
+      printedVat: 195,
+      correctionFileId: "f-credit",
+      settlement: { correctionGross: 1170, correctionFileIds: ["f-credit"] },
+    });
+  });
+
+  it("claims the original's Vorsteuer and reverses the correction's share, and lists nothing unresolved", () => {
+    const report = uvaFor([charge], [invoice(), creditNote()]);
+    expect(report.kennzahlen["060"].value).toBe(234);
+    expect(report.kennzahlen["067"].value).toBe(-195);
+    expect(report.totalInputVat).toBe(39);
+    expect(report.unresolved).toEqual([]);
+    expect(report.corrections).toEqual([
+      expect.objectContaining({ transactionId: "t-charge", status: "linked", corrected: [{ rate: 20, net: 975, vat: 195 }] }),
+    ]);
+  });
+
+  it("books the charge as a purchase of what is left, for the export and the per-line VAT", () => {
+    const [uvaTx] = buildUvaTransactions([charge], {
+      filesById: new Map([invoice(), creditNote()].map((f) => [f.id, f])),
+      categoriesById: new Map(),
+      correctionByTransactionId: resolve([charge], [invoice(), creditNote()]),
+    });
+    expect(bookingSide(uvaTx)).toBe("purchase");
+    const vat = deriveTransactionVat(uvaTx);
+    expect(vat).toMatchObject({ kind: "groups", groups: [{ rate: 20, net: 195, vat: 39, gross: 234 }] });
+  });
+
+  it("settles whichever order the Files sit on the charge in", () => {
+    const reversed = tx("t-charge", "2025-08-04", -234, ["f-credit", "f-invoice"]);
+    expect(resolve([reversed], [invoice(), creditNote()]).get("t-charge")).toMatchObject({
+      status: "linked",
+      settlement: { correctionGross: 1170 },
+    });
+  });
+
+  it("keeps a credit note with no original linked as correction-unlinked", () => {
+    const alone = tx("t-charge", "2025-08-04", -234, ["f-invoice", "f-credit"]);
+    const report = uvaFor([alone], [invoice(), creditNote({ correctionLink: null })]);
+    expect(report.unresolved).toEqual([expect.objectContaining({ transactionId: "t-charge", reason: "correction-unlinked" })]);
+  });
+
+  it("keeps a credit note whose original is connected nowhere as correction-unlinked", () => {
+    const onlyCredit = tx("t-charge", "2025-08-04", -234, ["f-credit"]);
+    const files = [invoice({ transactionIds: [] }), creditNote()];
+    expect(resolve([onlyCredit], files).get("t-charge")).toMatchObject({
+      status: "unlinked",
+      reason: "original-unpaid",
+      originalFileId: "f-invoice",
+    });
+    expect(uvaFor([onlyCredit], files).unresolved).toEqual([
+      expect.objectContaining({ transactionId: "t-charge", reason: "correction-unlinked" }),
+    ]);
+  });
+
+  it("does not settle a charge whose amount is not the original's total less the correction", () => {
+    const wrong = tx("t-charge", "2025-08-04", -500, ["f-invoice", "f-credit"]);
+    expect(resolve([wrong], [invoice(), creditNote()]).get("t-charge")).toMatchObject({ status: "unlinked" });
+  });
+
+  it("leaves a refund line carrying both Files a refund when the original was paid elsewhere", () => {
+    const paid = tx("t-paid", "2025-07-01", -1404, ["f-invoice"]);
+    const refund = tx("t-refund", "2025-08-04", 1170, ["f-invoice", "f-credit"]);
+    const files = [invoice({ transactionIds: ["t-paid", "t-refund"] }), creditNote({ transactionIds: ["t-refund"] })];
+    const c = resolve([refund], files, [paid]).get("t-refund");
+    expect(c).toMatchObject({ status: "linked", original: { paidByTransactionIds: ["t-paid"] } });
+    expect(c).not.toHaveProperty("settlement");
+  });
+});
