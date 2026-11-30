@@ -59,6 +59,8 @@ import { useState } from "react";
 import { useMountOnceOpened } from "@/hooks/use-mount-once-opened";
 import { useCombinedMatches } from "@/hooks/use-combined-matches";
 import { orderPairEvidence, pairRoles } from "@/functions/src/matching/countedDocuments";
+import { getTransactionMatchSourceLabel } from "@/lib/matching/transaction-matcher";
+import type { TransactionMatchSource } from "@/types/file";
 
 // Consistent field row component (matches transaction-details.tsx)
 // Uses container queries to stack vertically when panel is narrow (<300px)
@@ -361,7 +363,9 @@ function FileRow({ file, transactionCurrency, transactionDate, onDisconnect, dis
 interface SuggestedFileRowProps {
   file: TaxFile;
   confidence: number;
-  matchSources: string[];
+  matchSources: TransactionMatchSource[];
+  /** The Platform of a Platform hit (#876). */
+  platform?: string;
   onConfirm: () => void;
   onDecline: () => void;
   /** Opens the connect overlay on this File (#555). */
@@ -374,6 +378,7 @@ function SuggestedFileRow({
   file,
   confidence,
   matchSources,
+  platform,
   onConfirm,
   onDecline,
   onPreview,
@@ -428,7 +433,7 @@ function SuggestedFileRow({
             {matchSources.length > 0 ? (
               <div className="space-y-0.5">
                 {matchSources.map((source, idx) => (
-                  <div key={idx}>{source}</div>
+                  <div key={idx}>{getTransactionMatchSourceLabel(source, platform)}</div>
                 ))}
               </div>
             ) : (
@@ -592,6 +597,7 @@ export function TransactionFilesSection({
           file,
           confidence: suggestion?.confidence || 0,
           matchSources: suggestion?.matchSources || [],
+          platform: suggestion?.platform,
         };
       })
       .sort((a, b) => b.confidence - a.confidence)
@@ -1135,12 +1141,13 @@ export function TransactionFilesSection({
               <span className="text-sm text-muted-foreground">Suggested files</span>
             </div>
             <div className="space-y-1">
-              {fileSuggestions.map(({ file, confidence, matchSources }) => (
+              {fileSuggestions.map(({ file, confidence, matchSources, platform }) => (
                 <SuggestedFileRow
                   key={file.id}
                   file={file}
                   confidence={confidence}
                   matchSources={matchSources}
+                  platform={platform}
                   onConfirm={() => handleConnectFile(file.id)}
                   onDecline={() => handleDismissSuggestion(file.id)}
                   onPreview={

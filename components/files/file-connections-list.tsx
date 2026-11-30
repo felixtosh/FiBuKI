@@ -77,7 +77,7 @@ function SuggestionRow({
   onDismiss,
   disabled,
 }: SuggestionRowProps) {
-  const { preview, confidence, matchSources } = suggestion;
+  const { preview, confidence, matchSources, platform } = suggestion;
   const txDate = toDateSafe(preview.date) || (preview.date as unknown as { seconds: number })?.seconds
     ? new Date((preview.date as unknown as { seconds: number }).seconds * 1000)
     : null;
@@ -104,7 +104,7 @@ function SuggestionRow({
               {matchSources.length > 0 ? (
                 <div className="space-y-0.5">
                   {matchSources.map((source, idx) => (
-                    <div key={idx}>{getTransactionMatchSourceLabel(source)}</div>
+                    <div key={idx}>{getTransactionMatchSourceLabel(source, platform)}</div>
                   ))}
                 </div>
               ) : (

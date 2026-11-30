@@ -19,7 +19,9 @@ export type TransactionMatchSource =
   /** Booked on the File's Debit Date or within its settlement lag (#136). */
   | "debit_date"
   /** Scored against the Transaction's Remainder, not its full amount (#239). */
-  | "amount_remainder";
+  | "amount_remainder"
+  /** The File was sold through the Platform that is the Transaction's payee (#876). */
+  | "platform";
 
 // === Score Breakdown ===
 
@@ -30,6 +32,8 @@ export interface ScoreBreakdown {
   iban: number;
   reference: number;
   hint: number;
+  /** The Platform of a Platform hit (#876): "Amazon". */
+  platform?: string;
 }
 
 // === Request Types ===
@@ -169,7 +173,7 @@ export function heldBackKey(reason: HeldBackReason): "heldBack.rejected" | "held
 /**
  * Get human-readable label for a match source
  */
-export function getMatchSourceLabel(source: TransactionMatchSource): string {
+export function getMatchSourceLabel(source: TransactionMatchSource, platform?: string): string {
   switch (source) {
     case "amount_exact":
       return "Exact Amount";
@@ -191,6 +195,9 @@ export function getMatchSourceLabel(source: TransactionMatchSource): string {
       return "Remainder";
     case "debit_date":
       return "Debit Date";
+    case "platform":
+      // #876: which Platform the File was sold through.
+      return platform ? `Platform: ${platform}` : "Platform";
     default:
       return source;
   }

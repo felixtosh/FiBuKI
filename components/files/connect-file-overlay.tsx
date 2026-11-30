@@ -2043,7 +2043,7 @@ export function ConnectFileOverlay({
                           labelBadge={match?.hidden ? t(heldBackKey(match.hidden)) : undefined}
                           matchSignals={
                             match?.matchSources.length
-                              ? match.matchSources.map((source) => getMatchSourceLabel(source))
+                              ? match.matchSources.map((source) => getMatchSourceLabel(source, match.breakdown?.platform))
                               : matchedFields.length
                               ? [t("files.matched", { fields: matchedFields.join(", ") })]
                               : undefined

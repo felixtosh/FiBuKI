@@ -32,6 +32,8 @@ export const GENERIC_BANKING_TERMS_EN = [
   "deposit", "withdrawal", "refund", "purchase", "transaction",
   "topup", "top-up", "top up", "payout", "cashback", "fee",
   "interest", "exchange",
+  // #876: what a Platform prints around a payee (`AMZN Mktp DE`, `UBR* PENDING.UBER.COM`).
+  "mktp", "pending",
 ];
 
 /** Both lists, longest term first so no term shadows a longer one mid-strip. */

@@ -33,6 +33,8 @@ import {
 } from "./debitDate";
 import type { TransactionType } from "../imports/transactionType";
 import { stripGenericBankingTerms } from "./genericBankingTerms";
+import { platformOfBankLine, platformsOfDocument } from "./platforms";
+import { learnedPlatformsOf } from "./learnedPlatforms";
 import { toDateSafe } from "../utils/toDateSafe";
 import { dayOf } from "../utils/storedDay";
 import { MATCH_WINDOW_DAYS, MATCH_WINDOW_MAX_INSTALMENT_DAYS } from "./matchWindow";
@@ -58,6 +60,15 @@ export const SCORING_CONFIG = {
    * text match >= 12 pushes it over 85).
    */
   HARD_FACTS_BONUS_CLOSE: 15,
+  /**
+   * A Platform hit (#876, ADR-0019): the File was sold or arranged through
+   * the Platform that is the Transaction's payee. A Partner-level Score, the
+   * smallest that lifts the cent-exact, within-3-days 77 over
+   * AUTO_MATCH_THRESHOLD. Counts only where no Partner Score applies, and
+   * never boosts the date as a Partner Score does: 38 (1% off) + 25 + 15 =
+   * 78, so only a cent-exact amount connects by itself.
+   */
+  PLATFORM_MATCH: 15,
   /**
    * Days after a Debit Date its collection may still be booked (#136). Inside
    * that lag a Debit Date hit counts as a same-day endpoint, and since #618 a
@@ -138,7 +149,13 @@ export type TransactionMatchSource =
    * said, so a 214,20 File on a 500,00 line reads as an exact hit against a
    * 214,20 Remainder rather than as a scorer bug.
    */
-  | "amount_remainder";
+  | "amount_remainder"
+  /**
+   * The File was sold or arranged through the Platform that is the
+   * Transaction's payee (#876): Amazon for a marketplace seller's receipt.
+   * The Platform's name is `breakdown.platform`.
+   */
+  | "platform";
 
 export interface ScoreBreakdown {
   amount: number;
@@ -189,6 +206,11 @@ export interface ScoreBreakdown {
    * "full" gives back the File's total, "partial" one of its line items.
    */
   refundOriginal?: "full" | "partial";
+  /**
+   * Present only when `partner` is a Platform hit (#876): the Platform's name,
+   * so the reasons read "Platform: Amazon".
+   */
+  platform?: string;
 }
 
 export interface TransactionPreview {
@@ -295,6 +317,12 @@ export interface FileMatchingData {
    * of them is judged as a further payment.
    */
   transactionIds?: string[];
+  /**
+   * The Platforms the File was sold or arranged through (#876), by id: the
+   * ones the document names (`platformsOfDocument`), and, set by the matcher,
+   * the ones its Partner learned from the User's connections (#880).
+   */
+  platforms?: string[];
 }
 
 /** One instalment a File prints, as the scorer reads it (#615). */
@@ -1251,6 +1279,8 @@ export function toFileMatchingData(data: FirebaseFirestore.DocumentData): FileMa
     documentType: data.documentType,
     // #615: what the File prints it is paid in.
     extractedInstalments: instalmentsOf(data.extractedInstalments),
+    // #876: the Platforms the document names.
+    platforms: platformsOfDocument(data),
   };
 }
 
@@ -1368,11 +1398,14 @@ export interface PartnerScoringContext {
   aliases: string[];
   effectiveCycles: ResolvedEffectiveCycle[];
   weights?: ScoringOptions["weights"];
+  /** The Platforms the Partner learned from the User's connections (#880), by id. */
+  platforms?: string[];
 }
 
 export const NO_PARTNER_SCORING_CONTEXT: PartnerScoringContext = {
   aliases: [],
   effectiveCycles: [],
+  platforms: [],
 };
 
 /**
@@ -1402,6 +1435,12 @@ export async function loadPartnerScoringContext(
       aliases: await derivePartnerAliases(db, partnerData),
       effectiveCycles: partnerData.billingCycle?.effective ?? [],
       weights: deriveScoringWeights(partnerData),
+      // #880: the Platforms the User paid this Partner through. A failed
+      // read loses only these, never the aliases, bands and weights above.
+      platforms: await learnedPlatformsOf(db, userId, partnerId).catch((error) => {
+        console.warn(`[Scoring] Failed to read learned Platforms of ${partnerId}:`, error);
+        return [] as string[];
+      }),
     };
   } catch (error) {
     console.warn(`[Scoring] Failed to fetch partner ${partnerId}:`, error);
@@ -1579,6 +1618,20 @@ export function scoreTransaction(
     }
   }
 
+  // 3c. Platform (#876, ADR-0019): the File's Platform is the Transaction's
+  // payee. It stands in for the Partner Score a payee name that can never
+  // match the seller would have earned, so it counts only where none applies,
+  // and after 3b: it never boosts the date.
+  let platformName: string | null = null;
+  if (partnerScore === 0 && fileData.platforms && fileData.platforms.length > 0) {
+    const payee = platformOfBankLine(txData);
+    if (payee && fileData.platforms.includes(payee.id)) {
+      platformName = payee.name;
+      matchSources.push("platform");
+    }
+  }
+  const platformScore = platformName ? SCORING_CONFIG.PLATFORM_MATCH : 0;
+
   // 4. IBAN scoring (0-10)
   if (fileData.extractedIban && txData.partnerIban) {
     const fileIban = normalizeIban(fileData.extractedIban);
@@ -1631,6 +1684,9 @@ export function scoreTransaction(
     weightedAmount +
     weightedDate +
     weightedPartner +
+    // Unweighted: a seller's learned Partner weight says how its own name
+    // fared on bank lines, which is no measure of its Platform.
+    platformScore +
     ibanScore +
     referenceScore +
     hintScore +
@@ -1680,11 +1736,12 @@ export function scoreTransaction(
     breakdown: {
       amount: amountScore,
       date: dateScore,
-      partner: partnerScore,
+      partner: partnerScore + platformScore,
       iban: ibanScore,
       reference: referenceScore,
       hint: hintScore,
       hardFacts: hardFactsScore,
+      ...(platformName ? { platform: platformName } : {}),
       // Conditional, not `undefined`: this breakdown is written to Firestore.
       ...(filePayment != null && againstRemainder
         ? { scoredAgainstRemainder: coverage.remainder }

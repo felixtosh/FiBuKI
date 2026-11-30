@@ -34,6 +34,7 @@ function getSourceIcon(source: TransactionMatchSource) {
     case "date_close":
       return Calendar;
     case "partner":
+    case "platform":
       return Building2;
     case "iban":
       return CreditCard;
@@ -59,7 +60,7 @@ function SuggestionRow({
   disabled,
   exitState,
 }: SuggestionRowProps) {
-  const { preview, confidence, matchSources } = suggestion;
+  const { preview, confidence, matchSources, platform } = suggestion;
 
   return (
     <div
@@ -89,7 +90,7 @@ function SuggestionRow({
               {matchSources.length > 0 ? (
                 <div className="space-y-0.5">
                   {matchSources.map((source, idx) => (
-                    <div key={idx}>{getTransactionMatchSourceLabel(source)}</div>
+                    <div key={idx}>{getTransactionMatchSourceLabel(source, platform)}</div>
                   ))}
                 </div>
               ) : (
