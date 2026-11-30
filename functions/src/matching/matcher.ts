@@ -61,6 +61,7 @@ import {
   MATCH_WINDOW_MAX_ANCHOR_DAYS,
 } from "./matchWindow";
 import { matchesTransactionSearch } from "./transactionSearch";
+import { isOtherSide } from "./refundOriginal";
 import {
   SCORING_CONFIG,
   buildScoringOptions,
@@ -757,7 +758,9 @@ async function windowMatches(
       const inFileWindow = pool.filter((doc) => inWindow(file.data, windows, doc.id, doc.data() ?? {}, ctx));
       const candidates = inFileWindow.filter(
         (doc) =>
-          !excluded.has(doc.id) && hiddenReasonOf(file.id, file.data, doc.id, doc.data() ?? {}) === null
+          !excluded.has(doc.id) &&
+          hiddenReasonOf(file.id, file.data, doc.id, doc.data() ?? {}) === null &&
+          !isOtherSide(file.data, doc.data()?.amount)
       );
       const connectedFiles = withoutFile(connected, file.id);
       const documentedAmounts = documentedAmountsOf(connectedFiles);
@@ -911,7 +914,11 @@ export async function filesForTransaction(
       .filter((f, i) => {
         const hidden = hiddenReasonOf(f.id, f.data, transactionId, txData);
         if (hidden === "rejected") rejectedFileIds.push(f.id);
-        return hidden === null && inWindow(f.data, windows[i], transactionId, txData, ctx);
+        return (
+          hidden === null &&
+          !isOtherSide(f.data, txData.amount) &&
+          inWindow(f.data, windows[i], transactionId, txData, ctx)
+        );
       })
       .map((f) => ({ ...f, hidden: null }));
   }
@@ -985,6 +992,7 @@ export async function pairsAmong(
         const txData = doc.data() ?? {};
         return (
           hiddenReasonOf(file.id, file.data, doc.id, txData) === null &&
+          !isOtherSide(file.data, txData.amount) &&
           inWindow(file.data, windows.get(file)!, doc.id, txData, ctx)
         );
       });
