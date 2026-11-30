@@ -174,6 +174,8 @@ function RemainderLine({ transactionAmount, transactionCurrency, transactionDate
       fileId: file.id,
       currency: file.extractedCurrency ?? null,
       receiptOfFileId: file.receiptLink?.fileId ?? null,
+      // A credit note beside its invoice was settled with it (#895).
+      correctsFileId: file.correctionLink?.fileId ?? null,
     };
     if (payment == null || file.extractedCurrency === transactionCurrency) {
       return { payment, extractionPending, ...pair };

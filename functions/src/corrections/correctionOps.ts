@@ -21,7 +21,7 @@ import { HttpsError } from "../utils/createCallable";
 import { toDateSafe } from "../utils/toDateSafe";
 import { classifyCorrectionDocument } from "./classifyCorrectionDocument";
 import { matchCorrectionLink, type LinkMatchCandidate } from "./linkMatcher";
-import type { CorrectionLinkSetBy } from "./resolveCorrections";
+import { settlementOf, type CorrectionFileRecord, type CorrectionLinkSetBy } from "./resolveCorrections";
 import { activityEntry, logActivity } from "../utils/activity";
 
 type Db = FirebaseFirestore.Firestore;
@@ -387,9 +387,7 @@ async function correctionViewOfFile(db: Db, userId: string, fileId: string): Pro
         fileName: o.data.fileName ?? null,
         invoiceNumber: o.data.extractedInvoiceNumber ?? null,
         amount: o.data.extractedAmount ?? null,
-        paidBy: (await ownTransactions(db, userId, o.data.transactionIds ?? [])).filter(
-          (t) => !file.data.transactionIds?.includes(t.id)
-        ),
+        paidBy: await paidByOf(db, userId, o, file),
       };
     }
   }
@@ -503,6 +501,44 @@ async function readOwnedOrNull(
   } catch {
     return null;
   }
+}
+
+/**
+ * The Transactions that paid an original: the ones it sits on, less the
+ * refunds this correction sits on too. A line the original and its
+ * corrections were settled on together (#895) is one that paid it, read by
+ * the same rule the UVA reads it with.
+ */
+async function paidByOf(
+  db: Db,
+  userId: string,
+  original: { id: string; data: Data },
+  correction: { id: string; data: Data }
+): Promise<CorrectionTransactionRef[]> {
+  const refs = await ownTransactions(db, userId, original.data.transactionIds ?? []);
+  const out: CorrectionTransactionRef[] = [];
+  for (const t of refs) {
+    if (!correction.data.transactionIds?.includes(t.id)) {
+      out.push(t);
+      continue;
+    }
+    const line = await readOwnedOrNull(db, "transactions", userId, t.id);
+    if (!line) continue;
+    const filesOnLine: CorrectionFileRecord[] = [];
+    for (const id of (line.data.fileIds ?? []) as string[]) {
+      const f = await readOwnedOrNull(db, "files", userId, id);
+      if (f) filesOnLine.push({ ...(f.data as CorrectionFileRecord), id: f.id });
+    }
+    const others = refs.filter((r) => r.id !== t.id).map((r) => r.amount);
+    const settled = settlementOf(
+      { amount: line.data.amount ?? 0, fileIds: line.data.fileIds ?? [] },
+      { ...(original.data as CorrectionFileRecord), id: original.id },
+      filesOnLine,
+      others
+    );
+    if (settled) out.push(t);
+  }
+  return out;
 }
 
 async function ownTransactions(db: Db, userId: string, ids: string[]): Promise<CorrectionTransactionRef[]> {

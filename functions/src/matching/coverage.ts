@@ -158,6 +158,13 @@ export interface ConnectedFileAmount {
   fileId?: string;
   currency?: string | null;
   receiptOfFileId?: string | null;
+  /**
+   * The File this one is an Invoice Correction of (its correction link,
+   * #564). When that original sits on the same Transaction, the two were
+   * settled in one payment (#895) and the correction takes its amount off
+   * the original's instead of adding to it.
+   */
+  correctsFileId?: string | null;
 }
 
 /**
@@ -197,14 +204,20 @@ export function summarizeConnectedFiles(files: ConnectedFileAmount[]): {
 } {
   let pendingCount = 0;
   const finished: Array<number | null | undefined> = [];
+  let settled = 0;
+  const onLine = new Set(files.map((f) => f.fileId).filter((id): id is string => !!id));
   for (const file of countConnectedFiles(files)) {
     // Only a File with nothing to count yet is pending. One that already
     // carries an amount counts as it always has, so the scorers' sums are
     // unchanged by this split.
     if (file.extractionPending && file.payment == null) pendingCount += 1;
-    else finished.push(file.payment);
+    // A correction beside its original was settled with it (#895): the
+    // line pays the original less the correction.
+    else if (file.correctsFileId && onLine.has(file.correctsFileId) && file.payment != null) {
+      settled += Math.abs(file.payment);
+    } else finished.push(file.payment);
   }
-  return { documentedAmount: documentedAmountOf(finished), pendingCount };
+  return { documentedAmount: Math.max(0, documentedAmountOf(finished) - settled), pendingCount };
 }
 
 // ============================================================================

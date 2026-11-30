@@ -17,6 +17,7 @@ import {
   documentedAmountOf,
   filePaymentTotal,
   isRemainderClosed,
+  summarizeConnectedFiles,
 } from "../coverage";
 import {
   SCORING_CONFIG,
@@ -425,5 +426,28 @@ describe("deriveOutstanding", () => {
 
   it("reads magnitudes, so a credit note and its refund agree", () => {
     expect(deriveOutstanding({ ...F, payment: -120000 }, [paying(40000, [on("f", -120000)])])?.outstanding).toBe(80000);
+  });
+});
+
+describe("an invoice and its correction settled on one line (#895)", () => {
+  const invoice = { fileId: "f-invoice", payment: 1404, extractionPending: false };
+  const credit = { fileId: "f-credit", payment: -1170, extractionPending: false, correctsFileId: "f-invoice" };
+
+  it("nets the correction off its original, so the line is documented to the cent", () => {
+    const { documentedAmount } = summarizeConnectedFiles([invoice, credit]);
+    expect(documentedAmount).toBe(234);
+    expect(deriveCoverage(-234, documentedAmount).remainder).toBe(0);
+  });
+
+  it("adds a correction whose original is not on the line, as before", () => {
+    expect(summarizeConnectedFiles([credit]).documentedAmount).toBe(1170);
+    expect(summarizeConnectedFiles([{ ...invoice, fileId: "f-other" }, credit]).documentedAmount).toBe(2574);
+  });
+
+  it("counts the original paid in full by the settled line", () => {
+    const outstanding = deriveOutstanding({ fileId: "f-invoice", payment: 1404 }, [
+      { transactionAmount: -234, files: [invoice, credit] },
+    ]);
+    expect(outstanding).toMatchObject({ paid: 1404, outstanding: 0 });
   });
 });

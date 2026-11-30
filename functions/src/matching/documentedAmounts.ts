@@ -52,6 +52,8 @@ export interface ConnectedFile {
   /** Its currency and Receipt Link (#571), so a pair on the Transaction counts once. */
   currency?: string | null;
   receiptOfFileId?: string | null;
+  /** Its correction link's original (#564), so a correction settled beside it nets off (#895). */
+  correctsFileId?: string | null;
   /** Its document type, from which the Transaction's Documentation State without the scored File is derived (#644). */
   documentType?: DocumentType | null;
   /** The Files it declined a Receipt Link with (#571): a declined pair counts as unlinked (#713). */
@@ -126,6 +128,7 @@ export async function loadConnectedFiles(
         extractionPending: isExtractionPending(fileData),
         currency: fileData.extractedCurrency ?? null,
         receiptOfFileId: fileData.receiptLink?.fileId ?? null,
+        correctsFileId: fileData.correctionLink?.fileId ?? null,
         documentType: asDocumentType(fileData.documentType),
         declinedPairFileIds: Array.isArray(fileData.receiptPairDeclinedFileIds)
           ? fileData.receiptPairDeclinedFileIds
@@ -164,6 +167,7 @@ export function documentedAmountsOf(
         fileId: f.fileId,
         currency: f.currency,
         receiptOfFileId: f.receiptOfFileId,
+        correctsFileId: f.correctsFileId,
       }))
     ).documentedAmount;
     if (total > 0) documented.set(transactionId, total);
