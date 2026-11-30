@@ -55,7 +55,7 @@ export const PLATFORMS: readonly Platform[] = [
   {
     id: "uber",
     name: "Uber",
-    bankLine: [/^ubr\s*\*/i, /\buber\s*\*\s*(trip|eats)\b/i, /\buber\.com\b/i],
+    bankLine: [/^ubr\s*\*/i, /\buber\s*\*\s*(trip|eats)\b/i, /\buber\.(com)\b/i],
     documentTerms: ["uber.com"],
     agentNames: ["uber"],
   },
