@@ -28,6 +28,7 @@ import {
   whenCategoryTeachingSettles,
 } from "../noReceiptCategories/categories";
 import { NO_RECEIPT_CATEGORY_TEMPLATES } from "../noReceiptCategories/templates";
+import { seedNoReceiptCategoriesCallable } from "../noReceiptCategories/callables";
 import { runUvaForPeriod } from "../reports/uvaPeriodRun";
 import { matchCategoriesForUser } from "../matching/matchCategories";
 import { handleTool } from "../tools/handlers";
@@ -267,5 +268,46 @@ describe("Compensation & Grants (no VAT) reaches existing Users (#883)", () => {
     await matchCategoriesForUser(USER, undefined, false);
     await matchCategoriesForUser(USER, undefined, false);
     expect(await templatesOf()).toEqual(NO_RECEIPT_CATEGORY_TEMPLATES.map((t) => t.id).sort());
+  });
+
+  it("the seed the app calls gives a User who lacks it the new category, and keeps what they have", async () => {
+    await existingUser();
+
+    const result = (await seedNoReceiptCategoriesCallable.run({ data: {}, auth: { uid: USER, token: {} } } as never)) as {
+      created: number;
+    };
+
+    expect(result.created).toBe(1);
+    expect(await templatesOf()).toEqual(NO_RECEIPT_CATEGORY_TEMPLATES.map((t) => t.id).sort());
+    expect((await db.collection("noReceiptCategories").doc("old-bank-fees").get()).data()).toMatchObject({
+      name: "Spesen",
+      transactionCount: 4,
+    });
+  });
+
+  it("a User's own category from the template, renamed and in use, is neither overwritten nor doubled", async () => {
+    await existingUser();
+    await db.collection("noReceiptCategories").doc("own-compensation").set({
+      userId: USER,
+      templateId: TEMPLATE,
+      name: "Entschädigungen",
+      description: "meine",
+      helperText: "meine",
+      matchedPartnerIds: ["p-insurer"],
+      learnedPatterns: [],
+      transactionCount: 3,
+      isActive: true,
+    });
+
+    await seedNoReceiptCategoriesCallable.run({ data: {}, auth: { uid: USER, token: {} } } as never);
+    await matchCategoriesForUser(USER, undefined, false);
+
+    expect(await templatesOf()).toEqual(NO_RECEIPT_CATEGORY_TEMPLATES.map((t) => t.id).sort());
+    expect((await db.collection("noReceiptCategories").doc("own-compensation").get()).data()).toMatchObject({
+      name: "Entschädigungen",
+      description: "meine",
+      matchedPartnerIds: ["p-insurer"],
+      transactionCount: 3,
+    });
   });
 });
