@@ -154,7 +154,9 @@ export function useNoReceiptCategories() {
         seedFailed(state);
       } finally {
         state.inFlight = null;
-        if (!cancelled) setInitializing(false);
+        // Always: a re-run of this effect (the new categories arriving before
+        // the answer) cancels the recheck, not the end of the loading state.
+        setInitializing(false);
       }
     };
     state.inFlight = seed();

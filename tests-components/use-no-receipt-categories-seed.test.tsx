@@ -23,19 +23,25 @@ let userId = "seed-user-1";
 vi.mock("@/components/auth", () => ({ useAuth: () => ({ userId }) }));
 vi.mock("@/lib/firebase/config", () => ({ db: {} }));
 
-// The User's categories as the listener reports them: none, so every template is missing.
+// The User's categories as the listener reports them: none at first, so every
+// template is missing; `emit` reports a later change.
+type Snapshot = { docs: Array<{ id: string; data: () => Record<string, unknown> }> };
+const listeners = new Set<(s: Snapshot) => void>();
+const emit = (s: Snapshot) => listeners.forEach((next) => next(s));
 vi.mock("firebase/firestore", () => ({
   collection: () => ({}),
   query: () => ({}),
   where: () => ({}),
   orderBy: () => ({}),
-  onSnapshot: (_q: unknown, next: (s: { docs: unknown[] }) => void) => {
+  onSnapshot: (_q: unknown, next: (s: Snapshot) => void) => {
+    listeners.add(next);
     next({ docs: [] });
-    return () => undefined;
+    return () => listeners.delete(next);
   },
 }));
 
 import { useNoReceiptCategories } from "@/hooks/use-no-receipt-categories";
+import { NO_RECEIPT_CATEGORY_TEMPLATES } from "@/lib/data/no-receipt-category-templates";
 
 let n = 0;
 beforeEach(() => {
@@ -56,6 +62,28 @@ describe("seeding the missing No-document Categories", () => {
     initializeUserCategories.mockResolvedValue({ created: 1, skipped: 10, importing: false });
     renderHook(() => useNoReceiptCategories());
     await settle(10 * 60_000);
+    expect(initializeUserCategories).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops loading when the new categories arrive before the seed call answers", async () => {
+    let answer: (v: unknown) => void = () => undefined;
+    initializeUserCategories.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { result } = renderHook(() => useNoReceiptCategories());
+    await settle();
+    expect(result.current.loading).toBe(true);
+
+    // The change stream delivers every category first, then the call returns.
+    await act(async () => {
+      emit({
+        docs: NO_RECEIPT_CATEGORY_TEMPLATES.map((t) => ({ id: t.id, data: () => ({ templateId: t.id, name: t.name }) })),
+      });
+    });
+    await act(async () => {
+      answer({ created: 1, skipped: 10, importing: false });
+    });
+    await settle();
+
+    expect(result.current.loading).toBe(false);
     expect(initializeUserCategories).toHaveBeenCalledTimes(1);
   });
 
