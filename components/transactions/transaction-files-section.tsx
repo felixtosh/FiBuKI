@@ -57,6 +57,7 @@ import { fileDisplayName } from "@/lib/files/file-display-name";
 import Link from "next/link";
 import { useState } from "react";
 import { useMountOnceOpened } from "@/hooks/use-mount-once-opened";
+import { useCombinedMatches } from "@/hooks/use-combined-matches";
 import { orderPairEvidence, pairRoles } from "@/functions/src/matching/countedDocuments";
 
 // Consistent field row component (matches transaction-details.tsx)
@@ -475,6 +476,7 @@ export function TransactionFilesSection({
 }: TransactionFilesSectionProps) {
   const confirmations = useConnectionConfirmations("transactionId", transaction.id);
   const tConfirm = useTranslations("common.confirmMatch");
+  const tCombined = useTranslations("files.combinedMatch");
   const { confirm, pendingPair } = useConfirmConnection();
   const [isReceiptLostDialogOpen, setIsReceiptLostDialogOpen] = useState(false);
   const receiptLostMounted = useMountOnceOpened(isReceiptLostDialogOpen);
@@ -595,6 +597,14 @@ export function TransactionFilesSection({
       .sort((a, b) => b.confidence - a.confidence)
       .slice(0, 3);
   }, [allFiles, allFilesLoading, files, hasFiles, hasCategory, transaction.id]);
+
+  // Sets of Files that add up to this Transaction (#875): the matcher's
+  // answer, asked again whenever a File is added or changes.
+  const combined = useCombinedMatches(
+    transaction.id,
+    !hasFiles && !hasCategory,
+    `${transaction.fileIds?.length ?? 0}|${allFiles.length}|${transaction.rejectedFileIds?.length ?? 0}`
+  );
 
   // Get rejected files info
   const rejectedFiles = useMemo(() => {
@@ -1140,6 +1150,74 @@ export function TransactionFilesSection({
                 />
               ))}
             </div>
+          </div>
+        )}
+
+        {/* Combined Matches (#875): several Files that add up to this Transaction */}
+        {!hasFiles && !hasCategory && combined.matches.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+              <span className="text-sm text-muted-foreground">{tCombined("title")}</span>
+            </div>
+            {combined.matches.map((match) => (
+              <div
+                key={match.id}
+                className="p-2 -mx-2 rounded bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/50 dark:border-amber-800/30 space-y-1"
+              >
+                {match.files.map(({ fileId, amount }) => {
+                  const file = getFileById(fileId);
+                  return (
+                    <div key={fileId} className="flex items-center justify-between gap-2 text-sm">
+                      {onPreviewSuggestedFile ? (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewSuggestedFile(fileId)}
+                          className="min-w-0 truncate text-left hover:underline"
+                        >
+                          {file ? fileDisplayName(file) : fileId}
+                        </button>
+                      ) : (
+                        <span className="min-w-0 truncate">{file ? fileDisplayName(file) : fileId}</span>
+                      )}
+                      <span className="tabular-nums shrink-0">{formatAmount(amount, match.currency)}</span>
+                    </div>
+                  );
+                })}
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-amber-200/50 dark:border-amber-800/30">
+                  <span className="text-xs text-muted-foreground">
+                    {tCombined("count", { count: match.fileIds.length })} ·{" "}
+                    {tCombined("sum", { sum: formatAmount(match.sum, match.currency) ?? "" })}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Badge variant="outline" className="text-xs px-1.5 py-0">
+                      {Math.round(match.confidence)}%
+                    </Badge>
+                    <button
+                      type="button"
+                      onClick={() => combined.reject(match)}
+                      disabled={combined.busyId === match.id}
+                      className="p-1 rounded hover:bg-destructive/10 transition-colors disabled:opacity-50"
+                      title={tCombined("reject")}
+                    >
+                      <X className="h-4 w-4 text-muted-foreground hover:text-destructive" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => combined.accept(match)}
+                      disabled={combined.busyId === match.id}
+                      className="p-1 rounded hover:bg-green-100 dark:hover:bg-green-900/30 transition-colors disabled:opacity-50"
+                      title={tCombined("accept")}
+                    >
+                      <Check className="h-4 w-4 text-muted-foreground hover:text-green-600" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+            {combined.error ? (
+              <p className="text-xs text-destructive">{tCombined("failed", { message: combined.error })}</p>
+            ) : null}
           </div>
         )}
 

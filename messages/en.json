@@ -628,6 +628,14 @@
       "transactionCorrectedBy": "Corrected by",
       "failed": "That did not work: {message}"
     },
+    "combinedMatch": {
+      "title": "Files that add up",
+      "count": "{count} files",
+      "sum": "Together {sum}",
+      "accept": "Connect all",
+      "reject": "Not these files",
+      "failed": "That did not work: {message}"
+    },
     "receiptLink": {
       "label": "Receipt",
       "receiptFor": "Receipt for",

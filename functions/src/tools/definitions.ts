@@ -1089,6 +1089,62 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       required: ["fileId", "transactionId"],
     },
   },
+  {
+    name: "list_combined_matches",
+    annotation: "read-only",
+    description:
+      "Combined Matches for one transaction: sets of 2 to 4 unconnected files whose amounts add up to the " +
+      "transaction's amount to the cent, best first, each with its files, their amounts in cents, the sum and " +
+      "FiBuKI's confidence. Only for a transaction that holds no file yet and that no single file matches exactly. " +
+      "Accept one with accept_combined_match, refuse one with reject_combined_match. Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        transactionId: { type: "string", description: "The transaction ID" },
+      },
+      required: ["transactionId"],
+    },
+  },
+  {
+    name: "accept_combined_match",
+    annotation: "write",
+    description:
+      "Accept a Combined Match from list_combined_matches: connects every one of its files to the transaction " +
+      "in one action. Refused when the set is not a current Combined Match for that transaction. " +
+      "Undo per file with disconnect_file_from_transaction.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        transactionId: { type: "string", description: "The transaction ID" },
+        fileIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Every file ID of the Combined Match, as list_combined_matches returned them",
+        },
+      },
+      required: ["transactionId", "fileIds"],
+    },
+  },
+  {
+    name: "reject_combined_match",
+    annotation: "write",
+    description:
+      "Reject a Combined Match: this set of files does not belong to this transaction. Only this exact set is " +
+      "never proposed again; each file can still match the transaction alone or in another set.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        transactionId: { type: "string", description: "The transaction ID" },
+        fileIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Every file ID of the rejected set",
+        },
+        reason: { type: "string", description: "Why the set is wrong, max 500 characters" },
+      },
+      required: ["transactionId", "fileIds"],
+    },
+  },
 
   // =========================================================================
   // Identity (the user's own entities — used as `issuer` on invoices)

@@ -59,7 +59,16 @@ import {
   type ConnectedFile,
 } from "./documentedAmounts";
 import { fileSearchMatches } from "./fileSearch";
-import { isFileRejected } from "./rejectedFiles";
+import { isCombinedMatchRejected, isFileRejected } from "./rejectedFiles";
+import { readBankOriginalAmount } from "../fx/bankOriginalAmount";
+import {
+  COMBINED_DAYS_AFTER,
+  COMBINED_DAYS_BEFORE,
+  COMBINED_POOL_CAP,
+  combinedMatchIdOf,
+  exactSets,
+  type CombinedUnit,
+} from "./combinedMatch";
 import { hasUndocumentedRival, isSameDayEvidence } from "./remainderAutoConnect";
 import { loadScoringEcbRates } from "./scoringEcbRates";
 import {
@@ -1665,6 +1674,248 @@ export async function autoConnect(
       return o.status === "refused" && o.message === FILE_ALREADY_CONNECTED_MESSAGE;
     }),
   };
+}
+
+// ============================================================================
+// Combined Match: several Files that add up to one Transaction (#872)
+// ============================================================================
+
+/** One File of a Combined Match, with what it pays in cents. */
+export interface CombinedMatchFile {
+  fileId: string;
+  amount: number;
+}
+
+/**
+ * A Match between a set of two or more Files and one Transaction (#875). A
+ * proposal like a Match: accepting it creates one File Connection per File.
+ */
+export interface CombinedMatch {
+  /** The Transaction and the sorted File ids: what a Rejection of it names. */
+  id: string;
+  transactionId: string;
+  /** Sorted. A Receipt and the invoice it pays are both listed, counted once. */
+  fileIds: string[];
+  /** One entry per counted document (a Receipt Link pair is one entry, its invoice's id). */
+  files: CombinedMatchFile[];
+  /** What the documents add up to, in cents, in `currency`: the Transaction's amount. */
+  sum: number;
+  currency: string;
+  confidence: number;
+  matchSources: TransactionMatchSource[];
+  breakdown: TransactionMatchScore["breakdown"];
+  preview: TransactionMatchScore["preview"];
+}
+
+/** The direction of money a File is paid in: an incoming invoice by money out, an outgoing one by money in. */
+function combinedSideOf(fileData: Data): "out" | "in" | null {
+  const side = paymentSideOf(fileData);
+  if (side) return side;
+  if (fileData.invoiceDirection === "outgoing") return "in";
+  return null;
+}
+
+/** Whether a stored suggestion is an exact single-File Match at the suggestion threshold. */
+function isExactSuggestion(s: unknown): boolean {
+  const suggestion = s as { confidence?: unknown; matchSources?: unknown } | null;
+  if (typeof suggestion?.confidence !== "number" || suggestion.confidence < SCORING_CONFIG.SUGGESTION_THRESHOLD) {
+    return false;
+  }
+  const sources = Array.isArray(suggestion.matchSources) ? suggestion.matchSources : [];
+  return sources.some((m) => m === "amount_exact" || (m as { type?: unknown } | null)?.type === "amount_exact");
+}
+
+/** The Transactions a File's stored suggestions match exactly, at the suggestion threshold. */
+function exactlySuggestedTransactionIds(fileData: Data): string[] {
+  const stored = Array.isArray(fileData.transactionSuggestions) ? fileData.transactionSuggestions : [];
+  return stored
+    .filter(isExactSuggestion)
+    .map((s: { transactionId?: unknown }) => s.transactionId)
+    .filter((id: unknown): id is string => typeof id === "string");
+}
+
+/**
+ * The File a set is scored as (#872): what the set adds up to, dated by its
+ * latest File. A Partner counts only when every File has the same one; the
+ * evidence only one File carries (its IBAN, its text, its invoice number) is
+ * left out, so one File cannot vouch for the others.
+ */
+function combinedFileData(files: Array<{ data: Data }>, sum: number, currency: string): Data {
+  const latest = files.reduce((a, b) =>
+    (toDateSafe(b.data.extractedDate)?.getTime() ?? 0) > (toDateSafe(a.data.extractedDate)?.getTime() ?? 0) ? b : a
+  );
+  const partnerIds = new Set(files.map((f) => f.data.partnerId ?? null));
+  const partnerId = partnerIds.size === 1 ? [...partnerIds][0] : null;
+  return {
+    extractedAmount: sum,
+    extractedTipAmount: null,
+    extractedCurrency: currency,
+    extractedDate: latest.data.extractedDate,
+    extractedDueDate: null,
+    extractedDebitDate: null,
+    extractedPartner: partnerId ? latest.data.extractedPartner ?? null : null,
+    extractedIban: null,
+    extractedText: null,
+    extractedInvoiceNumber: null,
+    partnerId,
+    documentType: "invoice",
+    invoiceDirection: latest.data.invoiceDirection ?? null,
+  };
+}
+
+/**
+ * The Combined Matches for one Transaction (#875): sets of 2 to 4 Files whose
+ * payment totals add up to its amount to the cent, best first, at or above
+ * the suggestion threshold. None when the Transaction already holds a File
+ * (the Remainder path, ADR-0008, is unchanged), is over quota or outside the
+ * open stretch (ADR-0018), or when one File alone matches it exactly.
+ *
+ * A candidate File is unconnected, matchable (never a Copy or a deleted
+ * File), on the Transaction's side, in its currency, dated from 30 days
+ * before to 7 days after it, not rejected for it, and not an exact
+ * single-File Match of another Transaction. A Receipt and the invoice it pays
+ * count once (ADR-0012). A set in a foreign currency is judged against the
+ * bank-stated original amount, and is not formed without one. A rejected set
+ * (#879) is never proposed again; its Files still are, alone or in another set.
+ * The caller has checked that `txDoc` is the User's.
+ */
+export async function combinedMatchesForTransaction(
+  db: Db,
+  userId: string,
+  txDoc: TxDoc
+): Promise<CombinedMatch[]> {
+  const transactionId = txDoc.id;
+  const txData = txDoc.data() ?? {};
+  const amount = txData.amount;
+  const txDate = toDateSafe(txData.date);
+  if (typeof amount !== "number" || amount === 0 || !txDate) return [];
+  if (Array.isArray(txData.fileIds) && txData.fileIds.length > 0) return [];
+  if (txData.quotaExceeded) return [];
+  if (!(await automationScope(db, userId).acts(txData.date))) return [];
+
+  const txCurrency = String(txData.currency || "EUR").toUpperCase();
+  const bankOriginal = readBankOriginalAmount(txData._original?.rawRow);
+  const targetIn = (currency: string): number | null => {
+    if (isSameCurrency(currency, txCurrency)) return Math.abs(amount);
+    if (bankOriginal && isSameCurrency(bankOriginal.currency, currency)) return bankOriginal.amount;
+    return null;
+  };
+
+  const txDay = dayNumber(txDate);
+  const snapshot = await db.collection("files").where("userId", "==", userId).get();
+  const all = await matchableFiles(
+    db,
+    snapshot.docs.map((doc) => ({ id: doc.id as string, data: doc.data() }))
+  );
+  const files = all.filter((f) => {
+    if (Array.isArray(f.data.transactionIds) && f.data.transactionIds.length > 0) return false;
+    if (hiddenReasonOf(f.id, f.data, transactionId, txData) !== null) return false;
+    const side = combinedSideOf(f.data);
+    if ((side === "out" && amount > 0) || (side === "in" && amount < 0)) return false;
+    const date = fileDateOf(f.data);
+    if (!date) return false;
+    const offset = dayNumber(date) - txDay;
+    if (offset < -COMBINED_DAYS_BEFORE || offset > COMBINED_DAYS_AFTER) return false;
+    const payment = filePaymentTotal(f.data.extractedAmount, f.data.extractedTipAmount);
+    return payment != null && payment !== 0;
+  });
+  if (files.length < 2) return [];
+
+  // One currency per set: the Files are grouped by theirs, each group against
+  // the figure the bank states in it.
+  const byCurrency = new Map<string, typeof files>();
+  for (const f of files) {
+    const currency = String(f.data.extractedCurrency || "EUR").toUpperCase();
+    byCurrency.set(currency, [...(byCurrency.get(currency) ?? []), f]);
+  }
+
+  // A Transaction one File already matches exactly keeps that Match.
+  const exactAlone = (target: number, group: typeof files) =>
+    group.some((f) => Math.abs(filePaymentTotal(f.data.extractedAmount, f.data.extractedTipAmount)!) === target);
+  const storedExact = all.some(
+    (f) =>
+      !(Array.isArray(f.data.transactionIds) && f.data.transactionIds.length > 0) &&
+      exactlySuggestedTransactionIds(f.data).includes(transactionId)
+  );
+  if (storedExact) return [];
+
+  const filesById = new Map(files.map((f) => [f.id, f]));
+  const sets: Array<{ fileIds: string[]; units: CombinedUnit[]; currency: string; target: number }> = [];
+  for (const [currency, group] of byCurrency) {
+    const target = targetIn(currency);
+    if (target == null) continue;
+    if (exactAlone(target, group)) return [];
+    // A File an exact single-File Match wants elsewhere is not one of a set.
+    const pool = group.filter((f) => !exactlySuggestedTransactionIds(f.data).some((id) => id !== transactionId));
+    const units = combinedUnitsOf(pool);
+    if (units.some((u) => u.amount === target)) return [];
+    const nearest = units
+      .map((u) => ({ u, distance: Math.abs(dayNumber(fileDateOf(filesById.get(u.fileIds[0])!.data)!) - txDay) }))
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, COMBINED_POOL_CAP)
+      .map(({ u }) => u);
+    for (const set of exactSets(nearest, target)) {
+      sets.push({ fileIds: set.flatMap((u) => u.fileIds).sort(), units: set, currency, target });
+    }
+  }
+  const open = sets.filter((s) => !isCombinedMatchRejected(txData, s.fileIds));
+  if (open.length === 0) return [];
+
+  const partnerFor = partnerCache(db, userId);
+  const ecbRates = await loadScoringEcbRates(db, [...new Set(open.map((s) => s.currency))], [txDoc]);
+  const scored = await Promise.all(
+    open.map(async (s): Promise<CombinedMatch> => {
+      const members = s.fileIds.map((id) => filesById.get(id)!);
+      const data = combinedFileData(members, s.target, s.currency);
+      const partner = await partnerFor(data.partnerId);
+      const [score] = scoreAgainst({ id: null, data }, [txDoc], partner, new Map(), new Map(), ecbRates);
+      return {
+        id: combinedMatchIdOf(transactionId, s.fileIds),
+        transactionId,
+        fileIds: s.fileIds,
+        files: s.units.map((u) => ({ fileId: u.fileIds[0], amount: u.amount })),
+        sum: s.target,
+        currency: s.currency,
+        confidence: score.confidence,
+        matchSources: score.matchSources,
+        breakdown: score.breakdown,
+        preview: score.preview,
+      };
+    })
+  );
+  return scored
+    .filter((m) => m.confidence >= SCORING_CONFIG.SUGGESTION_THRESHOLD)
+    .sort(byConfidence)
+    .slice(0, SCORING_CONFIG.MAX_SUGGESTIONS);
+}
+
+/**
+ * The documents a pool of Files counts as (ADR-0012): a Receipt and the
+ * invoice it pays, both in the pool, are one, paying the larger of the two
+ * (the invoice alone in two currencies); every other File is its own. The
+ * invoice's id comes first.
+ */
+function combinedUnitsOf(pool: Array<{ id: string; data: Data }>): CombinedUnit[] {
+  const ids = new Set(pool.map((f) => f.id));
+  const paymentOf = (data: Data) => Math.abs(filePaymentTotal(data.extractedAmount, data.extractedTipAmount) ?? 0);
+  const receiptsOf = new Map<string, Array<{ id: string; data: Data }>>();
+  for (const f of pool) {
+    const invoiceId = f.data.receiptLink?.fileId;
+    if (typeof invoiceId === "string" && invoiceId !== f.id && ids.has(invoiceId)) {
+      receiptsOf.set(invoiceId, [...(receiptsOf.get(invoiceId) ?? []), f]);
+    }
+  }
+  const asReceipt = new Set([...receiptsOf.values()].flat().map((f) => f.id));
+  const units: CombinedUnit[] = [];
+  for (const f of pool) {
+    if (asReceipt.has(f.id)) continue;
+    const receipts = receiptsOf.get(f.id) ?? [];
+    const sameCurrency = receipts.filter((r) => isSameCurrency(r.data.extractedCurrency, f.data.extractedCurrency));
+    const amount = Math.max(paymentOf(f.data), ...sameCurrency.map((r) => paymentOf(r.data)));
+    const members = [f.id, ...receipts.map((r) => r.id)];
+    units.push({ fileIds: members, amount });
+  }
+  return units;
 }
 
 // ============================================================================

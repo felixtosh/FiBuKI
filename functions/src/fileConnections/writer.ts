@@ -121,6 +121,12 @@ export interface ConnectPair {
    */
   autoConnectReason?: "remainder_same_day" | "paired" | "instalment" | "refund_original";
   aiReasoning?: string;
+  /**
+   * The Combined Match this pair is one File of (#875): shared by the File
+   * Connections of the set, so they are findable together. Set only by the
+   * matcher's Combined Match operations, which score the set themselves.
+   */
+  combinedMatchId?: string;
   sourceInfo?: FileConnectionSourceInfo;
   /** A stored label other than the origin's own; only those in CONNECTION_TYPE_LABELS. */
   connectionType?: string;
@@ -374,7 +380,7 @@ async function prepareConnects(
   if (options.origin === "suggestion") {
     for (const pair of pairs) {
       const file = files.get(pair.fileId);
-      if (!file || !txs.has(pair.transactionId)) continue;
+      if (!file || !txs.has(pair.transactionId) || pair.combinedMatchId) continue;
       const stored = storedSuggestion(file, pair.transactionId);
       if (stored) continue;
       try {
@@ -781,7 +787,10 @@ async function planConnects(
 
     let confidence: number | null = pair.matchConfidence ?? null;
     let matchSources: unknown = pair.matchSources;
-    if (origin === "suggestion") {
+    // A Combined Match (#875) is scored as a set by the matcher, on the
+    // server, before it gets here: its pairs carry that score, not the
+    // single pair's.
+    if (origin === "suggestion" && !pair.combinedMatchId) {
       // The server never takes a score from the client.
       const evidence = stored
         ? { confidence: stored.confidence ?? null, matchSources: stored.matchSources ?? null }
@@ -818,6 +827,7 @@ async function planConnects(
     if (matchSources != null) record.matchSources = matchSources;
     if (pair.scoreBreakdown != null) record.scoreBreakdown = pair.scoreBreakdown;
     if (pair.autoConnectReason) record.autoConnectReason = pair.autoConnectReason;
+    if (pair.combinedMatchId) record.combinedMatchId = pair.combinedMatchId;
     if (pair.aiReasoning) record.aiReasoning = pair.aiReasoning;
     for (const key of SOURCE_INFO_FIELDS) {
       const value = pair.sourceInfo?.[key];
