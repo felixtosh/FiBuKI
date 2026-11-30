@@ -170,7 +170,29 @@ describe("#876: a receipt its Platform wrote connects to the Platform's charge",
   });
 });
 
-describe("#889: a receipt that only mentions a Platform in its text is not sold through it", () => {
+describe("#889: a receipt's text names its Platform only where it says the sale went through it", () => {
+  it("connects a seller's invoice whose only Amazon mention is the marketplace footer, by itself", async () => {
+    await seedPartner("p-beispiel", "Shenzhen Beispiel Handel Co., Ltd.");
+    await seedFile("f-footer", {
+      extractedAmount: 2399,
+      extractedDate: day("2025-06-10"),
+      extractedPartner: "Shenzhen Beispiel Handel Co., Ltd.",
+      extractedIssuer: { name: "Shenzhen Beispiel Handel Co., Ltd.", vatId: null, address: null },
+      extractedText:
+        "Rechnung\nUSB-C Ladekabel 2m\nUm unseren Kundenservice zu kontaktieren, besuche www.amazon.de/contact-us",
+      partnerId: "p-beispiel",
+    });
+    await seedLine("t-amzn", "2025-06-11", -2399, { name: "AMZN Mktp DE*2K4LX7Q15", partnerId: "p-amzn" });
+
+    await refresh("f-footer");
+
+    expect(await connectedLines("f-footer")).toEqual(["t-amzn"]);
+    const record = await recordOf("f-footer", "t-amzn");
+    expect(record).toMatchObject({ connectionType: "auto_matched" });
+    expect(record?.matchSources).toContain("platform");
+    expect(record?.scoreBreakdown?.platform).toBe("Amazon");
+  });
+
   it("leaves a seller's invoice that mentions Amazon a suggestion on an Amazon charge, with no Platform reason", async () => {
     await seedPartner("p-huber", "Elektro Huber e.U.");
     await seedFile("f-huber", {
@@ -178,7 +200,7 @@ describe("#889: a receipt that only mentions a Platform in its text is not sold 
       extractedDate: day("2025-06-10"),
       extractedPartner: "Elektro Huber e.U.",
       extractedIssuer: { name: "Elektro Huber e.U.", vatId: null, address: null },
-      extractedText: "Rechnung\nFire TV Stick, Amazon Basics Kabel\nVersand mit Amazon Logistics",
+      extractedText: "Rechnung\nHülle für Amazon Echo\nLadegerät, amazon basics kompatibel",
       partnerId: "p-huber",
     });
     await seedLine("t-amzn", "2025-06-11", -2399, { name: "AMZN Mktp DE*2K4LX7Q15", partnerId: "p-amzn" });

@@ -19,7 +19,7 @@ import {
   toFileMatchingData,
   toTransactionData,
 } from "../transactionScoring";
-import { platformOfBankLine, platformsOfDocument } from "../platforms";
+import { platformOfBankLine, platformsOfDocument, soldThroughPhrasesIn } from "../platforms";
 import { stripGenericBankingTerms } from "../genericBankingTerms";
 
 const day = (iso: string) => Timestamp.fromDate(new Date(`${iso}T00:00:00Z`));
@@ -132,12 +132,28 @@ describe("a Platform payee matches the receipts sold through it", () => {
     expect(score(file, charge("IBA DE*12345")).matchSources).toContain("platform");
   });
 
+  it("a seller's invoice whose only Amazon mention is the marketplace footer is sold through Amazon", () => {
+    const file = receipt({
+      extractedPartner: "Shenzhen Beispiel Handel Co., Ltd.",
+      extractedIssuer: { name: "Shenzhen Beispiel Handel Co., Ltd.", vatId: null, address: null },
+      extractedText:
+        "Rechnung\nUSB-C Ladekabel 2m\nUm unseren Kundenservice zu kontaktieren, besuche www.amazon.de/contact-us",
+    });
+
+    const match = score(file, charge("AMZN Mktp DE*2K4LX7Q15"));
+
+    expect(match.matchSources).toContain("platform");
+    expect(match.breakdown.platform).toBe("Amazon");
+    expect(match.confidence).toBe(92);
+  });
+
   it("a seller's receipt that only mentions Amazon in its text is not sold through it (#889)", () => {
-    // A delivery note, a footer, a product name: none of them make Amazon the seller's Platform.
+    // A product name or a delivery note does not make Amazon the seller's Platform.
     const file = receipt({
       extractedPartner: "Elektro Huber e.U.",
       extractedIssuer: { name: "Elektro Huber e.U.", vatId: null, address: null },
-      extractedText: "Rechnung\nFire TV Stick, Amazon Basics Kabel\nVersand mit Amazon Logistics\nBestellt über Amazon.de",
+      extractedText:
+        "Rechnung\nHülle für Amazon Echo\nLadegerät, amazon basics kompatibel\nVersand mit Amazon Logistics",
     });
 
     const match = score(file, charge("AMZN Mktp DE*2K4LX7Q15"));
@@ -156,7 +172,7 @@ describe("a Platform payee matches the receipts sold through it", () => {
 
   it("a Platform learned from earlier connections counts as one that wrote the document", () => {
     // Its text names Amazon; only what the seller's Partner learned makes it a Platform receipt.
-    const file = receipt({ extractedPartner: "Kleiner Versandhandel GmbH", extractedText: "Bestellt über Amazon.de" });
+    const file = receipt({ extractedPartner: "Kleiner Versandhandel GmbH", extractedText: "Hülle für Amazon Echo" });
 
     expect(score(file, charge("AMZN Mktp DE*X")).confidence).toBe(77);
     expect(score(file, charge("AMZN Mktp DE*X"), ["amazon"]).confidence).toBeGreaterThanOrEqual(AUTO);
@@ -206,6 +222,44 @@ describe("which bank line is a Platform payee", () => {
 
   it("German text that lost its umlaut names no Uber", () => {
     expect(platformsOfDocument({ extractedText: "Lieferung uber die Strasse" })).toEqual([]);
+  });
+});
+
+describe("a document says it was sold through a Platform", () => {
+  it.each([
+    "Um unseren Kundenservice zu kontaktieren, besuche www.amazon.de/contact-us",
+    "Kundenservice: amazon.at/contact-us",
+    "Contact us at https://www.amazon.co.uk/contact-us",
+    "Service client : http://amazon.fr/contact-us",
+    "Servizio clienti www.amazon.it/contact-us",
+    "Atención al cliente amazon.es/contact-us",
+    "Customer service: amazon.com/contact-us",
+    "Bestellt über Amazon",
+    "Verkauft von Beispiel Handel GmbH über Amazon",
+    "Sold by Example Trading Ltd. via Amazon",
+    "sold by Example Trading Ltd. through Amazon.co.uk",
+    "Amazon Marketplace",
+  ])("%s", (text) => {
+    expect(platformsOfDocument({ extractedText: `Rechnung\n${text}\nSumme 23,99` })).toEqual(["amazon"]);
+  });
+
+  it.each([
+    "Hülle für Amazon Echo",
+    "amazon basics kompatibel",
+    "Versand mit Amazon Logistics",
+    "www.amazon.de",
+    "notamazon.de/contact-us",
+    "AliExpress order 8123",
+    "Ihre Buchungsbestätigung bei eDreams",
+  ])("%s names none", (text) => {
+    expect(platformsOfDocument({ extractedText: text })).toEqual([]);
+  });
+
+  it("gives the replay the phrases as printed, and only them", () => {
+    expect(
+      soldThroughPhrasesIn("Rechnung 4711\nKabel\nUm unseren Kundenservice zu kontaktieren, besuche www.amazon.de/contact-us")
+    ).toEqual(["www.amazon.de/contact-us"]);
+    expect(soldThroughPhrasesIn("Hülle für Amazon Echo")).toEqual([]);
   });
 });
 

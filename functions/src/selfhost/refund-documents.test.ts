@@ -445,7 +445,7 @@ describe("#888: a Platform's refund line gets the seller's document", () => {
 
   it("finds the receipt of a seller the User always pays through Amazon, though it names no Platform (#880)", async () => {
     const plain = {
-      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nBestellt über Amazon.de",
+      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nHülle für Amazon Echo",
       extractedInvoicingAgent: null,
     };
     await seedPaidSellerOrder("f-old-1", "t-old-1", "2025-10-01", 1299, plain);
@@ -462,7 +462,7 @@ describe("#888: a Platform's refund line gets the seller's document", () => {
   it("learns no Platform from a Partner another User owns, as the purchase side does not (#411)", async () => {
     await db.collection("partners").doc("p-seller").set({ userId: "someone-else", name: "Shenzhen Lianchuang", aliases: [] });
     const plain = {
-      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nBestellt über Amazon.de",
+      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nHülle für Amazon Echo",
       extractedInvoicingAgent: null,
     };
     await seedPaidSellerOrder("f-old-1", "t-old-1", "2025-10-01", 1299, plain);

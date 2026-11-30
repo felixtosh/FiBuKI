@@ -164,6 +164,39 @@ describe("replay", () => {
     expect(fixed.counts.now_agrees).toBe(2);
   });
 
+  it("keeps only the sold-through phrase of a File's text, so the copy has the File's Platform (#889)", async () => {
+    await db.collection("transactions").doc("t-amzn").set({
+      userId: ME,
+      amount: -2399,
+      currency: "EUR",
+      date: day("2026-03-12"),
+      name: "AMZN Mktp DE*2K4LX7Q15",
+      fileIds: [],
+    });
+    await db.collection("files").doc("f-footer").set({
+      userId: ME,
+      fileName: "f-footer.pdf",
+      extractionComplete: true,
+      extractedAmount: 2399,
+      extractedCurrency: "EUR",
+      extractedDate: day("2026-03-11"),
+      extractedPartner: "Shenzhen Beispiel Handel Co., Ltd.",
+      extractedIssuer: { name: "Shenzhen Beispiel Handel Co., Ltd.", vatId: null, address: null },
+      extractedText:
+        "Rechnung 4711\nUSB-C Ladekabel 2m\nUm unseren Kundenservice zu kontaktieren, besuche www.amazon.de/contact-us",
+      invoiceDirection: "incoming",
+      transactionIds: [],
+    });
+
+    const set = await exportReplaySet(db, ME);
+    expect(set.collections.files.find((l) => l.id === "f-footer")?.data.extractedText).toBe("www.amazon.de/contact-us");
+
+    await __resetFirestoreShim();
+    await loadReplaySet(db, set);
+    const sheet = await buildSheet(ME, { label: "pr-889", setLabel: set.label, setExportedAt: set.exportedAt });
+    expect(sheet.files["f-footer"].autoConnect).toEqual(["t-amzn"]);
+  });
+
   it("judges each Transaction's Combined Match as if its Files had just arrived, and counts the several-Files lines (#881)", async () => {
     await db.collection("transactions").doc("t-amzn").set({
       userId: ME,
@@ -181,7 +214,7 @@ describe("replay", () => {
         extractedAmount: amount,
         extractedCurrency: "EUR",
         extractedDate: day("2026-03-11"),
-        extractedText: "Bestellt über Amazon.de",
+        extractedText: "Rechnung, USB-C Ladekabel",
         extractedInvoicingAgent: { name: "Amazon EU S.à r.l.", vatId: "LU20260743", address: null },
         invoiceDirection: "incoming",
         transactionIds: ["t-amzn"],

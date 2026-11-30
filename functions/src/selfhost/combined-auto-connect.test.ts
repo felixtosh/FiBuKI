@@ -219,7 +219,7 @@ describe("#881: anything less stays a suggestion", () => {
     await seedMarketplaceFile("f-1655", 1655, "2025-06-09", { partnerId: "p-seller-a" });
     await seedMarketplaceFile("f-1728", 1728, "2025-06-09", {
       partnerId: "p-seller-b",
-      extractedText: "Rechnung\nGuangzhou Mingrui Electronics\nBestellt über Amazon.de",
+      extractedText: "Rechnung\nGuangzhou Mingrui Electronics\nHülle für Amazon Echo",
       extractedInvoicingAgent: null,
     });
     await seedLine("t-3383", "2025-06-10", -3383);

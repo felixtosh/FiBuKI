@@ -10,8 +10,9 @@
  * is that Platform, as the Match Source "platform".
  *
  * The built-in list is the one place a Platform is declared. Adding one is
- * one entry: the bank-line patterns that identify it as a payee, and the
- * words that name it as the business that wrote, issued or sent a document.
+ * one entry: the bank-line patterns that identify it as a payee, the words
+ * that name it as the business that wrote, issued or sent a document, and the
+ * phrases a document prints when the sale went through it.
  *
  * Pure, with no database import: the scorer reads it, and so may the browser.
  */
@@ -32,10 +33,16 @@ export interface Platform {
   /**
    * Words that name the Platform, matched as whole words in the Invoicing
    * Agent's or the issuer's name and in the sender's domain. Never in the
-   * document's text (#889): a seller's invoice that mentions Amazon in a
-   * footer or a product name was not sold through it.
+   * document's text (#889): a seller's invoice that names Amazon in a
+   * product ("Hülle für Amazon Echo") was not sold through it.
    */
   documentTerms: readonly string[];
+  /**
+   * Phrases in a document's text that say the sale went through the
+   * Platform ("Bestellt über Amazon", Amazon's marketplace footer). A
+   * Platform with no such phrase has none: the text alone never names it.
+   */
+  soldThroughPhrases?: readonly RegExp[];
   /**
    * Words that name the Platform in an Invoicing Agent's or issuer's name
    * only, too short to look for in a sender's domain.
@@ -51,6 +58,14 @@ export const PLATFORMS: readonly Platform[] = [
     // Amazon Web Services bills its own services under its own name.
     bankLineExclude: [/amazon\s+web\s+services/i, /\baws\b/i],
     documentTerms: ["amazon", "amazon.de", "amazon.at", "amazon.com"],
+    soldThroughPhrases: [
+      // The footer Amazon prints on a marketplace seller's invoice it hosts.
+      /(?:https?:\/\/)?(?:www\.)?\bamazon\.(?:de|at|com|co\.uk|fr|it|es|nl|pl|se|com\.be)\/contact-us/i,
+      /\bbestellt\s+über\s+amazon\b/i,
+      /\bverkauft\s+von\s+[^\n]{1,80}?\s+über\s+amazon\b/i,
+      /\bsold\s+by\s+[^\n]{1,80}?\s+(?:via|through)\s+amazon\b/i,
+      /\bamazon\s+marketplace\b/i,
+    ],
   },
   {
     id: "uber",
@@ -128,23 +143,44 @@ function entityName(value: unknown): string {
   return typeof name === "string" ? name.toLowerCase() : "";
 }
 
+/** The sold-through phrases of one Platform that `text` prints, as printed. */
+function phrasesIn(platform: Platform, text: string): string[] {
+  const out: string[] = [];
+  for (const phrase of platform.soldThroughPhrases ?? []) {
+    const hit = text.match(phrase);
+    if (hit) out.push(hit[0]);
+  }
+  return out;
+}
+
+/**
+ * Every sold-through phrase a document's text prints, of any Platform, as
+ * printed. The replay keeps these and drops the rest of the text, so its copy
+ * of a File has the same Platforms as the File.
+ */
+export function soldThroughPhrasesIn(text: string): string[] {
+  return PLATFORMS.flatMap((platform) => phrasesIn(platform, text));
+}
+
 /**
  * The Platforms a File was sold through, as stored: the Platform that wrote
  * it (its Invoicing Agent: Amazon, Uber, Bolt write the seller's or driver
- * company's receipt), issued it (Amazon selling its own stock), or sent it.
- * Never a Platform the document's text merely mentions (#889). Ids, in list
- * order.
+ * company's receipt), issued it (Amazon selling its own stock), sent it, or
+ * that its text says the sale went through (a sold-through phrase). Never a
+ * Platform the text merely mentions (#889). Ids, in list order.
  */
 export function platformsOfDocument(data: Record<string, unknown>): string[] {
   const names = [entityName(data.extractedInvoicingAgent), entityName(data.extractedIssuer)].filter(Boolean);
   const sender = typeof data.gmailSenderDomain === "string" ? data.gmailSenderDomain.toLowerCase() : "";
+  const text = typeof data.extractedText === "string" ? data.extractedText : "";
   const out: string[] = [];
   for (const platform of PLATFORMS) {
     const inNames = [...platform.documentTerms, ...(platform.agentNames ?? [])].some((term) =>
       names.some((name) => containsWord(name, term))
     );
     const bySender = platform.documentTerms.some((term) => containsWord(sender, term));
-    if (inNames || bySender) out.push(platform.id);
+    const byPhrase = text !== "" && phrasesIn(platform, text).length > 0;
+    if (inNames || bySender || byPhrase) out.push(platform.id);
   }
   return out;
 }

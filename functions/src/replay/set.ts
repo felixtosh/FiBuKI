@@ -14,9 +14,9 @@
  * every active Global Partner, and the ECB reference-rate months. Nothing
  * else: no mail, no API keys, no chat. `extractedText` is dropped unless
  * asked for, because it is the bulk of a File, except for what the scorer
- * reads in it: the bank references of the set's Transactions it contains.
- * A File's Platform is read from its issuer and Invoicing Agent (#889),
- * which stay whole.
+ * reads in it: the bank references of the set's Transactions it contains,
+ * and the phrases that say the sale went through a Platform (#889). The
+ * issuer and Invoicing Agent, the Platform's other sources, stay whole.
  *
  * Values travel in the dump wire format (`{ __ts: [s, n] }` for a Timestamp),
  * the same one the W3 migration dump speaks.
@@ -25,6 +25,7 @@
 import { serializeDocData, type DocLine } from "../selfhost/dump-format";
 import { decodeWire } from "../selfhost/wire-values";
 import { MIN_REFERENCE_LENGTH } from "../matching/transactionScoring";
+import { soldThroughPhrasesIn } from "../matching/platforms";
 
 type Db = FirebaseFirestore.Firestore;
 
@@ -131,9 +132,9 @@ export async function exportReplaySet(
     collections[name] = await readCollection(db, name, userId, keep);
   }
   if (!options.keepText) {
-    // The scorer reads one thing in the text: a Transaction's bank reference
-    // found in it. That stays, so the copy scores as the File does; the rest
-    // goes. A Platform is never read from the text (#889).
+    // The scorer reads two things in the text: a Transaction's bank reference
+    // found in it, and a phrase saying the sale went through a Platform
+    // (#889). Those stay, so the copy scores as the File does; the rest goes.
     const references = [
       ...new Set(
         collections.transactions
@@ -145,7 +146,7 @@ export async function exportReplaySet(
       const text = line.data.extractedText;
       if (typeof text !== "string") continue;
       const lower = text.toLowerCase();
-      const kept = references.filter((ref) => lower.includes(ref));
+      const kept = [...references.filter((ref) => lower.includes(ref)), ...soldThroughPhrasesIn(text)];
       if (kept.length > 0) line.data.extractedText = kept.join(" | ");
       else delete line.data.extractedText;
     }

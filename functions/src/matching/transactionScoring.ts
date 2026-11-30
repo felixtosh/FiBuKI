@@ -319,8 +319,9 @@ export interface FileMatchingData {
   transactionIds?: string[];
   /**
    * The Platforms the File was sold or arranged through (#876), by id: the
-   * one that wrote, issued or sent it (`platformsOfDocument`; never one its
-   * text merely mentions, #889), and, set by the matcher,
+   * one that wrote, issued or sent it, or that its text says the sale went
+   * through (`platformsOfDocument`; never one its text merely mentions, #889),
+   * and, set by the matcher,
    * the ones its Partner learned from the User's connections (#880).
    */
   platforms?: string[];
