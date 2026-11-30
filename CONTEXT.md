@@ -377,10 +377,25 @@ A business that writes a File in the name of another, as § 11 Abs 2 UStG permit
 Austria GmbH for a taxi operator). Recorded on the Extraction as
 `extractedInvoicingAgent`, UID and all — one fixed name, so it cannot drift into the
 additional-fields bag under a label the model invents per run. Never a Partner, never
-matched against a Transaction, never part of an input VAT trail.
+part of an input VAT trail. When it is a **Platform**, it may be matched against the
+Transaction's payee ([ADR-0019](docs/adr/0019-a-platform-matches-the-receipts-sold-through-it.md)).
 _Deutsch (defining)_: Abrechnender Dritter (§ 11 Abs 2)
 _Avoid_: issuer platform, service provider, billing partner
 _Avoid (de)_: Rechnungsaussteller (every issuer, including the Partner), Plattform
+
+**Platform**:
+A business that collects a payment on behalf of the Partner that did the work: a
+marketplace (Amazon, AliExpress), a ride-hailing service (Uber, Bolt), a travel agency
+(eDreams/Opodo). Never a File's Partner; it may be a Transaction's payee. FiBuKI knows a
+built-in list, each with the bank-line patterns that make it a payee. A File has a
+Platform when its Invoicing Agent is one, when the document names one, or as a **Learned
+Pattern**: its Partner's Files were connected to that Platform's charges at least twice by
+what a User or agent directed. When the File's Platform is the Transaction's payee, the
+Match scores the Match Source "Platform". See
+[ADR-0019](docs/adr/0019-a-platform-matches-the-receipts-sold-through-it.md).
+_Deutsch_: Plattform
+_Avoid_: marketplace (too narrow), intermediary, Invoicing Agent (that writes the document)
+_Avoid (de)_: Vermittler, Marktplatz
 
 **Extraction**:
 The structured facts read off a File — entities, dates, amounts, line items, rate groups
@@ -539,8 +554,8 @@ _Avoid (de)_: Sammelbuchung (that is the bank line), Sammelbeleg (one File holdi
 documents)
 
 **Match Source**:
-One reason a Match scored: IBAN, VAT ID, website, email domain, name, learned pattern, or
-manual. Evidence, not a channel.
+One reason a Match scored: IBAN, VAT ID, website, email domain, name, learned pattern,
+**Platform**, or manual. Evidence, not a channel.
 _Deutsch_: Grund (Zuordnungsgrund when it must stand alone)
 _Avoid_: signal, channel
 _Avoid (de)_: Indiz, Kriterium, Quelle, Treffer
@@ -723,7 +738,8 @@ apart), Bestellung, Projekt, Vorgang, Geschäftsvorfall (a single booked transac
 
 **Learned Pattern**:
 A rule the system inferred from the user's own corrections, stored on a Partner and used
-as evidence in later Matches.
+as evidence in later Matches. A learned **Platform** is the exception to "stored": it is
+read from the User's File Connections each time, so an Unlink takes it back.
 _Deutsch_: Gelerntes Muster
 _Avoid_: rule, training data, heuristic
 _Avoid (de)_: Regel

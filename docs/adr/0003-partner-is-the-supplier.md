@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted; matching clause superseded by ADR-0019
 date: 2026-08-24
 ---
 
@@ -14,7 +14,12 @@ and Uber's own UID lifted from the page footer. 15 rows were wrong. (Reported as
 **The Partner is always the Leistungserbringer** — the business that supplied the service.
 The Vorsteuer trail follows that business and its UID. The business that wrote the document
 is an **Invoicing Agent**: recorded on the Extraction under a fixed field name, with its
-UID, and never used to resolve a Partner, match a Transaction, or support a deduction.
+UID, and never used to resolve a Partner, ~~match a Transaction,~~ or support a deduction.
+
+> **Superseded in part** by [ADR-0019](0019-a-platform-matches-the-receipts-sold-through-it.md):
+> the clause "never used to match a Transaction" no longer holds. The Invoicing Agent and
+> the File's Platform may be matched against the Transaction's payee. They still never
+> replace the File's Partner.
 
 ## Consequences
 

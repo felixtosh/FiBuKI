@@ -1,0 +1,62 @@
+# A Platform matches the receipts sold through it
+
+_Status: accepted (2026-11-30), from the #873 spec, approved by the author of
+[ADR-0003](0003-partner-is-the-supplier.md), the account owner. Supersedes ADR-0003's
+clause that the Invoicing Agent is never used to match a Transaction. Builds on
+[ADR-0011](0011-a-transactions-partner-is-the-payee.md)._
+
+Many receipts are issued by one business and paid to another. An Amazon marketplace
+receipt names the seller, while the bank line says `AMZN Mktp DE*...`. An Uber or Bolt
+receipt names the driver's company, while the bank line says `UBR* PENDING.UBER.COM` or
+`BOLT.EU`. An eDreams booking is charged as Opodo. A File's Partner is the business that
+did the work (ADR-0003), a Transaction's Partner is the payee (ADR-0011), and the matcher
+never connected the two names. A receipt with the exact amount, dated the day before the
+charge, scored 77 and stayed a suggestion. On one real self-host account, about 60 of the
+83 correct suggestions FiBuKI did not connect were such receipts.
+
+## The rule
+
+A **Platform** is a business that collects a payment on behalf of the Partner that did the
+work: a marketplace, a ride-hailing service, a travel agency. FiBuKI knows a built-in list
+of them, each with the bank-line patterns that make it a Transaction's payee and the words
+that name it on a document.
+
+A File has a Platform when:
+
+- its Invoicing Agent is one (Uber, Bolt write the driver company's receipt);
+- the document names or links one (an Amazon order receipt, an AliExpress order, an
+  eDreams booking); or
+- its Partner learned one from the User's own connections: at least two of the Partner's
+  Files connected to that Platform's charges by a User's pick, an accepted suggestion, MCP
+  or the agent. Automation's own connections never teach it.
+
+When the File's Platform is the Transaction's payee, the Match Source "Platform" adds a
+Partner-level Score of 15. It counts only where no Partner Score applies, so it never
+stacks with one.
+
+The Invoicing Agent and the File's Platform **may** be matched against the Transaction's
+payee. They still never replace the File's Partner, and the File's Partner never replaces
+the Transaction's.
+
+## Why eager
+
+No gate beyond the existing ones. The amount and date Scores carry the weight; the Platform
+Score only takes away the penalty for a payee name that can never match the seller. The
+tie rule and Rejections apply unchanged, so two equal Amazon charges stay suggestions.
+
+The Score does not raise the date Score, as a Partner Score does. A Partner Score boosts
+the date to tell one month's invoice from the next of the same Partner; a Platform is paid
+by many sellers, so that reasoning does not carry over. It also keeps a Platform hit from
+connecting a different amount: a 1 % difference on the same day scores 38 + 25 + 15 = 78.
+Only a cent-exact amount within three days reaches the auto threshold.
+
+## Consequences
+
+- The learned Platform is read from the File Connections each time a Partner is scored, not
+  stored on the Partner: an Unlink removes a File Connection, so it takes the lesson back
+  with nothing to undo.
+- A Platform's noise in a bank line (`MKTP`, `PENDING`) is a generic banking term and no
+  longer reaches a Partner name comparison.
+- A Transaction with no Partner yet can still be filled with the seller by the payee rule
+  (ADR-0011) once every File on it names the same seller. Telling that rule about
+  Platforms is a separate decision.

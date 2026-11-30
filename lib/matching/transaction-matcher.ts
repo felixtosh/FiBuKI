@@ -53,7 +53,7 @@ export function getTransactionMatchConfidenceColor(confidence: number): string {
 /**
  * Get source label for display
  */
-export function getTransactionMatchSourceLabel(source: TransactionMatchSource): string {
+export function getTransactionMatchSourceLabel(source: TransactionMatchSource, platform?: string): string {
   switch (source) {
     case "amount_exact":
       return "Exact Amount";
@@ -73,6 +73,9 @@ export function getTransactionMatchSourceLabel(source: TransactionMatchSource): 
       return "Remainder";
     case "debit_date":
       return "Debit Date";
+    case "platform":
+      // #876: which Platform the File was sold through.
+      return platform ? `Platform: ${platform}` : "Platform";
     default:
       return source;
   }
@@ -94,6 +97,7 @@ export function getTransactionMatchSourceIcon(
     case "debit_date":
       return "calendar";
     case "partner":
+    case "platform":
       return "building";
     case "iban":
       return "credit-card";

@@ -19,7 +19,9 @@ export type TransactionMatchSource =
   /** Booked on the File's Debit Date or within its settlement lag (#136). */
   | "debit_date"
   /** Scored against the Transaction's Remainder, not its full amount (#239). */
-  | "amount_remainder";
+  | "amount_remainder"
+  /** The File was sold through the Platform that is the Transaction's payee (#876). */
+  | "platform";
 
 // === Score Breakdown ===
 
@@ -191,6 +193,8 @@ export function getMatchSourceLabel(source: TransactionMatchSource): string {
       return "Remainder";
     case "debit_date":
       return "Debit Date";
+    case "platform":
+      return "Platform";
     default:
       return source;
   }

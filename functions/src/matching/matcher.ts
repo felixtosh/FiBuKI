@@ -626,6 +626,12 @@ function scoreAgainst(
     outstanding,
     transactionIds: Array.isArray(fileData.transactionIds) ? (fileData.transactionIds as string[]) : [],
   };
+  // #880: the Platforms the File's Partner learned from the User's
+  // connections join the ones the document names.
+  const learned = partner.platforms ?? [];
+  if (learned.length > 0) {
+    fileMatchingData.platforms = [...new Set([...(fileMatchingData.platforms ?? []), ...learned])];
+  }
   return transactions.map((doc) => {
     const stored = doc.data() ?? {};
     const documentationState = documentationStateFor(file.id, fileData, doc.id, stored, connected.get(doc.id) ?? []);
@@ -1152,6 +1158,8 @@ export interface StoredSuggestion {
   confidence: number;
   matchSources: TransactionMatchSource[];
   preview: TransactionMatchScore["preview"];
+  /** The Platform of a Platform hit (#876), so the reasons read "Platform: Amazon". */
+  platform?: string;
 }
 
 /** What a File stores: the best pairs at or above the suggestion threshold, held-back ones never. */
@@ -1161,6 +1169,8 @@ export function storedSuggestionsOf(matches: Match[]): StoredSuggestion[] {
       confidence: m.confidence,
       matchSources: m.matchSources,
       preview: m.preview,
+      // Conditional, not `undefined`: this is written to Firestore.
+      ...(m.breakdown.platform ? { platform: m.breakdown.platform } : {}),
     }));
 }
 

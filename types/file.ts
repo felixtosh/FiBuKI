@@ -150,7 +150,9 @@ export type TransactionMatchSource =
   /** Booked on the File's Debit Date or within its settlement lag (#136). */
   | "debit_date"
   /** Scored against the Transaction's Remainder, not its full amount (#239). */
-  | "amount_remainder";
+  | "amount_remainder"
+  /** The File was sold through the Platform that is the Transaction's payee (#876). */
+  | "platform";
 
 /**
  * A suggested transaction match for a file
@@ -159,6 +161,8 @@ export interface TransactionSuggestion {
   transactionId: string;
   confidence: number; // 0-100
   matchSources: TransactionMatchSource[];
+  /** The Platform of a Platform hit (#876): "Amazon". */
+  platform?: string;
 
   /** Cached transaction info for display (avoids extra lookup) */
   preview: {
