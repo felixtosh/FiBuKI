@@ -32,6 +32,7 @@ const invoice = (over: Partial<CorrectionFileRecord> = {}): CorrectionFileRecord
   extractedVatPercent: 20,
   extractedDate: day("2025-06-29"),
   invoiceDirection: "incoming",
+  partnerId: "p-soft",
   transactionIds: ["t-charge"],
   ...over,
 });
@@ -44,6 +45,7 @@ const creditNote = (over: Partial<CorrectionFileRecord> = {}): CorrectionFileRec
   extractedDate: day("2025-07-29"),
   extractedReferencedInvoiceNumber: "INV-1",
   invoiceDirection: "incoming",
+  partnerId: "p-soft",
   correctionLink: { fileId: "f-invoice", setBy: "manual" },
   transactionIds: ["t-charge"],
   ...over,
@@ -138,6 +140,17 @@ describe("an Invoice Correction settled with its original in one charge (#895)",
     expect(uvaFor([onlyCredit], files).unresolved).toEqual([
       expect.objectContaining({ transactionId: "t-charge", reason: "correction-unlinked" }),
     ]);
+  });
+
+  it("settles only documents in EUR, the bank's unit", () => {
+    const files = [invoice({ extractedCurrency: "USD" }), creditNote({ extractedCurrency: "USD" })];
+    expect(resolve([charge], files).get("t-charge")).not.toHaveProperty("settlement");
+    expect(resolve([charge], [invoice({ extractedCurrency: "EUR" }), creditNote({ extractedCurrency: "EUR" })]).get("t-charge")).toHaveProperty("settlement");
+  });
+
+  it("settles only an invoice and a correction of the same Partner, as matching proposes them", () => {
+    expect(resolve([charge], [invoice(), creditNote({ partnerId: "p-other" })]).get("t-charge")).not.toHaveProperty("settlement");
+    expect(resolve([charge], [invoice({ partnerId: null }), creditNote({ partnerId: null })]).get("t-charge")).not.toHaveProperty("settlement");
   });
 
   it("does not settle a line carrying a third, unrelated File", () => {

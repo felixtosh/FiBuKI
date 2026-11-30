@@ -459,6 +459,14 @@ describe("an invoice and its correction settled on one line (#895)", () => {
     expect(isRemainderClosed(deriveCoverage(-734, documentedAmount).remainder)).toBe(false);
   });
 
+  it("does not net documents outside EUR or of two Partners, as the UVA does not settle them", () => {
+    const usd = (f: object) => ({ ...f, currency: "USD" });
+    expect(summarizeConnectedFiles([usd(invoice), usd(credit)], -234).documentedAmount).toBe(2574);
+    expect(
+      summarizeConnectedFiles([{ ...invoice, partnerId: "p-a" }, { ...credit, partnerId: "p-b" }], -234).documentedAmount
+    ).toBe(2574);
+  });
+
   it("does not net when the original is connected to another Transaction too", () => {
     const paidElsewhere = { ...invoice, transactionIds: ["t-paid", "t-charge"] };
     expect(summarizeConnectedFiles([paidElsewhere, credit], -234).documentedAmount).toBe(2574);

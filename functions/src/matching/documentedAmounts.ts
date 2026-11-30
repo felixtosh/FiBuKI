@@ -59,6 +59,7 @@ export interface ConnectedFile {
    */
   correctsFileId?: string | null;
   transactionIds?: string[] | null;
+  partnerId?: string | null;
   lineAmount?: number | null;
   /** Its document type, from which the Transaction's Documentation State without the scored File is derived (#644). */
   documentType?: DocumentType | null;
@@ -136,6 +137,7 @@ export async function loadConnectedFiles(
         receiptOfFileId: fileData.receiptLink?.fileId ?? null,
         correctsFileId: fileData.correctionLink?.fileId ?? null,
         transactionIds: Array.isArray(fileData.transactionIds) ? fileData.transactionIds : null,
+        partnerId: fileData.partnerId ?? null,
         documentType: asDocumentType(fileData.documentType),
         declinedPairFileIds: Array.isArray(fileData.receiptPairDeclinedFileIds)
           ? fileData.receiptPairDeclinedFileIds
@@ -195,6 +197,7 @@ export function documentedAmountsOf(
         receiptOfFileId: f.receiptOfFileId,
         correctsFileId: f.correctsFileId,
         transactionIds: f.transactionIds,
+        partnerId: f.partnerId,
       })),
       files[0]?.lineAmount
     ).documentedAmount;

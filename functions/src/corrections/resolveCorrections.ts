@@ -43,6 +43,8 @@ export interface CorrectionLinkRecord {
 /** The File fields correction resolution reads, beyond what the UVA adapter reads. */
 export interface CorrectionFileRecord extends FileRecord {
   transactionIds?: string[];
+  /** The File's Partner: a settlement needs the original and its corrections to share one (#895). */
+  partnerId?: string | null;
   invoiceId?: string | null;
   invoiceDirection?: "incoming" | "outgoing" | "unknown" | null;
   correctionLink?: CorrectionLinkRecord | null;
@@ -200,6 +202,8 @@ export function settlementOf(
       payment: f.id === original.id ? payableTotalOf(f) : f.extractedAmount,
       correctsFileId: f.id === original.id ? null : linkedOriginalFileId(f, invoicesById)?.fileId ?? null,
       transactionIds: f.id === original.id ? original.transactionIds ?? [] : null,
+      currency: f.extractedCurrency ?? null,
+      partnerId: f.partnerId ?? null,
     }))
   );
   if (!pair || pair.originalFileId !== original.id) return null;

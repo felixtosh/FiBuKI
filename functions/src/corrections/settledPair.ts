@@ -21,6 +21,10 @@ export interface SettlementDocument {
   correctsFileId?: string | null;
   /** The Transactions it is connected to, when the caller knows them. */
   transactionIds?: string[] | null;
+  /** Its currency; a missing one reads as EUR. */
+  currency?: string | null;
+  /** Its Partner. Left out (undefined) when the caller does not know it. */
+  partnerId?: string | null;
 }
 
 export interface SettledPair {
@@ -38,6 +42,9 @@ export interface SettledPair {
  *  - the original is connected to no other Transaction (where known): one on
  *    the other side makes the line a refund, one on the same side already
  *    paid it;
+ *  - every document is in EUR, the unit the bank's cents are compared in;
+ *  - every document has the same Partner, where the caller knows it (the
+ *    rule the matcher proposes a pair by);
  *  - the line's amount is the original's total less the corrections', to
  *    SETTLEMENT_TOLERANCE_CENTS.
  */
@@ -50,6 +57,11 @@ export function settledPair(lineAmount: number, documents: SettlementDocument[])
   if (corrections.length !== documents.length - 1) return null;
   if (corrections.some((c) => c.correctsFileId !== originalFileId)) return null;
   if ((original.transactionIds ?? []).length > 1) return null;
+  if (documents.some((d) => (d.currency || "EUR").toUpperCase() !== "EUR")) return null;
+  if (documents.some((d) => d.partnerId !== undefined)) {
+    const partner = original.partnerId;
+    if (!partner || documents.some((d) => d.partnerId !== partner)) return null;
+  }
 
   const originalGross = original.payment ?? 0;
   if (originalGross <= 0) return null;

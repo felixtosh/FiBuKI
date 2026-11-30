@@ -168,6 +168,8 @@ export interface ConnectedFileAmount {
    */
   correctsFileId?: string | null;
   transactionIds?: string[] | null;
+  /** Its Partner, which a settlement's documents share. Undefined when unknown. */
+  partnerId?: string | null;
 }
 
 /**
@@ -235,6 +237,8 @@ export function summarizeConnectedFiles(
             payment: f.payment,
             correctsFileId: f.correctsFileId,
             transactionIds: f.transactionIds,
+            currency: f.currency,
+            partnerId: f.partnerId,
           }))
         )
       : null;
