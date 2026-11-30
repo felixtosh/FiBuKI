@@ -69,6 +69,7 @@ import {
   exactSets,
   type CombinedUnit,
 } from "./combinedMatch";
+import { platformOfBankLine } from "./platforms";
 import { hasUndocumentedRival, isSameDayEvidence } from "./remainderAutoConnect";
 import { loadScoringEcbRates } from "./scoringEcbRates";
 import {
@@ -1774,35 +1775,54 @@ function combinedFileData(files: Array<{ data: Data }>, sum: number, currency: s
   };
 }
 
+/** A File as the Combined Match search reads it. */
+type CombinedFile = { id: string; data: Data };
+
 /**
- * The Combined Matches for one Transaction (#875): sets of 2 to 4 Files whose
- * payment totals add up to its amount to the cent, best first, at or above
- * the suggestion threshold. None when the Transaction already holds a File
- * (the Remainder path, ADR-0008, is unchanged), is over quota or outside the
- * open stretch (ADR-0018), or when one File alone matches it exactly.
- *
- * A candidate File is unconnected, matchable (never a Copy or a deleted
- * File), on the Transaction's side, in its currency, dated from 30 days
- * before to 7 days after it, not rejected for it, and not an exact
- * single-File Match of another Transaction. A Receipt and the invoice it pays
- * count once (ADR-0012). A set in a foreign currency is judged against the
- * bank-stated original amount, and is not formed without one. A rejected set
- * (#879) is never proposed again; its Files still are, alone or in another set.
- * The caller has checked that `txDoc` is the User's.
+ * What a Combined Match search reads besides the Transaction: the User's
+ * Files. The replay passes its own view (the Transaction's Files set aside,
+ * as a fresh arrival); every other caller lets the matcher read them.
  */
-export async function combinedMatchesForTransaction(
+export interface CombinedMatchView {
+  files?: CombinedFile[];
+}
+
+/** The User's live, matchable Files: what every Combined Match search of one run is built from. */
+async function combinedFilesOf(db: Db, userId: string, view?: CombinedMatchView): Promise<CombinedFile[]> {
+  const raw =
+    view?.files ??
+    (await db.collection("files").where("userId", "==", userId).get()).docs.map((doc) => ({
+      id: doc.id as string,
+      data: doc.data(),
+    }));
+  return matchableFiles(db, raw.filter((f) => f.data.userId === userId));
+}
+
+/** Whether a Transaction takes no Combined Match at all, before any File is read. */
+async function takesNoCombinedMatch(db: Db, userId: string, txData: Data): Promise<boolean> {
+  if (typeof txData.amount !== "number" || txData.amount === 0 || !toDateSafe(txData.date)) return true;
+  if (Array.isArray(txData.fileIds) && txData.fileIds.length > 0) return true;
+  if (txData.quotaExceeded) return true;
+  return !(await automationScope(db, userId).acts(txData.date));
+}
+
+/**
+ * Every Combined Match for one Transaction among `all` (the User's matchable
+ * Files), scored, whatever its Confidence, and the Files it was built from by
+ * id. Rejected sets are left out. See `combinedMatchesForTransaction` for the
+ * rules; the caller has run `takesNoCombinedMatch`.
+ */
+async function scoredCombinedMatches(
   db: Db,
   userId: string,
-  txDoc: TxDoc
-): Promise<CombinedMatch[]> {
+  txDoc: TxDoc,
+  all: CombinedFile[]
+): Promise<{ matches: CombinedMatch[]; filesById: Map<string, CombinedFile> }> {
+  const none = { matches: [], filesById: new Map<string, CombinedFile>() };
   const transactionId = txDoc.id;
   const txData = txDoc.data() ?? {};
-  const amount = txData.amount;
-  const txDate = toDateSafe(txData.date);
-  if (typeof amount !== "number" || amount === 0 || !txDate) return [];
-  if (Array.isArray(txData.fileIds) && txData.fileIds.length > 0) return [];
-  if (txData.quotaExceeded) return [];
-  if (!(await automationScope(db, userId).acts(txData.date))) return [];
+  const amount: number = txData.amount;
+  const txDate = toDateSafe(txData.date)!;
 
   const txCurrency = String(txData.currency || "EUR").toUpperCase();
   const bankOriginal = readBankOriginalAmount(txData._original?.rawRow);
@@ -1813,11 +1833,6 @@ export async function combinedMatchesForTransaction(
   };
 
   const txDay = dayNumber(txDate);
-  const snapshot = await db.collection("files").where("userId", "==", userId).get();
-  const all = await matchableFiles(
-    db,
-    snapshot.docs.map((doc) => ({ id: doc.id as string, data: doc.data() }))
-  );
   const files = all.filter((f) => {
     if (Array.isArray(f.data.transactionIds) && f.data.transactionIds.length > 0) return false;
     if (hiddenReasonOf(f.id, f.data, transactionId, txData) !== null) return false;
@@ -1830,7 +1845,7 @@ export async function combinedMatchesForTransaction(
     const payment = filePaymentTotal(f.data.extractedAmount, f.data.extractedTipAmount);
     return payment != null && payment !== 0;
   });
-  if (files.length < 2) return [];
+  if (files.length < 2) return none;
   const liveIds = new Set(all.map((f) => f.id));
 
   // One currency per set: the Files are grouped by theirs, each group against
@@ -1849,18 +1864,18 @@ export async function combinedMatchesForTransaction(
       !(Array.isArray(f.data.transactionIds) && f.data.transactionIds.length > 0) &&
       exactlySuggestedTransactionIds(f.data).includes(transactionId)
   );
-  if (storedExact) return [];
+  if (storedExact) return none;
 
   const filesById = new Map(files.map((f) => [f.id, f]));
   const sets: Array<{ fileIds: string[]; units: CombinedUnit[]; currency: string; target: number }> = [];
   for (const [currency, group] of byCurrency) {
     const target = targetIn(currency);
     if (target == null) continue;
-    if (exactAlone(target, group)) return [];
+    if (exactAlone(target, group)) return none;
     // A File an exact single-File Match wants elsewhere is not one of a set.
     const pool = group.filter((f) => !exactlySuggestedTransactionIds(f.data).some((id) => id !== transactionId));
     const units = combinedUnitsOf(pool, liveIds);
-    if (units.some((u) => u.amount === target)) return [];
+    if (units.some((u) => u.amount === target)) return none;
     const nearest = units
       .map((u) => ({ u, distance: Math.abs(dayNumber(fileDateOf(filesById.get(u.fileIds[0])!.data)!) - txDay) }))
       .sort((a, b) => a.distance - b.distance)
@@ -1871,15 +1886,62 @@ export async function combinedMatchesForTransaction(
     }
   }
   const open = sets.filter((s) => !isCombinedMatchRejected(txData, s.fileIds));
-  if (open.length === 0) return [];
+  if (open.length === 0) return none;
 
   const partnerFor = partnerCache(db, userId);
   const ecbRates = await loadScoringEcbRates(db, [...new Set(open.map((s) => s.currency))], [txDoc]);
-  const scored = await Promise.all(
+  const payee = platformOfBankLine(txData);
+  // #881: each File scored on its own against the Transaction, for one
+  // question only: does its Partner, or its Platform, match the payee?
+  const agreesCache = new Map<string, Promise<"partner" | "platform" | null>>();
+  const agreementOf = (f: CombinedFile) => {
+    if (!agreesCache.has(f.id)) {
+      agreesCache.set(
+        f.id,
+        partnerFor(f.data.partnerId ?? null).then((partner) => {
+          const [own] = scoreAgainst(f, [txDoc], partner, new Map(), new Map(), ecbRates);
+          if (own.matchSources.includes("partner")) return "partner";
+          return own.matchSources.includes("platform") ? "platform" : null;
+        })
+      );
+    }
+    return agreesCache.get(f.id)!;
+  };
+
+  const matches = await Promise.all(
     open.map(async (s): Promise<CombinedMatch> => {
       const members = s.fileIds.map((id) => filesById.get(id)!);
       const data = combinedFileData(members, s.target, s.currency);
-      const partner = await partnerFor(data.partnerId);
+      // A Partner Score counts when every document's Partner, or its
+      // Platform (#876), matches the payee: a Receipt and the invoice it pays
+      // agree when either does.
+      const agreements = await Promise.all(
+        s.units.map(async (u) => {
+          const own = await Promise.all(u.fileIds.map((id) => agreementOf(filesById.get(id)!)));
+          return own.includes("partner") ? "partner" : own.includes("platform") ? "platform" : null;
+        })
+      );
+      const everyAgrees = agreements.every((a) => a !== null);
+      if (everyAgrees && !data.partnerId && !payee) {
+        // No Platform payee: every File's own Partner matched it. The set is
+        // scored with the latest one's.
+        const latest = members
+          .filter((m) => m.data.partnerId)
+          .reduce<CombinedFile | null>(
+            (a, b) =>
+              !a || (toDateSafe(b.data.extractedDate)?.getTime() ?? 0) > (toDateSafe(a.data.extractedDate)?.getTime() ?? 0)
+                ? b
+                : a,
+            null
+          );
+        if (latest) {
+          data.partnerId = latest.data.partnerId;
+          data.extractedPartner = latest.data.extractedPartner ?? null;
+        }
+      }
+      const base = await partnerFor(data.partnerId);
+      const partner =
+        everyAgrees && payee ? { ...base, platforms: [...new Set([...(base.platforms ?? []), payee.id])] } : base;
       const [score] = scoreAgainst({ id: null, data }, [txDoc], partner, new Map(), new Map(), ecbRates);
       return {
         id: combinedMatchIdOf(transactionId, s.fileIds),
@@ -1895,10 +1957,193 @@ export async function combinedMatchesForTransaction(
       };
     })
   );
-  return scored
+  return { matches: matches.sort(byConfidence), filesById };
+}
+
+/**
+ * The Combined Matches for one Transaction (#875): sets of 2 to 4 Files whose
+ * payment totals add up to its amount to the cent, best first, at or above
+ * the suggestion threshold. None when the Transaction already holds a File
+ * (the Remainder path, ADR-0008, is unchanged), is over quota or outside the
+ * open stretch (ADR-0018), or when one File alone matches it exactly.
+ *
+ * A candidate File is unconnected, matchable (never a Copy or a deleted
+ * File), on the Transaction's side, in its currency, dated from 30 days
+ * before to 7 days after it, not rejected for it, and not an exact
+ * single-File Match of another Transaction. A Receipt and the invoice it pays
+ * count once (ADR-0012). A set in a foreign currency is judged against the
+ * bank-stated original amount, and is not formed without one. A rejected set
+ * (#879) is never proposed again; its Files still are, alone or in another set.
+ *
+ * A set is scored as one File: the sum, dated by its latest File. A Partner
+ * Score counts when every File's Partner, or its Platform (#876), matches the
+ * payee (#881).
+ * The caller has checked that `txDoc` is the User's.
+ */
+export async function combinedMatchesForTransaction(
+  db: Db,
+  userId: string,
+  txDoc: TxDoc,
+  view?: CombinedMatchView
+): Promise<CombinedMatch[]> {
+  if (await takesNoCombinedMatch(db, userId, txDoc.data() ?? {})) return [];
+  const all = await combinedFilesOf(db, userId, view);
+  const { matches } = await scoredCombinedMatches(db, userId, txDoc, all);
+  return matches
     .filter((m) => m.confidence >= SCORING_CONFIG.SUGGESTION_THRESHOLD)
-    .sort(byConfidence)
     .slice(0, SCORING_CONFIG.MAX_SUGGESTIONS);
+}
+
+/** Days before the Transaction a File of a set that connects by itself may be dated (#881). */
+export const COMBINED_AUTO_DAYS_BEFORE = 7;
+
+/** Days after the Transaction a File of a set that connects by itself may be dated (#881). */
+export const COMBINED_AUTO_DAYS_AFTER = 3;
+
+/** How a Transaction's Combined Matches were judged for connecting by itself (#881). */
+export interface CombinedConnectJudgement {
+  /** The set that connects by itself, or null. */
+  pick: CombinedMatch | null;
+  /** Why the best set stays a suggestion, when there is one and it does. */
+  refusal: string | null;
+  /** The Transaction's Combined Matches at the suggestion threshold, best first. */
+  matches: CombinedMatch[];
+}
+
+/**
+ * Whether a Combined Match connects by itself (#881, ADR-0020). All of these
+ * must hold, as eagerly as for a single File:
+ *   1. the sum is cent-exact (every set is: the search finds no other);
+ *   2. every File is dated from 7 days before to 3 days after the Transaction;
+ *   3. it is the only set for the Transaction that adds up, whatever the
+ *      other one scores (a rejected set no longer counts);
+ *   4. no File in it is wanted as much by another Transaction holding
+ *      nothing: a stored single-File suggestion, or a Combined Match of that
+ *      Transaction, at or above this set's Confidence;
+ *   5. its Confidence clears AUTO_MATCH_THRESHOLD.
+ * Also, as for every auto-connect: the Transaction holds nothing (no File,
+ * no No-receipt Category), and every File is dated in the open stretch
+ * (ADR-0018). Otherwise the set stays a suggestion. ADR-0008's same-day rule
+ * for the Remainder path is a different path and is unchanged.
+ */
+export async function selectCombinedConnect(
+  db: Db,
+  userId: string,
+  txDoc: TxDoc,
+  view?: CombinedMatchView
+): Promise<CombinedConnectJudgement> {
+  const txData = txDoc.data() ?? {};
+  if (await takesNoCombinedMatch(db, userId, txData)) return { pick: null, refusal: null, matches: [] };
+  const all = await combinedFilesOf(db, userId, view);
+  const { matches: every, filesById } = await scoredCombinedMatches(db, userId, txDoc, all);
+  const matches = every
+    .filter((m) => m.confidence >= SCORING_CONFIG.SUGGESTION_THRESHOLD)
+    .slice(0, SCORING_CONFIG.MAX_SUGGESTIONS);
+  const refuse = (refusal: string): CombinedConnectJudgement => ({ pick: null, refusal, matches });
+  if (matches.length === 0) return { pick: null, refusal: null, matches };
+  const [best] = matches;
+
+  if (txData.noReceiptCategoryId) return refuse("the Transaction has a No-receipt Category");
+  if (every.length > 1) return refuse(`${every.length} sets add up to the Transaction`);
+  if (best.confidence < SCORING_CONFIG.AUTO_MATCH_THRESHOLD) {
+    return refuse(`its Confidence ${best.confidence}% is below the auto threshold`);
+  }
+  const txDay = dayNumber(toDateSafe(txData.date)!);
+  const members = best.fileIds.map((id) => filesById.get(id)!);
+  const outside = members.some((f) => {
+    const offset = dayNumber(fileDateOf(f.data)!) - txDay;
+    return offset < -COMBINED_AUTO_DAYS_BEFORE || offset > COMBINED_AUTO_DAYS_AFTER;
+  });
+  if (outside) return refuse("a File is dated more than 7 days before or 3 days after the Transaction");
+
+  const scope = automationScope(db, userId);
+  for (const f of members) {
+    if (!(await scope.actsOnFile(f.data))) return refuse("a File is dated outside the open stretch (Fiscal Years)");
+  }
+  if (await hasCombinedRival(db, userId, txDoc, best, members, all)) {
+    return refuse("another Transaction holding nothing wants one of its Files at least as much");
+  }
+  return { pick: best, refusal: null, matches };
+}
+
+/**
+ * Whether another Transaction holding nothing wants a File of `set` at least
+ * as much as `set` does (#881 rule 4): one of the File's stored single-File
+ * suggestions, or a Combined Match of that Transaction holding the File.
+ * Only Transactions whose own set window reaches one of the Files are read.
+ */
+async function hasCombinedRival(
+  db: Db,
+  userId: string,
+  txDoc: TxDoc,
+  set: CombinedMatch,
+  members: CombinedFile[],
+  all: CombinedFile[]
+): Promise<boolean> {
+  const memberIds = new Set(members.map((f) => f.id));
+  const wanting = new Set<string>();
+  for (const f of members) {
+    const stored = Array.isArray(f.data.transactionSuggestions) ? f.data.transactionSuggestions : [];
+    for (const s of stored) {
+      if (s?.transactionId && s.transactionId !== txDoc.id && (s.confidence ?? 0) >= set.confidence) {
+        wanting.add(s.transactionId);
+      }
+    }
+  }
+  for (const id of wanting) {
+    const snap = await db.collection("transactions").doc(id).get();
+    if (snap.exists && snap.data()?.userId === userId && holdsNothing(snap.data()!)) return true;
+  }
+
+  // A File is a set candidate of a Transaction dated from 7 days before it
+  // to 30 days after it (COMBINED_DAYS_AFTER, COMBINED_DAYS_BEFORE).
+  const days = members.map((f) => dayNumber(fileDateOf(f.data)!));
+  const sign = Math.sign(txDoc.data()?.amount ?? 0);
+  const smallest = Math.min(...set.files.map((f) => f.amount));
+  const snapshot = await db
+    .collection("transactions")
+    .where("userId", "==", userId)
+    .where("date", ">=", Timestamp.fromMillis(dayRange(Math.min(...days) - COMBINED_DAYS_AFTER).start))
+    .where("date", "<=", Timestamp.fromMillis(dayRange(Math.max(...days) + COMBINED_DAYS_BEFORE).end))
+    .get();
+  for (const doc of snapshot.docs) {
+    if (doc.id === txDoc.id) continue;
+    const data = doc.data();
+    if (Math.sign(data.amount ?? 0) !== sign || Math.abs(data.amount) <= smallest || !holdsNothing(data)) continue;
+    if (await takesNoCombinedMatch(db, userId, data)) continue;
+    const { matches } = await scoredCombinedMatches(db, userId, doc, all);
+    if (matches.some((m) => m.confidence >= set.confidence && m.fileIds.some((id) => memberIds.has(id)))) return true;
+  }
+  return false;
+}
+
+/**
+ * The Transactions a File may connect to by itself as one of a Combined Match
+ * (#881): holding nothing, on the File's side, dated from 3 days before to 7
+ * days after it, and more than the File pays. Best read once the File's own
+ * matching is done and it is still unconnected.
+ */
+export async function combinedLinesFor(db: Db, userId: string, file: CombinedFile): Promise<TxDoc[]> {
+  if (Array.isArray(file.data.transactionIds) && file.data.transactionIds.length > 0) return [];
+  const date = fileDateOf(file.data);
+  const payment = filePaymentTotal(file.data.extractedAmount, file.data.extractedTipAmount);
+  if (!date || payment == null || payment === 0) return [];
+  const [matchable] = await matchableFiles(db, [file]);
+  if (!matchable) return [];
+  const day = dayNumber(date);
+  const side = combinedSideOf(file.data);
+  const snapshot = await db
+    .collection("transactions")
+    .where("userId", "==", userId)
+    .where("date", ">=", Timestamp.fromMillis(dayRange(day - COMBINED_AUTO_DAYS_AFTER).start))
+    .where("date", "<=", Timestamp.fromMillis(dayRange(day + COMBINED_AUTO_DAYS_BEFORE).end))
+    .get();
+  return snapshot.docs.filter((doc) => {
+    const data = doc.data();
+    if (typeof data.amount !== "number" || !holdsNothing(data) || data.quotaExceeded) return false;
+    if ((side === "out" && data.amount > 0) || (side === "in" && data.amount < 0)) return false;
+    return Math.abs(data.amount) > Math.abs(payment);
+  });
 }
 
 /**

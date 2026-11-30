@@ -29,6 +29,7 @@ import { SCORING_CONFIG } from "./transactionScoring";
 import { toDateSafe } from "../utils/toDateSafe";
 import { automationScope } from "../fiscalYears/settings";
 import { connectRefundOriginals } from "./refundConnect";
+import { connectCombinedMatches } from "./combinedConnect";
 
 const db = getFirestore();
 
@@ -268,7 +269,17 @@ export async function matchFilesForPartnerInternal(
       openTransactions.filter((doc) => (doc.data().amount ?? 0) > 0)
     )
   );
-  const unfiledTransactions = openTransactions.filter((doc) => !refunded.has(doc.id));
+  // #881 (ADR-0020): a line whose Files add up to it, as the only exact set
+  // with no rival, takes them all by itself (a bank line imported after its
+  // Files). Judged before the single-File pass, which finds no File alone.
+  const combined = new Set(
+    await connectCombinedMatches(
+      db,
+      userId,
+      openTransactions.filter((doc) => !refunded.has(doc.id))
+    )
+  );
+  const unfiledTransactions = openTransactions.filter((doc) => !refunded.has(doc.id) && !combined.has(doc.id));
 
   if (unfiledTransactions.length === 0) {
     console.log(`No unfiled transactions for partner ${partnerName}`);

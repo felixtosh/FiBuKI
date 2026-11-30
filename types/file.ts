@@ -1036,9 +1036,20 @@ export interface FileConnection {
    * `refund_original` (#882): a paid purchase File on its Partner's refund
    * line, which gives back its full total and has no other candidate — see
    * [ADR-0010](../docs/adr/0010-an-invoice-correction-is-filed-only-with-its-original.md) (D9).
+   * `combined_exact` (#881): one File of a Combined Match that connected by
+   * itself as the only set adding up to the Transaction to the cent; the set's
+   * File Connections share a `combinedMatchId` — see
+   * [ADR-0020](../docs/adr/0020-a-combined-match-auto-connects-when-it-is-the-only-exact-set.md).
    * Absent on every other Connection, including a full-amount auto-connect.
    */
-  autoConnectReason?: "remainder_same_day" | "paired" | "instalment" | "refund_original";
+  autoConnectReason?: "remainder_same_day" | "paired" | "instalment" | "refund_original" | "combined_exact";
+
+  /**
+   * The Combined Match this Connection is one File of (#875, #881): shared by
+   * the set's File Connections, accepted or connected by itself. Unlinking one
+   * File leaves the others and their id as they are.
+   */
+  combinedMatchId?: string;
 
   /** Score breakdown by factor (amount, date, partner, iban, reference, hint) */
   scoreBreakdown?: {

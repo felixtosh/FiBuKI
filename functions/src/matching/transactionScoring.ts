@@ -728,7 +728,7 @@ export function calculateDateScore(
 }
 
 /** A token this short is a coincidence wherever it lands. Pre-#137 floor. */
-const MIN_REFERENCE_LENGTH = 3;
+export const MIN_REFERENCE_LENGTH = 3;
 
 /** Pre-#137 weight: a containment hit that nothing has qualified as proof. */
 const WEAK_REFERENCE_SCORE = 5;

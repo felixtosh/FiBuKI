@@ -47,6 +47,7 @@ import { runReceiptPairCheck } from "../receiptPairs/receiptPairOps";
 import { isHandCorrectionWrite } from "../fileFacts/factChange";
 import { rescoreFileSuggestions } from "./rescoreFileSuggestions";
 import { connectRefundsForFile } from "./refundConnect";
+import { connectCombinedForFile } from "./combinedConnect";
 import { AutomationMeta } from "../automation/types";
 import { checkAIBudget } from "../billing/checkAIBudget";
 import { isPassiveMode } from "../utils/checkAutomationMode";
@@ -456,6 +457,18 @@ export async function runTransactionMatching(
     console.error(`[TxMatch] Refund originals for ${fileId} failed:`, err);
   }
 
+  // #881 (ADR-0020): a File still unconnected may complete a Combined Match,
+  // which connects by itself when it is the only exact set for its
+  // Transaction and nothing rivals it.
+  let combinedConnected = false;
+  if (autoMatches.length === 0) {
+    try {
+      combinedConnected = (await connectCombinedForFile(db, userId, fileId)).length > 0;
+    } catch (err) {
+      console.error(`[TxMatch] Combined Matches for ${fileId} failed:`, err);
+    }
+  }
+
   const elapsed = Date.now() - t0;
   console.log(
     `[TxMatch] Complete for ${fileData.fileName || fileId}: ` +
@@ -514,7 +527,11 @@ export async function runTransactionMatching(
   const tied = refusals.some((r) => r.tie || r.connected) || connectRun.heldConnected.length > 0;
   const shouldQueuePartnerBatch = Boolean(fileData.partnerId) && autoMatches.length > 0;
   const shouldQueueSingleFileWorker =
-    !fileData.partnerId && autoMatches.length === 0 && !options.nominatedTransactionIds?.length && !tied;
+    !fileData.partnerId &&
+    autoMatches.length === 0 &&
+    !combinedConnected &&
+    !options.nominatedTransactionIds?.length &&
+    !tied;
 
   if (shouldQueuePartnerBatch || shouldQueueSingleFileWorker) {
     // Check AI budget before queuing agentic workers (rule-based scoring above stays free)

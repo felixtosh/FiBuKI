@@ -13,7 +13,9 @@
  * the User's Transactions, Files, Partners, File Connections and Invoices,
  * every active Global Partner, and the ECB reference-rate months. Nothing
  * else: no mail, no API keys, no chat. `extractedText` is dropped unless
- * asked for, because the matcher never reads it and it is the bulk of a File.
+ * asked for, because it is the bulk of a File, except for what the scorer
+ * reads in it: the words naming a Platform (#876) and the bank references
+ * of the set's Transactions it contains.
  *
  * Values travel in the dump wire format (`{ __ts: [s, n] }` for a Timestamp),
  * the same one the W3 migration dump speaks.
@@ -21,6 +23,8 @@
 
 import { serializeDocData, type DocLine } from "../selfhost/dump-format";
 import { decodeWire } from "../selfhost/wire-values";
+import { platformWordsOf } from "../matching/platforms";
+import { MIN_REFERENCE_LENGTH } from "../matching/transactionScoring";
 
 type Db = FirebaseFirestore.Firestore;
 
@@ -50,7 +54,7 @@ export interface ReplaySet {
 
 export interface ExportReplaySetOptions {
   label?: string;
-  /** Keep each File's `extractedText`. Off by default: large and never scored. */
+  /** Keep each File's whole `extractedText`. Off by default: large, and only its Platform words and bank references are scored. */
   keepText?: boolean;
   /**
    * Only the most recent months: a Transaction dated inside them, a File
@@ -127,7 +131,24 @@ export async function exportReplaySet(
     collections[name] = await readCollection(db, name, userId, keep);
   }
   if (!options.keepText) {
-    for (const line of collections.files) delete line.data.extractedText;
+    // The scorer reads two things in the text: the Platforms it names (#876)
+    // and a Transaction's bank reference found in it. Those stay, so the copy
+    // scores as the File does; the rest goes.
+    const references = [
+      ...new Set(
+        collections.transactions
+          .map((line) => (typeof line.data.reference === "string" ? line.data.reference.trim().toLowerCase() : ""))
+          .filter((ref) => ref.length >= MIN_REFERENCE_LENGTH)
+      ),
+    ];
+    for (const line of collections.files) {
+      const text = line.data.extractedText;
+      if (typeof text !== "string") continue;
+      const lower = text.toLowerCase();
+      const kept = [platformWordsOf(text), ...references.filter((ref) => lower.includes(ref))].filter(Boolean);
+      if (kept.length > 0) line.data.extractedText = kept.join(" | ");
+      else delete line.data.extractedText;
+    }
   }
   return {
     version: REPLAY_SET_VERSION,
