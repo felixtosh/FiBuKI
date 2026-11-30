@@ -14,6 +14,7 @@
  * Browser-safe: no imports. The app's `CloudFunctionName` is this type.
  */
 export const CALLABLE_NAMES = [
+  "acceptCombinedMatch",
   "acceptPartialPayment",
   "acceptReceiptOnly",
   "activateBmdExportAddon",
@@ -119,6 +120,7 @@ export const CALLABLE_NAMES = [
   "getAutomations",
   "getBalanceAtDate",
   "getBankAccountsNoLongerInUse",
+  "getCombinedMatches",
   "getCorrection",
   "getFiscalYears",
   "getInvoice",
@@ -178,6 +180,7 @@ export const CALLABLE_NAMES = [
   "refundCountryBackers",
   "regenerateInboundEmailAddress",
   "regenerateInvoicePdf",
+  "rejectCombinedMatch",
   "rejectReconciliation",
   "removeEmailPatternFromPartner",
   "removeNoReceiptCategory",

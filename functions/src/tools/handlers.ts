@@ -139,6 +139,7 @@ import {
   agentSourceInfo,
 } from "./agentConnectChecks";
 import { activityEntry, logActivity } from "../utils/activity";
+import { acceptCombinedMatch, listCombinedMatches, rejectCombinedMatch } from "../matching/combinedMatchOps";
 import {
   bookingAccountTarget,
   parseBookingAccounts,
@@ -176,6 +177,23 @@ export { TOOL_NAMES };
 export type { ToolName };
 
 const db = getFirestore();
+
+/** A Transaction's Combined Matches (#875), amounts in integer cents, without the score breakdown. */
+async function listCombinedMatchesTool(userId: string, args: Record<string, unknown>) {
+  const matches = await listCombinedMatches(db, userId, args.transactionId);
+  return {
+    combinedMatches: matches.map((m) => ({
+      id: m.id,
+      transactionId: m.transactionId,
+      fileIds: m.fileIds,
+      files: m.files,
+      sum: m.sum,
+      currency: m.currency,
+      confidence: m.confidence,
+      matchSources: m.matchSources,
+    })),
+  };
+}
 
 /**
  * Resume a paginated listing after the caller's cursor.
@@ -309,6 +327,12 @@ export async function handleTool(
       return uploadFile(userId, args, caller);
     case "score_file_transaction_match":
       return scoreFileTransactionMatch(userId, args);
+    case "list_combined_matches":
+      return listCombinedMatchesTool(userId, args);
+    case "accept_combined_match":
+      return acceptCombinedMatch(db, userId, args.transactionId, args.fileIds, caller.kind === "agent" ? "agent" : "mcp");
+    case "reject_combined_match":
+      return rejectCombinedMatch(db, userId, args.transactionId, args.fileIds, args.reason, actorOf(caller));
     case "mark_file_as_not_invoice":
       return markFileAsNotInvoice(userId, args);
     case "unmark_file_as_not_invoice":

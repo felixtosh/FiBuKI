@@ -83,3 +83,20 @@ export function readRejectedFileIds(txData: unknown): Set<string> {
 export function isFileRejected(txData: unknown, fileId: string): boolean {
   return readRejectedFileIds(txData).has(fileId);
 }
+
+/**
+ * A Rejection of a Combined Match (#879): the Transaction holds the rejected
+ * set as `rejectedCombinedMatches`, records of `{ fileIds, rejectedAt }`. It
+ * suppresses exactly that set of Files, never one of them alone or another
+ * set. Undo stamps `unrejectedAt`, as for every Rejection.
+ */
+export function isCombinedMatchRejected(txData: unknown, fileIds: string[]): boolean {
+  const records = (txData as { rejectedCombinedMatches?: unknown } | null)?.rejectedCombinedMatches;
+  if (!Array.isArray(records)) return false;
+  const wanted = [...fileIds].sort().join("+");
+  return records.some((record) => {
+    if (!isActiveRejection(record)) return false;
+    const ids = (record as { fileIds?: unknown } | null)?.fileIds;
+    return Array.isArray(ids) && ids.every((id) => typeof id === "string") && [...ids].sort().join("+") === wanted;
+  });
+}

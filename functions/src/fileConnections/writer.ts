@@ -115,9 +115,18 @@ export interface ConnectPair {
    * evidence. `paired` (#571): the File followed its Receipt Link's other
    * File onto the Transaction, past the Coverage gate. `instalment` (#615):
    * one payment of several of the File, on printed evidence (ADR-0013).
+   * `refund_original` (#882, ADR-0010 D9): a paid purchase File on the
+   * refund line of its Partner that gives back its full total, the only
+   * candidate either way.
    */
-  autoConnectReason?: "remainder_same_day" | "paired" | "instalment";
+  autoConnectReason?: "remainder_same_day" | "paired" | "instalment" | "refund_original";
   aiReasoning?: string;
+  /**
+   * The Combined Match this pair is one File of (#875): shared by the File
+   * Connections of the set, so they are findable together. Set only by the
+   * matcher's Combined Match operations, which score the set themselves.
+   */
+  combinedMatchId?: string;
   sourceInfo?: FileConnectionSourceInfo;
   /** A stored label other than the origin's own; only those in CONNECTION_TYPE_LABELS. */
   connectionType?: string;
@@ -137,11 +146,27 @@ export interface ConnectOptions {
    * Refuse a File that already holds a File Connection to another
    * Transaction, decided inside the transaction from the File as stored, so
    * a run that judged the File unconnected cannot connect it once another
-   * run has (#841). A further instalment (#615) and a paired connect (#571)
-   * are exempt, as the matcher exempts them; pairs written in the same
+   * run has (#841). A further instalment (#615), a paired connect (#571)
+   * and a refund's original (#882) are exempt, as the matcher exempts them; pairs written in the same
    * Firestore transaction do not count against each other.
    */
   onlyUnconnectedFile?: boolean;
+  /**
+   * Connect every pair or none (a Combined Match, #875): one refused pair
+   * leaves all of them unconnected, the others refused as `locked`. At most
+   * CONNECT_CHUNK pairs, so they share one Firestore transaction.
+   */
+  allOrNothing?: boolean;
+}
+
+export const ALL_OR_NOTHING_MESSAGE =
+  "Not connected: another File of the same set was refused, and the set connects all or nothing.";
+
+/** Carries a chunk's planned outcomes out of a transaction an `allOrNothing` connect aborts. */
+class AllOrNothingRefused extends Error {
+  constructor(readonly outcomes: ConnectOutcome[]) {
+    super("all-or-nothing connect refused");
+  }
 }
 
 export type RefusalReason =
@@ -222,12 +247,34 @@ export async function connectFiles(
 
   const prepared = await prepareConnects(db, userId, work.map((w) => w.pair), options);
 
+  if (options.allOrNothing && work.length > CONNECT_CHUNK) {
+    throw new HttpsError("invalid-argument", `At most ${CONNECT_CHUNK} pairs connect all or nothing`);
+  }
+
   const connected: ConnectedPair[] = [];
   for (let i = 0; i < work.length; i += CONNECT_CHUNK) {
     const chunk = work.slice(i, i + CONNECT_CHUNK);
-    const plan = await db.runTransaction((tx) =>
-      planConnects(tx, db, userId, chunk.map((w) => w.pair), options, prepared)
-    );
+    let plan: ConnectPlan;
+    try {
+      plan = await db.runTransaction(async (tx) => {
+        const planned = await planConnects(tx, db, userId, chunk.map((w) => w.pair), options, prepared);
+        // Throwing inside the transaction writes none of the chunk.
+        if (options.allOrNothing && planned.outcomes.some((o) => o.status === "refused")) {
+          throw new AllOrNothingRefused(planned.outcomes);
+        }
+        return planned;
+      });
+    } catch (err) {
+      if (!(err instanceof AllOrNothingRefused)) throw err;
+      chunk.forEach((w, j) => {
+        const o = err.outcomes[j];
+        outcomes[w.index] =
+          o.status === "refused"
+            ? o
+            : refusal(o.fileId, o.transactionId, "locked", "failed-precondition", ALL_OR_NOTHING_MESSAGE);
+      });
+      return outcomes;
+    }
     chunk.forEach((w, j) => {
       outcomes[w.index] = plan.outcomes[j];
     });
@@ -371,7 +418,7 @@ async function prepareConnects(
   if (options.origin === "suggestion") {
     for (const pair of pairs) {
       const file = files.get(pair.fileId);
-      if (!file || !txs.has(pair.transactionId)) continue;
+      if (!file || !txs.has(pair.transactionId) || pair.combinedMatchId) continue;
       const stored = storedSuggestion(file, pair.transactionId);
       if (stored) continue;
       try {
@@ -650,7 +697,10 @@ async function planConnects(
       continue;
     }
 
-    const exempt = pair.autoConnectReason === "instalment" || pair.autoConnectReason === "paired";
+    const exempt =
+      pair.autoConnectReason === "instalment" ||
+      pair.autoConnectReason === "paired" ||
+      pair.autoConnectReason === "refund_original";
     const onAnother = (storedTransactionIds.get(fileId) ?? []).some((id) => id !== transactionId);
     if (options.onlyUnconnectedFile && !exempt && onAnother) {
       outcomes.push(refusal(fileId, transactionId, "locked", "failed-precondition", FILE_ALREADY_CONNECTED_MESSAGE));
@@ -775,7 +825,10 @@ async function planConnects(
 
     let confidence: number | null = pair.matchConfidence ?? null;
     let matchSources: unknown = pair.matchSources;
-    if (origin === "suggestion") {
+    // A Combined Match (#875) is scored as a set by the matcher, on the
+    // server, before it gets here: its pairs carry that score, not the
+    // single pair's.
+    if (origin === "suggestion" && !pair.combinedMatchId) {
       // The server never takes a score from the client.
       const evidence = stored
         ? { confidence: stored.confidence ?? null, matchSources: stored.matchSources ?? null }
@@ -812,6 +865,7 @@ async function planConnects(
     if (matchSources != null) record.matchSources = matchSources;
     if (pair.scoreBreakdown != null) record.scoreBreakdown = pair.scoreBreakdown;
     if (pair.autoConnectReason) record.autoConnectReason = pair.autoConnectReason;
+    if (pair.combinedMatchId) record.combinedMatchId = pair.combinedMatchId;
     if (pair.aiReasoning) record.aiReasoning = pair.aiReasoning;
     for (const key of SOURCE_INFO_FIELDS) {
       const value = pair.sourceInfo?.[key];

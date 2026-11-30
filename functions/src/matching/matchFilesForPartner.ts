@@ -28,6 +28,7 @@ import { isOutstandingMatch } from "./transactionScoring";
 import { SCORING_CONFIG } from "./transactionScoring";
 import { toDateSafe } from "../utils/toDateSafe";
 import { automationScope } from "../fiscalYears/settings";
+import { connectRefundOriginals } from "./refundConnect";
 
 const db = getFirestore();
 
@@ -250,12 +251,24 @@ export async function matchFilesForPartnerInternal(
   // Filter to transactions without files (or without noReceiptCategoryId),
   // dated in the open stretch (#803): auto-connect leaves closed years alone.
   const scope = automationScope(db, userId);
-  const unfiledTransactions = await scope.openTransactions(transactions.filter((doc) => {
+  const openTransactions = await scope.openTransactions(transactions.filter((doc) => {
     const data = doc.data();
     const hasFiles = data.fileIds && data.fileIds.length > 0;
     const hasNoReceiptCategory = !!data.noReceiptCategoryId;
     return !hasFiles && !hasNoReceiptCategory;
   }));
+
+  // D9 (#882): a money-in line with no credit note takes its original
+  // purchase File by the refund rule, judged first so the scored pass below
+  // leaves a line that took one alone.
+  const refunded = new Set(
+    await connectRefundOriginals(
+      db,
+      userId,
+      openTransactions.filter((doc) => (doc.data().amount ?? 0) > 0)
+    )
+  );
+  const unfiledTransactions = openTransactions.filter((doc) => !refunded.has(doc.id));
 
   if (unfiledTransactions.length === 0) {
     console.log(`No unfiled transactions for partner ${partnerName}`);

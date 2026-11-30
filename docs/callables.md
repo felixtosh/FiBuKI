@@ -83,6 +83,7 @@ A Transaction dated in the Closed stretch (#794, ADR-0018) is refused by every e
 - `connectFileToTransactionCallable` - Connect file to transaction. Takes the Connection Origin (`manual`, `suggestion`, `agent`, `auto`); an accepted suggestion sends no score, the server reads the stored one
 - `disconnectFileFromTransactionCallable` - Disconnect file from transaction
 - `refreshTransactionMatchesCallable` - Run the matcher on one File ("refresh matches"); it auto-connects under the upload trigger's rules
+- `getCombinedMatchesCallable` / `acceptCombinedMatchCallable` / `rejectCombinedMatchCallable` (`getCombinedMatches`, `acceptCombinedMatch`, `rejectCombinedMatch`) - A Transaction's Combined Matches (#875, #879), asked of the matcher on every read and never stored. Accept re-runs the matcher and connects only a set it proposes now, at its score, one File Connection per File (origin `suggestion`, MCP's `accept_combined_match` `mcp` or `agent`) sharing a `combinedMatchId`. Reject stores the set on the Transaction (`rejectedCombinedMatches`, built in `files/dismissSuggestionOps.ts` beside the pair Rejection), refused in the Closed stretch; nothing is written on the Files. MCP's `list_combined_matches` and `reject_combined_match` go through the same operations (`matching/combinedMatchOps.ts`)
 
 **File Connections have one writer** (`functions/src/fileConnections/`, #612): connect,
 Unlink and the bulk removals (deleting a File, deleting Transactions with their bank

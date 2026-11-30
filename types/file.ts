@@ -1029,9 +1029,12 @@ export interface FileConnection {
    * `instalment` (#615): one payment of several of the File, its amount a
    * printed instalment or the exact close of the File's Outstanding amount —
    * see [ADR-0013](../docs/adr/0013-an-instalment-auto-connects-only-on-printed-evidence.md).
+   * `refund_original` (#882): a paid purchase File on its Partner's refund
+   * line, which gives back its full total and has no other candidate — see
+   * [ADR-0010](../docs/adr/0010-an-invoice-correction-is-filed-only-with-its-original.md) (D9).
    * Absent on every other Connection, including a full-amount auto-connect.
    */
-  autoConnectReason?: "remainder_same_day" | "paired" | "instalment";
+  autoConnectReason?: "remainder_same_day" | "paired" | "instalment" | "refund_original";
 
   /** Score breakdown by factor (amount, date, partner, iban, reference, hint) */
   scoreBreakdown?: {

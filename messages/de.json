@@ -628,6 +628,14 @@
       "transactionCorrectedBy": "Korrigiert durch",
       "failed": "Das hat nicht geklappt: {message}"
     },
+    "combinedMatch": {
+      "title": "Sammelvorschlag",
+      "count": "{count} Belege",
+      "sum": "Zusammen {sum}",
+      "accept": "Alle zuordnen",
+      "reject": "Nicht diese Belege",
+      "failed": "Das hat nicht geklappt: {message}"
+    },
     "receiptLink": {
       "label": "Zahlungsbeleg",
       "receiptFor": "Zahlungsbeleg zur Rechnung",

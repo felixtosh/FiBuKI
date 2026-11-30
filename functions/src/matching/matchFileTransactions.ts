@@ -46,6 +46,7 @@ import { runCorrectionCheck } from "../corrections/correctionOps";
 import { runReceiptPairCheck } from "../receiptPairs/receiptPairOps";
 import { isHandCorrectionWrite } from "../fileFacts/factChange";
 import { rescoreFileSuggestions } from "./rescoreFileSuggestions";
+import { connectRefundsForFile } from "./refundConnect";
 import { AutomationMeta } from "../automation/types";
 import { checkAIBudget } from "../billing/checkAIBudget";
 import { isPassiveMode } from "../utils/checkAutomationMode";
@@ -445,6 +446,15 @@ export async function runTransactionMatching(
   }
 
   await markComplete(suggestions);
+
+  // D9 (#882): once a purchase File is paid, its Partner's refund lines are
+  // judged from their side; the one that takes it back in full with no other
+  // candidate connects it, the rest are stored as suggestions.
+  try {
+    await connectRefundsForFile(db, userId, fileId);
+  } catch (err) {
+    console.error(`[TxMatch] Refund originals for ${fileId} failed:`, err);
+  }
 
   const elapsed = Date.now() - t0;
   console.log(

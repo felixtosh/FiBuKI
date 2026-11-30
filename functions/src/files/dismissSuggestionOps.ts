@@ -16,6 +16,7 @@ import {
   isActiveDismissal,
   isTransactionDismissed,
 } from "../matching/dismissedTransactions";
+import { isCombinedMatchRejected } from "../matching/rejectedFiles";
 
 /** Free text stored with a rejection. Longer than this is refused, not truncated. */
 export const MAX_DISMISSAL_REASON_LENGTH = 500;
@@ -237,5 +238,43 @@ export function buildUndismissSuggestionUpdates(
       updatedAt: FieldValue.serverTimestamp(),
     },
     wasDismissed: true,
+  };
+}
+
+/** One rejected Combined Match on its Transaction (#879): the set of Files, sorted. */
+export interface RejectedCombinedMatchEntry {
+  fileIds: string[];
+  rejectedAt: unknown;
+  confidence?: number | null;
+  reason?: string | null;
+  unrejectedAt?: unknown;
+}
+
+/**
+ * Rejecting a Combined Match (#879) records the set on its Transaction, the
+ * Transaction plus the File ids, and nothing on its Files: each File can
+ * still pair with the Transaction alone or in another set. Rejecting a set
+ * that is already rejected writes nothing (`updates` empty).
+ */
+export function buildRejectCombinedMatchUpdates(
+  txData: { rejectedCombinedMatches?: unknown },
+  fileIds: string[],
+  confidence: number | null,
+  reason?: string | null
+): { updates: Record<string, unknown>; alreadyRejected: boolean } {
+  if (isCombinedMatchRejected(txData, fileIds)) return { updates: {}, alreadyRejected: true };
+  const records = Array.isArray(txData.rejectedCombinedMatches)
+    ? (txData.rejectedCombinedMatches as RejectedCombinedMatchEntry[])
+    : [];
+  const set = [...fileIds].sort();
+  const entry: RejectedCombinedMatchEntry = {
+    fileIds: set,
+    rejectedAt: Timestamp.now(),
+    confidence,
+    reason: reason ?? null,
+  };
+  return {
+    updates: { rejectedCombinedMatches: [...records, entry], updatedAt: FieldValue.serverTimestamp() },
+    alreadyRejected: false,
   };
 }

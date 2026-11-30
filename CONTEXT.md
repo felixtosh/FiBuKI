@@ -524,6 +524,20 @@ _Deutsch_: Vorschlag
 _Avoid_: link, hit, candidate
 _Avoid (de)_: Treffer, Zuordnung (that is the **File Connection**)
 
+**Combined Match**:
+A Match between a set of two or more Files and one Transaction: unconnected Files on the
+Transaction's side, dated from 30 days before to 7 days after it, whose payment totals add
+up to its amount to the cent (a Receipt and the invoice it pays count once). A proposal,
+like a Match, shown and accepted as one: accepting it creates one File Connection per File.
+Proposed only for a Transaction that holds no File yet and that no single File matches
+exactly; a Transaction already partly documented takes further Files through the
+**Remainder**. A Rejection of one names the set and suppresses exactly that set: each of its
+Files can still pair with the Transaction alone or in another set.
+_Deutsch_: Sammelvorschlag
+_Avoid_: split match, multi-match, bundle, group
+_Avoid (de)_: Sammelbuchung (that is the bank line), Sammelbeleg (one File holding several
+documents)
+
 **Match Source**:
 One reason a Match scored: IBAN, VAT ID, website, email domain, name, learned pattern, or
 manual. Evidence, not a channel.
@@ -637,7 +651,8 @@ _Avoid (de)_: Teilrechnung (that is a document of its own), Tranche
 **Rejection**:
 The standing "this File and this Transaction do not belong together", whoever recorded it
 — a click, an agent, an MCP call. Survives re-scoring and re-extraction; a rejected pair
-is never proposed again. One list, one shape, one writer.
+is never proposed again. One list, one shape, one writer. A rejected **Combined Match** is
+held on its Transaction as the set of File ids, and suppresses only that set.
 _Deutsch_: Ablehnung (the act: ablehnen)
 _Avoid_: dismissal, ignore, hide, snooze. (Stored as `dismissedTransactions` on the file;
 the rename is deferred — see

@@ -183,6 +183,12 @@ export interface ScoreBreakdown {
    * prints instalments. The stored day, as `YYYY-MM-DD`.
    */
   scoredAgainstDueDate?: string;
+  /**
+   * Present only on a refund's original (#882, ADR-0010 D9): a purchase File
+   * proposed for a money-in line of its Partner, not scored by this core.
+   * "full" gives back the File's total, "partial" one of its line items.
+   */
+  refundOriginal?: "full" | "partial";
 }
 
 export interface TransactionPreview {
