@@ -25,6 +25,7 @@ import { connectFileToNewTransaction, FILE_ALREADY_CONNECTED_MESSAGE } from "../
 import { cashPaymentDefaultsFromFile } from "./cashPaymentDefaults";
 import { assertNotClosed, assertTracked } from "../fiscalYears/fiscalYears";
 import { toDateSafe } from "../utils/toDateSafe";
+import { templateFitsAmount } from "../noReceiptCategories/templates";
 
 type Db = FirebaseFirestore.Firestore;
 
@@ -635,6 +636,20 @@ export async function correctCashPayment(
     changes.push(next.description ? `description "${next.description}"` : "description cleared");
   }
   if (changes.length === 0) return { changed: false };
+
+  // A money-in-only category (#883) does not follow the row into money out:
+  // the User takes the category off first.
+  if (update.amount !== undefined && data.noReceiptCategoryId) {
+    const templateId =
+      data.noReceiptCategoryTemplateId ??
+      (await db.collection("noReceiptCategories").doc(String(data.noReceiptCategoryId)).get()).data()?.templateId;
+    if (!templateFitsAmount(templateId, update.amount)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Its category is for money in only. Remove the category before turning this Cash Payment into money out."
+      );
+    }
+  }
 
   // A Closed stretch (#794) refuses the correction, and a move into one; no move goes before Tracked From.
   if (update.date) await assertTracked(db, userId, [toDateSafe(update.date)], "This Cash Payment");

@@ -26,6 +26,7 @@ import {
 import { connectFileToTransactionCallable } from "../files/connectFileToTransaction";
 import { updateTransactionCallable } from "../transactions/updateTransaction";
 import { TOOL_DEFINITIONS } from "../tools/definitions";
+import { assignNoReceiptCategoryToTransaction, seedCategories } from "../noReceiptCategories/categories";
 
 const db = getFirestore();
 const USER = "cash-user";
@@ -272,6 +273,48 @@ describe("what a correction or a delete is refused on", () => {
     await expect(remove({ transactionId })).rejects.toMatchObject({ code: "failed-precondition" });
 
     expect(await stored(transactionId)).toEqual(before);
+  });
+
+  /** The User's category made from a template, assigned to the row by hand. */
+  async function withCategory(transactionId: string, templateId: string): Promise<string> {
+    await seedCategories(db as never, USER);
+    const found = await db
+      .collection("noReceiptCategories")
+      .where("userId", "==", USER)
+      .where("templateId", "==", templateId)
+      .get();
+    const categoryId = found.docs[0].id;
+    await assignNoReceiptCategoryToTransaction(db as never, USER, { transactionId, categoryId, matchedBy: "manual" });
+    await drainTriggers();
+    return categoryId;
+  }
+
+  it("refuses turning money in into money out while it has a money-in-only category, and changes nothing", async () => {
+    const sourceId = await cashBox();
+    const transactionId = await addByHand({ sourceId, date: "2026-07-06", amount: 25000, name: "Flugentschädigung" });
+    await withCategory(transactionId, "compensation-grants");
+    const before = await stored(transactionId);
+
+    await expect(correct({ transactionId, amount: -25000 })).rejects.toMatchObject({
+      code: "failed-precondition",
+      message: expect.stringContaining("money in only"),
+    });
+
+    expect(await stored(transactionId)).toEqual(before);
+  });
+
+  it("still corrects a money-in-only row that stays money in, and flips the sign under any other category", async () => {
+    const sourceId = await cashBox();
+    const income = await addByHand({ sourceId, date: "2026-07-06", amount: 25000, name: "Flugentschädigung" });
+    await withCategory(income, "compensation-grants");
+    const fee = await addByHand({ sourceId, date: "2026-07-06", amount: -500, name: "Spesen" });
+    await withCategory(fee, "bank-fees");
+
+    await correct({ transactionId: income, amount: 40000 });
+    await correct({ transactionId: fee, amount: 500 });
+
+    expect(await stored(income)).toMatchObject({ amount: 40000 });
+    expect(await stored(fee)).toMatchObject({ amount: 500 });
   });
 
   it("refuses a hand row whose Bank Account is no longer a Cash Box, and changes nothing", async () => {
