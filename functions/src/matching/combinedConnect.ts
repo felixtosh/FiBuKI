@@ -13,7 +13,7 @@
  */
 
 import { connectFiles } from "../fileConnections/writer";
-import { combinedLinesFor, selectCombinedConnect } from "./matcher";
+import { combinedLinesFor, loadCombinedMatchView, selectCombinedConnect, type CombinedMatchView } from "./matcher";
 
 type Db = FirebaseFirestore.Firestore;
 type TxDoc = { id: string; data(): FirebaseFirestore.DocumentData | undefined };
@@ -25,11 +25,14 @@ type TxDoc = { id: string; data(): FirebaseFirestore.DocumentData | undefined };
  */
 export async function connectCombinedMatches(db: Db, userId: string, txDocs: TxDoc[]): Promise<string[]> {
   const connected: string[] = [];
+  // The User's Files are read once, and again after each set connects.
+  let view: CombinedMatchView | null = null;
   for (const txDoc of txDocs) {
     // Read as stored now: an earlier line of this run may have changed it.
     const fresh = await db.collection("transactions").doc(txDoc.id).get();
     if (!fresh.exists || fresh.data()?.userId !== userId) continue;
-    const { pick, refusal, matches } = await selectCombinedConnect(db, userId, fresh);
+    view ??= await loadCombinedMatchView(db, userId);
+    const { pick, refusal, matches } = await selectCombinedConnect(db, userId, fresh, view);
     if (!pick) {
       if (refusal && matches.length > 0) {
         console.log(`[Combined] Suggestion only for ${txDoc.id} at ${matches[0].confidence}% (${refusal})`);
@@ -52,6 +55,7 @@ export async function connectCombinedMatches(db: Db, userId: string, txDocs: TxD
       // it since, a Rejection landed) leaves every File unconnected.
       { origin: "auto", onlyUnconnectedFile: true, allOrNothing: true }
     );
+    view = null;
     if (outcomes.every((o) => o.status === "connected")) {
       console.log(
         `[Combined] Connected ${pick.fileIds.length} Files to ${pick.transactionId} at ${pick.confidence}% (the only exact set)`

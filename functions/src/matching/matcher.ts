@@ -1787,6 +1787,16 @@ export interface CombinedMatchView {
   files?: CombinedFile[];
 }
 
+/**
+ * The User's Files as stored, for a caller that judges several Transactions
+ * in a row (`selectCombinedConnect`) and reads them once. Read again after a
+ * write.
+ */
+export async function loadCombinedMatchView(db: Db, userId: string): Promise<CombinedMatchView> {
+  const snapshot = await db.collection("files").where("userId", "==", userId).get();
+  return { files: snapshot.docs.map((doc) => ({ id: doc.id as string, data: doc.data() })) };
+}
+
 /** The User's live, matchable Files: what every Combined Match search of one run is built from. */
 async function combinedFilesOf(db: Db, userId: string, view?: CombinedMatchView): Promise<CombinedFile[]> {
   const raw =
