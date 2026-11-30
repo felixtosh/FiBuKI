@@ -105,6 +105,23 @@ describe("#880: a Platform is learned from the User's own connections", () => {
     expect((await recordOf("f-3", "t-3"))?.scoreBreakdown?.platform).toBe("Amazon");
   });
 
+  it("is learned for the taught Partner only, never for a File that mentions the Platform in its text (#889)", async () => {
+    await seedTaught("manual");
+    await seedPartner("p-huber", "Elektro Huber e.U.");
+    await seedFile("f-huber", {
+      extractedAmount: 2399,
+      extractedDate: day("2025-06-10"),
+      extractedPartner: "Elektro Huber e.U.",
+      extractedText: "Rechnung\nAmazon Basics Kabel, wie bei Kleiner Versandhandel GmbH",
+      partnerId: "p-huber",
+    });
+
+    await refresh("f-huber");
+
+    expect(await connectedLines("f-huber")).toEqual([]);
+    expect((await suggestionsOf("f-huber"))[0]?.matchSources ?? []).not.toContain("platform");
+  });
+
   it("one connection is not yet a pattern", async () => {
     await seedTaught("manual");
     await unlinkFile(db, ME, { fileId: "f-2", transactionId: "t-2" });

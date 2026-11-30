@@ -7,7 +7,9 @@ A Transaction's Partner is the **payee**: the business the money went to, as the
 line identifies it. A File's Partner stays the supplier, the business that did the work
 (ADR-0003). Connecting a File never overwrites a Transaction's Partner. It may fill an
 empty one, and only when every File connected to the Transaction names the same Partner.
-A Partner the User set on the Transaction by hand is never changed by a File.
+A Partner the User set on the Transaction by hand is never changed by a File. A Platform's
+charge is never filled from its Files: their Partner is the seller the Platform collected
+for ([ADR-0019](0019-a-platform-matches-the-receipts-sold-through-it.md)).
 
 Nothing flows the other way. A File without a Partner is not given the Transaction's: the
 payee is not evidence of the supplier. That File waits for Partner matching or a person.

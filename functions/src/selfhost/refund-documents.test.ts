@@ -367,3 +367,176 @@ describe("case 1: a refund with no credit note gets its original purchase File (
     expect(await suggestedLines("f-order")).toEqual([]);
   });
 });
+
+const AMAZON_EU = { name: "Amazon EU S.à r.l.", vatId: "LU20260743", address: null };
+
+describe("#888: a Platform's refund line gets the seller's document", () => {
+  beforeEach(async () => {
+    await seedPartner("p-amzn", "Amazon", ["AMZN Mktp DE"]);
+    await seedPartner("p-seller", "Shenzhen Lianchuang Trading Co., Ltd.");
+  });
+
+  /** A marketplace seller's receipt Amazon wrote in the seller's name, on the AMZN Mktp charge it paid. */
+  async function seedPaidSellerOrder(fileId: string, chargeId: string, date: string, amount: number, extra = {}) {
+    await seedFile(fileId, {
+      extractedAmount: amount,
+      extractedVatAmount: Math.round(amount / 6),
+      extractedVatPercent: 20,
+      extractedDate: day(date),
+      extractedPartner: "Shenzhen Lianchuang Trading Co., Ltd.",
+      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nAusgestellt von Amazon EU S.à r.l.",
+      extractedInvoicingAgent: AMAZON_EU,
+      partnerId: "p-seller",
+      transactionMatchComplete: true,
+      ...extra,
+    });
+    await seedLine(chargeId, date, -amount, { name: `AMZN Mktp DE*${chargeId}`, partnerId: "p-amzn" });
+    await connectFile(db, ME, { fileId, transactionId: chargeId }, { origin: "manual" });
+  }
+
+  const txDoc = (id: string) => db.collection("transactions").doc(id).get();
+
+  it("offers an Amazon refund line the seller's paid receipt, giving the Platform as the reason", async () => {
+    await seedPaidSellerOrder("f-seller", "t-charge", "2025-11-13", 3008);
+    await seedLine("t-refund", "2025-12-11", 3008, { name: "AMZN Mktp DE", partnerId: "p-amzn" });
+
+    const [original] = await refundOriginalsFor(db as never, ME, await txDoc("t-refund"));
+
+    expect(original?.match.fileId).toBe("f-seller");
+    expect(original?.fit).toBe("full");
+    expect(original?.match.matchSources).toContain("platform");
+    expect(original?.match.matchSources).not.toContain("partner");
+    expect(original?.match.breakdown.platform).toBe("Amazon");
+  });
+
+  it("connects the only seller receipt at the refund's full amount by itself, and the UVA reverses its Vorsteuer", async () => {
+    await seedPaidSellerOrder("f-seller", "t-charge", "2025-11-13", 3008);
+    await seedLine("t-refund", "2025-12-11", 3008, { name: "AMZN Mktp DE", partnerId: "p-amzn" });
+
+    await matchFilesForPartnerInternal(ME, "p-amzn");
+
+    expect(await connectedLines("f-seller")).toEqual(["t-charge", "t-refund"]);
+    const record = (await connectionsOf("f-seller")).find((c) => c.transactionId === "t-refund");
+    expect(record).toMatchObject({ connectionType: "auto_matched", autoConnectReason: "refund_original" });
+    expect(record?.matchSources).toContain("platform");
+    expect((await fileOf("f-seller")).partnerId).toBe("p-seller");
+    expect((await lineOf("t-refund")).partnerId).toBe("p-amzn");
+    expect(await kz067Of("t-refund", 4)).toBe(-501);
+  });
+
+  it("connects it from the receipt's side too, when the receipt is matched after the refund arrived", async () => {
+    await seedFile("f-seller", {
+      extractedAmount: 3008,
+      extractedVatAmount: 501,
+      extractedVatPercent: 20,
+      extractedDate: day("2025-11-13"),
+      extractedPartner: "Shenzhen Lianchuang Trading Co., Ltd.",
+      extractedText: "Verkauft von Shenzhen Lianchuang Trading Co., Ltd.\nAusgestellt von Amazon EU S.à r.l.",
+      extractedInvoicingAgent: AMAZON_EU,
+      partnerId: "p-seller",
+    });
+    await seedLine("t-charge", "2025-11-14", -3008, { name: "AMZN Mktp DE*482T24AF5", partnerId: "p-amzn" });
+    await seedLine("t-refund", "2025-12-11", 3008, { name: "AMZN Mktp DE", partnerId: "p-amzn" });
+
+    await refresh("f-seller");
+
+    expect(await connectedLines("f-seller")).toEqual(["t-charge", "t-refund"]);
+  });
+
+  it("finds the receipt of a seller the User always pays through Amazon, though it names no Platform (#880)", async () => {
+    const plain = {
+      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nHülle für Amazon Echo",
+      extractedInvoicingAgent: null,
+    };
+    await seedPaidSellerOrder("f-old-1", "t-old-1", "2025-10-01", 1299, plain);
+    await seedPaidSellerOrder("f-old-2", "t-old-2", "2025-10-08", 4550, plain);
+    await seedPaidSellerOrder("f-seller", "t-charge", "2025-11-13", 3008, plain);
+    await seedLine("t-refund", "2025-12-11", 3008, { name: "AMZN Mktp DE", partnerId: "p-amzn" });
+
+    const originals = await refundOriginalsFor(db as never, ME, await txDoc("t-refund"));
+
+    expect(originals.map((o) => o.match.fileId)).toEqual(["f-seller"]);
+    expect(originals[0].match.breakdown.platform).toBe("Amazon");
+  });
+
+  it("learns no Platform from a Partner another User owns, as the purchase side does not (#411)", async () => {
+    await db.collection("partners").doc("p-seller").set({ userId: "someone-else", name: "Shenzhen Lianchuang", aliases: [] });
+    const plain = {
+      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nHülle für Amazon Echo",
+      extractedInvoicingAgent: null,
+    };
+    await seedPaidSellerOrder("f-old-1", "t-old-1", "2025-10-01", 1299, plain);
+    await seedPaidSellerOrder("f-old-2", "t-old-2", "2025-10-08", 4550, plain);
+    await seedPaidSellerOrder("f-seller", "t-charge", "2025-11-13", 3008, plain);
+    await seedLine("t-refund", "2025-12-11", 3008, { name: "AMZN Mktp DE", partnerId: "p-amzn" });
+
+    expect(await refundOriginalsFor(db as never, ME, await txDoc("t-refund"))).toEqual([]);
+  });
+
+  it("finds a driver company's receipt for an Uber refund line that has no Partner", async () => {
+    await seedPartner("p-taxi", "Taxi Muster GmbH");
+    await seedFile("f-ride", {
+      extractedAmount: 1870,
+      extractedDate: day("2025-07-03"),
+      extractedPartner: "Taxi Muster GmbH",
+      extractedInvoicingAgent: { name: "Uber B.V.", vatId: "NL852071589B01", address: null },
+      partnerId: "p-taxi",
+    });
+    await seedLine("t-ride", "2025-07-04", -1870, { name: "UBR* PENDING.UBER.COM" });
+    await connectFile(db, ME, { fileId: "f-ride", transactionId: "t-ride" }, { origin: "manual" });
+    await seedLine("t-back", "2025-07-09", 1870, { name: "UBR* PENDING.UBER.COM" });
+
+    const offered = await filesForTransaction(db, ME, await txDoc("t-back"));
+
+    const match = offered.matches.find((m) => m.fileId === "f-ride");
+    expect(match?.matchSources).toContain("platform");
+    expect(match?.breakdown.platform).toBe("Uber");
+  });
+
+  it("suggests both of two seller receipts at the refund's amount and connects neither", async () => {
+    await seedPaidSellerOrder("f-a", "t-a", "2025-11-01", 3008);
+    await seedPaidSellerOrder("f-b", "t-b", "2025-11-20", 3008);
+    await seedLine("t-refund", "2025-12-11", 3008, { name: "AMZN Mktp DE", partnerId: "p-amzn" });
+
+    await matchFilesForPartnerInternal(ME, "p-amzn");
+
+    expect(await connectedLines("f-a")).toEqual(["t-a"]);
+    expect(await connectedLines("f-b")).toEqual(["t-b"]);
+    expect(await suggestedLines("f-a")).toEqual(["t-refund"]);
+    expect(await suggestedLines("f-b")).toEqual(["t-refund"]);
+  });
+
+  it("connects a seller's credit note to the Amazon refund line by itself, naming the Platform", async () => {
+    await seedPaidSellerOrder("f-seller", "t-charge", "2025-11-13", 3008);
+    await seedFile("f-credit", {
+      extractedAmount: -3008,
+      extractedVatAmount: -501,
+      extractedVatPercent: 20,
+      extractedDate: day("2025-12-10"),
+      extractedSelfDesignation: "Gutschrift",
+      extractedPartner: "Shenzhen Lianchuang Trading Co., Ltd.",
+      extractedText: "Gutschrift\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nAusgestellt von Amazon EU S.à r.l.",
+      extractedInvoicingAgent: AMAZON_EU,
+      partnerId: "p-seller",
+      correctionLink: { fileId: "f-seller", setBy: "auto" },
+    });
+    await seedLine("t-refund", "2025-12-11", 3008, { name: "AMZN Mktp DE", partnerId: "p-amzn" });
+
+    await refresh("f-credit");
+
+    expect(await connectedLines("f-credit")).toEqual(["t-refund"]);
+    expect((await connectionsOf("f-credit"))[0]?.matchSources).toContain("platform");
+    expect(await connectedLines("f-seller")).toEqual(["t-charge"]);
+  });
+
+  it("keeps a refund line whose payee is no Platform to its own Partner's Files", async () => {
+    await seedPaidSellerOrder("f-seller", "t-charge", "2025-11-13", 3008);
+    await seedPartner("p-topaz", "Topaz Labs", ["TOPAZ LABS SOFTWARE"]);
+    await seedLine("t-topaz-back", "2025-12-11", 3008, { name: "TOPAZ LABS SOFTWARE", partnerId: "p-topaz" });
+
+    expect(await refundOriginalsFor(db as never, ME, await txDoc("t-topaz-back"))).toEqual([]);
+    await refresh("f-seller");
+    expect(await connectedLines("f-seller")).toEqual(["t-charge"]);
+    expect(await suggestedLines("f-seller")).not.toContain("t-topaz-back");
+  });
+});

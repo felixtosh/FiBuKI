@@ -7,7 +7,7 @@
  * and the File Partner match. One answer, whichever of them runs last.
  */
 
-import { payeeFillFromFiles, type FilePartnerRef, type PayeeFill } from "./payeeRule";
+import { payeeFillFromFiles, payeeLineOf, type FilePartnerRef, type PayeeFill } from "./payeeRule";
 import { recordedFill } from "../matching/partnerProvenance";
 
 export interface PayeeFillOptions {
@@ -49,6 +49,6 @@ export async function payeeFillForTransaction(
 
   // The fill carries its record, so removing one of these Files can derive
   // the Partner again (#584).
-  const fill = payeeFillFromFiles(transaction, files);
+  const fill = payeeFillFromFiles(payeeLineOf(transaction), files);
   return fill ? recordedFill(fill) : null;
 }

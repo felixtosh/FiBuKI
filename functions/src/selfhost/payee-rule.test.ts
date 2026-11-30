@@ -15,6 +15,7 @@ import { __resetTriggerShim } from "./trigger-shim";
 
 // REAL application code, unmodified:
 import { handleTool } from "../tools/handlers";
+import { payeeFillFromFiles, payeeLineOf } from "../partners/payeeRule";
 import { connectFileToTransactionCallable } from "../files/connectFileToTransaction";
 import { matchFilePartner } from "../matching/matchFilePartner";
 
@@ -24,6 +25,8 @@ const USER = "stefan-test";
 interface Scenario {
   /** The Transaction before the File arrives. */
   tx: { partnerId?: string; partnerMatchedBy?: string };
+  /** The bank line's text; a supplier's own transfer unless a case says otherwise. */
+  name?: string;
   /** Files already on the Transaction, by their Partner. */
   others?: Array<string | null>;
   /** The arriving File's Partner. */
@@ -47,7 +50,7 @@ async function seedTransaction(s: Scenario, extraFileIds: string[] = []) {
   await db.collection("transactions").doc("t-1").set({
     userId: USER,
     amount: -2020,
-    name: "AMAZON MARKETPLACE",
+    name: s.name ?? "HETZNER ONLINE GMBH",
     ...s.tx,
     fileIds: [...otherIds, ...extraFileIds],
   });
@@ -146,6 +149,48 @@ describe.each(WRITERS)("the payee rule through %s", (_name, write) => {
   it("leaves it empty while another File has no Partner yet", async () => {
     await write({ tx: {}, others: [null], filePartnerId: "p-seller-hk" });
     expect((await tx()).partnerId ?? null).toBeNull();
+  });
+});
+
+// #887: a Platform collects the payment for the seller or driver company
+// that did the work (ADR-0019). Its charge never takes that seller as its
+// Partner, or the next Platform line is matched against one seller.
+describe.each(WRITERS)("a Platform charge without a Partner, through %s", (_name, write) => {
+  it.each([
+    ["an Amazon marketplace line", "AMZN Mktp DE*2K4LX81"],
+    ["an Uber ride", "UBR* PENDING.UBER.COM"],
+    ["an Opodo booking", "OPODO LTD"],
+  ])("does not take the File's seller on %s", async (_case, name) => {
+    await write({ tx: {}, name, filePartnerId: "p-seller-hk" });
+    const after = await tx();
+    expect(after.partnerId ?? null).toBeNull();
+    const history = (after.automationHistory ?? []) as Array<Record<string, unknown>>;
+    expect(history.filter((e) => e.type === "partner_assigned")).toEqual([]);
+  });
+
+  it("does not take the seller even when every File names it", async () => {
+    await write({ tx: {}, name: "AMZN Mktp DE*2K4LX81", others: ["p-seller-hk"], filePartnerId: "p-seller-hk" });
+    expect((await tx()).partnerId ?? null).toBeNull();
+  });
+
+  it("keeps the Platform it already has", async () => {
+    await write({ tx: { partnerId: "p-amazon", partnerMatchedBy: "auto" }, name: "AMZN Mktp DE*2K4LX81", filePartnerId: "p-seller-hk" });
+    expect((await tx()).partnerId).toBe("p-amazon");
+  });
+});
+
+// #887's guard needs the bank line; the rule's input type requires all of it,
+// so a caller cannot hand over the Partner alone and skip the guard.
+describe("the payee rule's input", () => {
+  it("is read from a stored Transaction with its whole bank line", () => {
+    const line = payeeLineOf({ partnerId: null, partner: "AMZN Mktp DE*2K4LX81", amount: -2020 });
+    expect(line).toEqual({ partnerId: null, name: null, partner: "AMZN Mktp DE*2K4LX81", partnerName: null });
+    expect(payeeFillFromFiles(line, [{ partnerId: "p-seller-hk" }])).toBeNull();
+  });
+
+  it("refuses a Partner without its bank line at compile time", () => {
+    // @ts-expect-error a Partner alone would skip the Platform guard (#887)
+    expect(payeeFillFromFiles({ partnerId: null }, [{ partnerId: "p-seller-hk" }])).not.toBeNull();
   });
 });
 

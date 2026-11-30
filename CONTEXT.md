@@ -388,10 +388,13 @@ A business that collects a payment on behalf of the Partner that did the work: a
 marketplace (Amazon, AliExpress), a ride-hailing service (Uber, Bolt), a travel agency
 (eDreams/Opodo). Never a File's Partner; it may be a Transaction's payee. FiBuKI knows a
 built-in list, each with the bank-line patterns that make it a payee. A File has a
-Platform when its Invoicing Agent is one, when the document names one, or as a **Learned
-Pattern**: its Partner's Files were connected to that Platform's charges at least twice by
-what a User or agent directed. When the File's Platform is the Transaction's payee, the
-Match scores the Match Source "Platform". See
+Platform when the Platform is its Invoicing Agent, its issuer or its sender, when its text
+prints a phrase saying the sale went through it ("Bestellt über Amazon", Amazon's
+marketplace footer `amazon.de/contact-us`), or as a **Learned Pattern**; a bare mention of
+the name does not count: its Partner's Files were
+connected to that Platform's charges at least twice by what a User or agent directed. When
+the File's Platform is the Transaction's payee, the Match scores the Match Source
+"Platform". See
 [ADR-0019](docs/adr/0019-a-platform-matches-the-receipts-sold-through-it.md).
 _Deutsch_: Plattform
 _Avoid_: marketplace (too narrow), intermediary, Invoicing Agent (that writes the document)
