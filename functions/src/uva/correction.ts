@@ -121,15 +121,21 @@ export function settlementAmounts(
   correctionGross: number,
   priorCorrected: CorrectionRateGroup[] = []
 ): { claimed: CorrectionRateGroup[]; reversed: CorrectionAmounts; net: CorrectionRateGroup[] } {
-  const kept = claimed.filter((g) => g.rate !== 0 && g.vat > 0);
-  const reversed = correctionAmounts(correctionGross, kept, originalGross, priorCorrected);
-  const net = kept
+  const reversed = correctionAmounts(correctionGross, claimed, originalGross, priorCorrected);
+  // A group that carries no VAT (0%) has nothing for `correctionAmounts` to
+  // reverse, but its net is still reduced by the corrections' share: a
+  // settled 0% sale owes less base, it does not vanish.
+  const net = claimed
     .map((g) => {
+      if (g.rate === 0 || g.vat <= 0) {
+        const share = originalGross > 0 ? Math.round((correctionGross * g.net) / originalGross) : 0;
+        return { rate: g.rate, net: g.net - share, vat: g.vat };
+      }
       const r = reversed.groups.find((x) => x.rate === g.rate);
       return { rate: g.rate, net: g.net - (r?.net ?? 0), vat: g.vat - (r?.vat ?? 0) };
     })
     .filter((g) => g.net !== 0 || g.vat !== 0);
-  return { claimed: kept, reversed, net };
+  return { claimed, reversed, net };
 }
 
 function addGroups(a: CorrectionRateGroup[], b: CorrectionRateGroup[]): CorrectionRateGroup[] {

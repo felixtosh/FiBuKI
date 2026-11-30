@@ -426,21 +426,21 @@ export function calculateUva(input: UvaCalculationInput): UvaReportResult {
       recordDerivation(tx, { step: "purchase-correction", inputVat: claimedVat - reversedVat });
       return;
     }
-    const perKz = new Map<string, number>();
-    let totalNet = 0;
-    for (const g of s.net) {
-      totalNet += g.net;
-      totalOutputVat += g.vat;
-      const acc = outputByRate.get(g.rate) ?? { base: 0, vat: 0 };
-      acc.base += g.net;
-      acc.vat += g.vat;
-      outputByRate.set(g.rate, acc);
-      const code = OUTPUT_BASE_KZ[g.rate];
-      if (code) perKz.set(code, (perKz.get(code) ?? 0) + g.net);
-    }
-    if (totalNet !== 0) addKz("000", totalNet, "sale-correction");
-    for (const [code, cents] of perKz) addKz(code, cents, "sale-correction");
-    recordDerivation(tx, { step: "sale-correction", outputVat: claimedVat - reversedVat });
+    // A sale owes what is left, booked like any sale so a 0% part lands
+    // where a 0% sale belongs (KZ 011, or off the form for a service abroad).
+    applyGroups(
+      tx,
+      {
+        ok: true,
+        step: "sale-correction",
+        groups: s.net.map((g) => ({ ...g, gross: g.net + g.vat })),
+        foreignVat: [],
+        nonClaimableVat: [],
+        fxConversions: [],
+      },
+      true,
+      null
+    );
   }
 
   function recordCorrection(

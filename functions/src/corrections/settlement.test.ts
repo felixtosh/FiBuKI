@@ -174,6 +174,36 @@ describe("an Invoice Correction settled with its original in one charge (#895)",
     expect(resolve([wrong], [invoice(), creditNote()]).get("t-charge")).toMatchObject({ status: "unlinked" });
   });
 
+  it("reduces a settled 0% sale in KZ 000 rather than dropping it", () => {
+    // The User's own export invoice of 100,00 at 0%, its Invoice Correction
+    // of -40,00, and the customer paying the 60,00 left.
+    const sale: CorrectionFileRecord = {
+      id: "f-sale",
+      extractedAmount: 10000,
+      extractedVatAmount: 0,
+      extractedVatPercent: 0,
+      invoiceDirection: "outgoing",
+      partnerId: "p-customer",
+      transactionIds: ["t-paid"],
+    };
+    const correction: CorrectionFileRecord = {
+      id: "f-sale-correction",
+      extractedAmount: -4000,
+      extractedVatAmount: 0,
+      extractedVatPercent: 0,
+      extractedReferencedInvoiceNumber: "AR-1",
+      invoiceDirection: "outgoing",
+      partnerId: "p-customer",
+      correctionLink: { fileId: "f-sale", setBy: "manual" },
+      transactionIds: ["t-paid"],
+    };
+    const paid = tx("t-paid", "2025-08-04", 6000, ["f-sale", "f-sale-correction"]);
+    const report = uvaFor([paid], [sale, correction]);
+    expect(resolve([paid], [sale, correction]).get("t-paid")).toHaveProperty("settlement");
+    expect(report.kennzahlen["000"].value).toBe(6000);
+    expect(report.kennzahlen["011"].value).toBe(6000);
+  });
+
   it("reads the settlement with the UVA's reconcile tolerance", () => {
     expect(SETTLEMENT_TOLERANCE_CENTS).toBe(RECONCILE_TOLERANCE_CENTS);
   });
