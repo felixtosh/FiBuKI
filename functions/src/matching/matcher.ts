@@ -2020,6 +2020,7 @@ function settlementSetsOf(
 ): Array<{ set: CombinedSet; members: CombinedFile[] }> {
   const amount: number = txData.amount;
   const byId = new Map(all.map((f) => [f.id, f]));
+  const liveIds = new Set(byId.keys());
   const free = (f: CombinedFile) =>
     !(Array.isArray(f.data.transactionIds) && f.data.transactionIds.length > 0) &&
     hiddenReasonOf(f.id, f.data, transactionId, txData) === null;
@@ -2042,13 +2043,15 @@ function settlementSetsOf(
     const correctionTotal = filePaymentTotal(correction.data.extractedAmount, correction.data.extractedTipAmount);
     if (target == null || originalTotal == null || correctionTotal == null || originalTotal <= 0) continue;
     if (originalTotal - Math.abs(correctionTotal) !== target) continue;
+    // Units as every Combined Match builds them; the correction's counts against the original.
+    const [originalUnit] = combinedUnitsOf([original], liveIds);
+    const [correctionUnit] = combinedUnitsOf([correction], liveIds);
+    if (!originalUnit || !correctionUnit) continue;
+    const units = [originalUnit, { ...correctionUnit, amount: -correctionUnit.amount }];
     out.push({
       set: {
-        fileIds: [original.id, correction.id].sort(),
-        units: [
-          { fileIds: [original.id], amount: originalTotal },
-          { fileIds: [correction.id], amount: -Math.abs(correctionTotal) },
-        ],
+        fileIds: units.flatMap((u) => u.fileIds).sort(),
+        units,
         currency,
         target,
         settlesOriginalFileId: original.id,
