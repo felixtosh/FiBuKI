@@ -151,6 +151,22 @@ export interface ConnectOptions {
    * Firestore transaction do not count against each other.
    */
   onlyUnconnectedFile?: boolean;
+  /**
+   * Connect every pair or none (a Combined Match, #875): one refused pair
+   * leaves all of them unconnected, the others refused as `locked`. At most
+   * CONNECT_CHUNK pairs, so they share one Firestore transaction.
+   */
+  allOrNothing?: boolean;
+}
+
+export const ALL_OR_NOTHING_MESSAGE =
+  "Not connected: another File of the same set was refused, and the set connects all or nothing.";
+
+/** Carries a chunk's planned outcomes out of a transaction an `allOrNothing` connect aborts. */
+class AllOrNothingRefused extends Error {
+  constructor(readonly outcomes: ConnectOutcome[]) {
+    super("all-or-nothing connect refused");
+  }
 }
 
 export type RefusalReason =
@@ -231,12 +247,34 @@ export async function connectFiles(
 
   const prepared = await prepareConnects(db, userId, work.map((w) => w.pair), options);
 
+  if (options.allOrNothing && work.length > CONNECT_CHUNK) {
+    throw new HttpsError("invalid-argument", `At most ${CONNECT_CHUNK} pairs connect all or nothing`);
+  }
+
   const connected: ConnectedPair[] = [];
   for (let i = 0; i < work.length; i += CONNECT_CHUNK) {
     const chunk = work.slice(i, i + CONNECT_CHUNK);
-    const plan = await db.runTransaction((tx) =>
-      planConnects(tx, db, userId, chunk.map((w) => w.pair), options, prepared)
-    );
+    let plan: ConnectPlan;
+    try {
+      plan = await db.runTransaction(async (tx) => {
+        const planned = await planConnects(tx, db, userId, chunk.map((w) => w.pair), options, prepared);
+        // Throwing inside the transaction writes none of the chunk.
+        if (options.allOrNothing && planned.outcomes.some((o) => o.status === "refused")) {
+          throw new AllOrNothingRefused(planned.outcomes);
+        }
+        return planned;
+      });
+    } catch (err) {
+      if (!(err instanceof AllOrNothingRefused)) throw err;
+      chunk.forEach((w, j) => {
+        const o = err.outcomes[j];
+        outcomes[w.index] =
+          o.status === "refused"
+            ? o
+            : refusal(o.fileId, o.transactionId, "locked", "failed-precondition", ALL_OR_NOTHING_MESSAGE);
+      });
+      return outcomes;
+    }
     chunk.forEach((w, j) => {
       outcomes[w.index] = plan.outcomes[j];
     });

@@ -20,6 +20,7 @@ import { COMBINED_POOL_CAP, exactSets } from "../matching/combinedMatch";
 import { deriveCoverage } from "../matching/coverage";
 import { documentedAmountsOf, loadConnectedFiles } from "../matching/documentedAmounts";
 import { handleTool } from "../tools/handlers";
+import { connectFiles } from "../fileConnections/writer";
 
 const db = getFirestore();
 const ME = "combined-me";
@@ -198,6 +199,29 @@ describe("a Combined Match is proposed (#875)", () => {
     expect(await setsFor("t-ali")).toEqual([["f-c", "f-inv", "f-rcpt"]]);
   });
 
+  it("never counts a Receipt alone when its invoice is live but outside the set's reach", async () => {
+    await seedLine("t-ali", "2025-06-10", -3312);
+    await seedFile("f-inv", 1427, "2025-04-01"); // outside the window
+    await seedFile("f-rcpt", 1427, "2025-06-08", { receiptLink: { fileId: "f-inv", setBy: "auto" } });
+    await seedFile("f-c", 1885, "2025-06-09");
+
+    expect(await setsFor("t-ali")).toEqual([]);
+  });
+
+  it("puts the User's own credit note on a money-out line, and their sale on a money-in line", async () => {
+    await seedLine("t-out", "2025-06-10", -3000);
+    await seedLine("t-in", "2025-06-10", 3000, { name: "CUSTOMER" });
+    const sale = { invoiceDirection: "outgoing" };
+    const credit = { invoiceDirection: "outgoing", extractedSelfDesignation: "Gutschrift", correctionLink: { fileId: "f-x" } };
+    await seedFile("f-s1", 1000, "2025-06-08", sale);
+    await seedFile("f-s2", 2000, "2025-06-08", sale);
+    await seedFile("f-c1", -1200, "2025-06-08", credit);
+    await seedFile("f-c2", -1800, "2025-06-08", credit);
+
+    expect(await setsFor("t-in")).toEqual([["f-s1", "f-s2"]]);
+    expect(await setsFor("t-out")).toEqual([["f-c1", "f-c2"]]);
+  });
+
   it("searches only the nearest Files by date, so a pool of 200 stays bounded", async () => {
     await seedLine("t-big", "2025-06-10", -999_999);
     for (let i = 0; i < 200; i++) {
@@ -255,6 +279,22 @@ describe("accepting a Combined Match (#875)", () => {
       call(acceptCombinedMatchCallable, { transactionId: "t-ali", fileIds: ["f-a", "f-b"] })
     ).rejects.toThrow(/not a Combined Match/);
     expect((await db.collection("fileConnections").get()).docs).toHaveLength(0);
+  });
+
+  it("connects all of a set or none: one refused File leaves the others unconnected", async () => {
+    await seedAliExpress();
+    await db.collection("files").doc("f-b").update({ deletedAt: day("2025-06-20") });
+
+    const outcomes = await connectFiles(
+      db as unknown as FirebaseFirestore.Firestore,
+      ME,
+      ["f-a", "f-b", "f-c"].map((fileId) => ({ fileId, transactionId: "t-ali", combinedMatchId: "set" })),
+      { origin: "suggestion", allOrNothing: true }
+    );
+
+    expect(outcomes.map((o) => o.status)).toEqual(["refused", "refused", "refused"]);
+    expect((await db.collection("fileConnections").get()).docs).toHaveLength(0);
+    expect((await txDocOf("t-ali")).data()!.fileIds).toEqual([]);
   });
 
   it("connects through the MCP tool with the MCP origin", async () => {

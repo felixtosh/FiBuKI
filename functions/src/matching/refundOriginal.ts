@@ -15,6 +15,7 @@
  */
 
 import { classifyCorrectionDocument } from "../corrections/classifyCorrectionDocument";
+import { isSameCurrency } from "../fx/fxPlausibility";
 import { toDateSafe } from "../utils/toDateSafe";
 
 type Data = FirebaseFirestore.DocumentData;
@@ -37,7 +38,13 @@ export function isCorrectionFile(fileData: Data): boolean {
  */
 export function paymentSideOf(fileData: Data): "out" | "in" | null {
   if (fileData.invoiceDirection !== "incoming") return null;
-  return isCorrectionFile(fileData) ? "in" : "out";
+  if (typeof fileData.correctionLink?.fileId === "string") return "in";
+  const verdict = classifyCorrectionDocument(fileData);
+  if (verdict.kind !== "invoice-correction") return "out";
+  // A correction whose heading or cited number says one thing and whose
+  // figures say another (a positive "Schlussrechnung zu AR-12", negative
+  // figures with no heading) is not known to be either: sign-blind.
+  return verdict.signalsDisagree ? null : "in";
 }
 
 /** Whether this bank line cannot be the File's payment: it is on the other side. */
@@ -72,13 +79,22 @@ export function refundFitOf(fileData: Data, txData: Data): "full" | "partial" | 
   const days = Math.round((txDate.getTime() - fileDate.getTime()) / MS_PER_DAY);
   if (days < 0 || days > REFUND_WINDOW_DAYS) return null;
 
+  // A refund comes back in the currency it was paid in.
+  if (!isSameCurrency(fileData.extractedCurrency, txData.currency)) return null;
+
   if (refund === total) return "full";
   if (refund > total) return null;
+  // One line item, or several printed rows of the same amount: never more
+  // of an item than the File lists.
+  const rows = new Map<number, number>();
   const items: unknown[] = Array.isArray(fileData.extractedLineItems) ? fileData.extractedLineItems : [];
   for (const item of items) {
     const amount = Math.abs((item as { amount?: unknown })?.amount as number);
     if (!Number.isFinite(amount) || amount <= 0) continue;
-    if (refund % amount === 0) return "partial";
+    rows.set(amount, (rows.get(amount) ?? 0) + 1);
+  }
+  for (const [amount, count] of rows) {
+    if (refund % amount === 0 && refund / amount <= count) return "partial";
   }
   return null;
 }

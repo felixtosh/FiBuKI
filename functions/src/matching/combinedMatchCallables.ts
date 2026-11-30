@@ -25,5 +25,5 @@ export const rejectCombinedMatchCallable = createCallable<
   { transactionId: string; fileIds: string[]; reason?: string },
   { alreadyRejected: boolean; fileIds: string[] }
 >({ name: "rejectCombinedMatch", timeoutSeconds: 30 }, async (ctx, request) =>
-  rejectCombinedMatch(ctx.db, ctx.userId, request?.transactionId, request?.fileIds, request?.reason)
+  rejectCombinedMatch(ctx.db, ctx.userId, request?.transactionId, request?.fileIds, request?.reason, "manual")
 );

@@ -332,7 +332,7 @@ export async function handleTool(
     case "accept_combined_match":
       return acceptCombinedMatch(db, userId, args.transactionId, args.fileIds, caller.kind === "agent" ? "agent" : "mcp");
     case "reject_combined_match":
-      return rejectCombinedMatch(db, userId, args.transactionId, args.fileIds, args.reason);
+      return rejectCombinedMatch(db, userId, args.transactionId, args.fileIds, args.reason, actorOf(caller));
     case "mark_file_as_not_invoice":
       return markFileAsNotInvoice(userId, args);
     case "unmark_file_as_not_invoice":

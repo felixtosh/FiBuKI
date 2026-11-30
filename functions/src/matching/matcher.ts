@@ -1709,10 +1709,11 @@ export interface CombinedMatch {
 
 /** The direction of money a File is paid in: an incoming invoice by money out, an outgoing one by money in. */
 function combinedSideOf(fileData: Data): "out" | "in" | null {
-  const side = paymentSideOf(fileData);
-  if (side) return side;
-  if (fileData.invoiceDirection === "outgoing") return "in";
-  return null;
+  if (fileData.invoiceDirection === "incoming") return paymentSideOf(fileData);
+  if (fileData.invoiceDirection !== "outgoing") return null;
+  // The User's own sale is paid by money in, its correction by money out.
+  const side = paymentSideOf({ ...fileData, invoiceDirection: "incoming" });
+  return side === "in" ? "out" : side === "out" ? "in" : null;
 }
 
 /** Whether a stored suggestion is an exact single-File Match at the suggestion threshold. */
@@ -1820,6 +1821,7 @@ export async function combinedMatchesForTransaction(
     return payment != null && payment !== 0;
   });
   if (files.length < 2) return [];
+  const liveIds = new Set(all.map((f) => f.id));
 
   // One currency per set: the Files are grouped by theirs, each group against
   // the figure the bank states in it.
@@ -1847,7 +1849,7 @@ export async function combinedMatchesForTransaction(
     if (exactAlone(target, group)) return [];
     // A File an exact single-File Match wants elsewhere is not one of a set.
     const pool = group.filter((f) => !exactlySuggestedTransactionIds(f.data).some((id) => id !== transactionId));
-    const units = combinedUnitsOf(pool);
+    const units = combinedUnitsOf(pool, liveIds);
     if (units.some((u) => u.amount === target)) return [];
     const nearest = units
       .map((u) => ({ u, distance: Math.abs(dayNumber(fileDateOf(filesById.get(u.fileIds[0])!.data)!) - txDay) }))
@@ -1895,7 +1897,7 @@ export async function combinedMatchesForTransaction(
  * (the invoice alone in two currencies); every other File is its own. The
  * invoice's id comes first.
  */
-function combinedUnitsOf(pool: Array<{ id: string; data: Data }>): CombinedUnit[] {
+function combinedUnitsOf(pool: Array<{ id: string; data: Data }>, liveIds: Set<string>): CombinedUnit[] {
   const ids = new Set(pool.map((f) => f.id));
   const paymentOf = (data: Data) => Math.abs(filePaymentTotal(data.extractedAmount, data.extractedTipAmount) ?? 0);
   const receiptsOf = new Map<string, Array<{ id: string; data: Data }>>();
@@ -1909,6 +1911,10 @@ function combinedUnitsOf(pool: Array<{ id: string; data: Data }>): CombinedUnit[
   const units: CombinedUnit[] = [];
   for (const f of pool) {
     if (asReceipt.has(f.id)) continue;
+    // A Receipt whose invoice is live but not in the pool (outside the window,
+    // wanted elsewhere) is that invoice's to count, never a document of its own.
+    const invoiceId = f.data.receiptLink?.fileId;
+    if (typeof invoiceId === "string" && invoiceId !== f.id && liveIds.has(invoiceId) && !ids.has(invoiceId)) continue;
     const receipts = receiptsOf.get(f.id) ?? [];
     const sameCurrency = receipts.filter((r) => isSameCurrency(r.data.extractedCurrency, f.data.extractedCurrency));
     const amount = Math.max(paymentOf(f.data), ...sameCurrency.map((r) => paymentOf(r.data)));
@@ -2038,7 +2044,7 @@ function refundMatch(fileId: string, txDoc: TxDoc, fit: "full" | "partial"): Mat
     transactionId: txDoc.id,
     fileId,
     confidence: REFUND_CONFIDENCE[fit],
-    matchSources: ["partner", "amount_exact"],
+    matchSources: ["partner", fit === "full" ? "amount_exact" : "amount_close"],
     breakdown: { amount: 0, date: 0, partner: 0, iban: 0, reference: 0, hint: 0, hardFacts: 0, refundOriginal: fit },
     preview: {
       date: txData.date,
@@ -2062,6 +2068,7 @@ async function refundableFiles<F extends { id: string; data: Data }>(db: Db, use
   if (purchases.length === 0) return [];
   const payerIds = [...new Set(purchases.flatMap((f) => f.data.transactionIds as string[]))];
   const moneyOut = new Set<string>();
+  const moneyIn = new Set<string>();
   for (let i = 0; i < payerIds.length; i += IN_LIMIT) {
     const snapshot = await db
       .collection("transactions")
@@ -2069,12 +2076,18 @@ async function refundableFiles<F extends { id: string; data: Data }>(db: Db, use
       .get();
     for (const doc of snapshot.docs) {
       const data = doc.data();
-      if (data.userId === userId && typeof data.amount === "number" && data.amount < 0) moneyOut.add(doc.id);
+      if (data.userId !== userId || typeof data.amount !== "number") continue;
+      if (data.amount < 0) moneyOut.add(doc.id);
+      if (data.amount > 0) moneyIn.add(doc.id);
     }
   }
   const out: F[] = [];
   for (const f of purchases) {
-    if (!(f.data.transactionIds as string[]).some((id) => moneyOut.has(id))) continue;
+    const on = f.data.transactionIds as string[];
+    if (!on.some((id) => moneyOut.has(id))) continue;
+    // Already on a refund line: one purchase is not given back twice, or its
+    // Vorsteuer would be reversed twice.
+    if (on.some((id) => moneyIn.has(id))) continue;
     const corrections = await db
       .collection("files")
       .where("userId", "==", userId)

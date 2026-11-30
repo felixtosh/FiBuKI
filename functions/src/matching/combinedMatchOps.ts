@@ -15,6 +15,7 @@ import { connectFiles, type ConnectOutcome } from "../fileConnections/writer";
 import type { ConnectionOrigin } from "../fileConnections/rules";
 import { buildRejectCombinedMatchUpdates, checkDismissalReason } from "../files/dismissSuggestionOps";
 import { assertTransactionIdEditable } from "../transactions/writableFields";
+import { activityEntry, logActivity } from "../utils/activity";
 import { sameFileSet } from "./combinedMatch";
 import { combinedMatchesForTransaction, type CombinedMatch } from "./matcher";
 
@@ -84,8 +85,12 @@ export async function acceptCombinedMatch(
       scoreBreakdown: match.breakdown,
       combinedMatchId: match.id,
     })),
-    { origin, onlyUnconnectedFile: true }
+    // One File refused (another run connected it since, a Rejection landed)
+    // leaves the whole set unconnected: half a set is no Coverage.
+    { origin, onlyUnconnectedFile: true, allOrNothing: true }
   );
+  const refused = outcomes.find((o) => o.status === "refused");
+  if (refused && refused.status === "refused") throw new HttpsError(refused.code, refused.message);
   return { combinedMatchId: match.id, outcomes };
 }
 
@@ -99,7 +104,8 @@ export async function rejectCombinedMatch(
   userId: string,
   transactionId: unknown,
   fileIds: unknown,
-  reason?: unknown
+  reason: unknown,
+  actor: "manual" | "ai"
 ): Promise<{ alreadyRejected: boolean; fileIds: string[] }> {
   const problem = checkDismissalReason(reason);
   if (problem) throw new HttpsError("invalid-argument", problem);
@@ -122,7 +128,14 @@ export async function rejectCombinedMatch(
       current?.confidence ?? null,
       typeof reason === "string" ? reason : null
     );
-    if (Object.keys(updates).length > 0) tx.update(ref, updates);
+    if (Object.keys(updates).length > 0) {
+      const logged = activityEntry({
+        type: "combined_match_rejected",
+        actor,
+        summary: `Combined Match of ${ids.length} Files rejected: ${ids.join(", ")}`,
+      });
+      tx.update(ref, { ...updates, ...logActivity(logged) });
+    }
     return alreadyRejected;
   });
   return { alreadyRejected, fileIds: ids };

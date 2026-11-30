@@ -21,7 +21,7 @@ import { getFirestore, Timestamp, __resetFirestoreShim } from "./firestore-shim"
 import { connectFile } from "../fileConnections/writer";
 import { refreshTransactionMatchesCallable } from "../matching/refreshTransactionMatchesCallable";
 import { matchFilesForPartnerInternal } from "../matching/matchFilesForPartner";
-import { filesForTransaction } from "../matching/matcher";
+import { filesForTransaction, refundOriginalsFor } from "../matching/matcher";
 import { handleTool } from "../tools/handlers";
 import { resolveCorrections, type CorrectionFileRecord } from "../corrections/resolveCorrections";
 import { calculateUva } from "../uva/calculateUva";
@@ -254,6 +254,19 @@ describe("case 1: a refund with no credit note gets its original purchase File (
     expect(history.some((e) => e.actor === "auto")).toBe(true);
     // 30.08 at 20%: 5.01 Vorsteuer claimed on the charge, all of it taken back.
     expect(await kz067Of("t-refund", 4)).toBe(-501);
+  });
+
+  it("never gives one order back twice: a second refund line of the same amount connects nothing", async () => {
+    await seedPaidOrder("f-order", "t-charge", "2025-11-13", 3008);
+    await seedLine("t-refund", "2025-12-11", 3008, { name: "AMZN Mktp DE", partnerId: "p-amzn" });
+    await matchFilesForPartnerInternal(ME, "p-amzn");
+    expect(await connectedLines("f-order")).toEqual(["t-charge", "t-refund"]);
+
+    await seedLine("t-refund-2", "2025-12-12", 3008, { name: "AMZN Mktp DE", partnerId: "p-amzn" });
+    await matchFilesForPartnerInternal(ME, "p-amzn");
+
+    expect(await connectedLines("f-order")).toEqual(["t-charge", "t-refund"]);
+    expect(await refundOriginalsFor(db as never, ME, await db.collection("transactions").doc("t-refund-2").get())).toEqual([]);
   });
 
   it("connects it from the File's side too, when the order is matched after the refund arrived", async () => {
