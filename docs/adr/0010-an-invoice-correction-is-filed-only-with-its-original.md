@@ -30,6 +30,15 @@ The rules:
    as filed and the FinanzOnline submission refuse the period until it is linked or
    reclassified. The preview keeps the safe default (unexplained money in is 20% revenue),
    so a blocked period never understates.
+5. **A correction settled with its original pays the original.** A supplier may credit
+   part of an invoice it never charged and charge the difference once (#895). When one
+   Transaction carries the original and only corrections linked to it, nothing paid the
+   original on the other side of the bank, and its amount is the original's total less the
+   corrections', the original counts as paid by that Transaction at its full total. The
+   line claims what the original claimed (or owes what it owed) and reverses the
+   corrections' share of it, both on that line and in its period, by the formula of
+   rule 3. Matching proposes such a pair as a Combined Match and never connects it by
+   itself.
 
 ## Considered options
 
