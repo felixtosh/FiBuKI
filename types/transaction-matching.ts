@@ -32,6 +32,8 @@ export interface ScoreBreakdown {
   iban: number;
   reference: number;
   hint: number;
+  /** The Platform of a Platform hit (#876): "Amazon". */
+  platform?: string;
 }
 
 // === Request Types ===
@@ -171,7 +173,7 @@ export function heldBackKey(reason: HeldBackReason): "heldBack.rejected" | "held
 /**
  * Get human-readable label for a match source
  */
-export function getMatchSourceLabel(source: TransactionMatchSource): string {
+export function getMatchSourceLabel(source: TransactionMatchSource, platform?: string): string {
   switch (source) {
     case "amount_exact":
       return "Exact Amount";
@@ -194,7 +196,8 @@ export function getMatchSourceLabel(source: TransactionMatchSource): string {
     case "debit_date":
       return "Debit Date";
     case "platform":
-      return "Platform";
+      // #876: which Platform the File was sold through.
+      return platform ? `Platform: ${platform}` : "Platform";
     default:
       return source;
   }

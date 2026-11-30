@@ -62,7 +62,7 @@ export const PLATFORMS: readonly Platform[] = [
   {
     id: "bolt",
     name: "Bolt",
-    bankLine: [/\bbolt\.eu\b/i, /^bolt\s*\*?\s*(ride|operations)\b/i],
+    bankLine: [/\bbolt\.eu\b/i, /^bolt\s*\*/i, /^bolt\s+(ride|taxi|operations)\b/i],
     documentTerms: ["bolt.eu"],
     agentNames: ["bolt"],
   },

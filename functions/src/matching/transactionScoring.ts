@@ -1435,8 +1435,12 @@ export async function loadPartnerScoringContext(
       aliases: await derivePartnerAliases(db, partnerData),
       effectiveCycles: partnerData.billingCycle?.effective ?? [],
       weights: deriveScoringWeights(partnerData),
-      // #880: the Platforms the User paid this Partner through.
-      platforms: await learnedPlatformsOf(db, userId, partnerId),
+      // #880: the Platforms the User paid this Partner through. A failed
+      // read loses only these, never the aliases, bands and weights above.
+      platforms: await learnedPlatformsOf(db, userId, partnerId).catch((error) => {
+        console.warn(`[Scoring] Failed to read learned Platforms of ${partnerId}:`, error);
+        return [] as string[];
+      }),
     };
   } catch (error) {
     console.warn(`[Scoring] Failed to fetch partner ${partnerId}:`, error);

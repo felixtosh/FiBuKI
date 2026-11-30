@@ -551,7 +551,7 @@ export function ConnectTransactionOverlay({
                         confidence={matchResult?.confidence}
                         // A search shows held-back pairs too, marked (#613).
                         labelBadge={matchResult?.hidden ? t(heldBackKey(matchResult.hidden)) : undefined}
-                        matchSignals={matchResult?.matchSources.map((s) => getMatchSourceLabel(s))}
+                        matchSignals={matchResult?.matchSources.map((s) => getMatchSourceLabel(s, matchResult.breakdown?.platform))}
                         onClick={() => toggleSelection(transaction)}
                       />
                     );

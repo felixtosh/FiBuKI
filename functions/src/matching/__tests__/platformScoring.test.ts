@@ -147,6 +147,7 @@ describe("which bank line is a Platform payee", () => {
     ["UBR* PENDING.UBER.COM", "uber"],
     ["UBER *TRIP HELP.UBER.COM", "uber"],
     ["BOLT.EU/O/2506111234", "bolt"],
+    ["BOLT*TAXI TALLINN", "bolt"],
     ["OPODO LTD", "edreams-odigeo"],
     ["eDreams 8812", "edreams-odigeo"],
     ["ALIEXPRESS.COM", "aliexpress"],
