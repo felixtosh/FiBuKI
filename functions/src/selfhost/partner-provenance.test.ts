@@ -220,6 +220,41 @@ describe("disconnecting the File that supplied the Partner", () => {
     expect((await tx("t-plain")).partnerId).toBeNull();
   });
 
+  it("lets a Platform charge drop the seller it took before #887 instead of keeping it", async () => {
+    // An Amazon line filled with the seller by the old rule, two Files on it.
+    await magentaFile("f-magenta-2");
+    await transaction("t-amzn", {
+      name: "AMZN Mktp DE*2K4LX81",
+      partner: "AMAZON EU S.A R.L.",
+      partnerIban: null,
+      partnerId: "p-magenta",
+      partnerType: "user",
+      partnerMatchedBy: "auto",
+      partnerMatchConfidence: 95,
+      partnerFromFiles: { partnerId: "p-magenta", matchedBy: "auto" },
+      fileIds: ["f-magenta", "f-magenta-2"],
+    });
+    for (const id of ["f-magenta", "f-magenta-2"]) {
+      await db.collection("files").doc(id).update({ transactionIds: ["t-amzn"] });
+      await db.collection("fileConnections").doc(`c-${id}`).set({
+        userId: ME,
+        fileId: id,
+        transactionId: "t-amzn",
+        origin: "manual",
+        connectedAt: Timestamp.now(),
+      });
+    }
+
+    await disconnect("f-magenta", "t-amzn");
+
+    const after = await tx("t-amzn");
+    expect(after.partnerId ?? null).not.toBe("p-magenta");
+    const removed = ((after.automationHistory || []) as Array<Record<string, unknown>>).filter(
+      (e) => e.type === "partner_removed" && e.forPartnerId === "p-magenta"
+    );
+    expect(removed).toMatchObject([{ actor: "auto", fileId: "f-magenta" }]);
+  });
+
   it("takes the Partner the remaining Files agree on", async () => {
     await invoiceFile("f-gcloud", {
       partnerId: "p-other",
