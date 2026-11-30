@@ -434,14 +434,34 @@ describe("an invoice and its correction settled on one line (#895)", () => {
   const credit = { fileId: "f-credit", payment: -1170, extractionPending: false, correctsFileId: "f-invoice" };
 
   it("nets the correction off its original, so the line is documented to the cent", () => {
-    const { documentedAmount } = summarizeConnectedFiles([invoice, credit]);
+    const { documentedAmount } = summarizeConnectedFiles([invoice, credit], -234);
     expect(documentedAmount).toBe(234);
     expect(deriveCoverage(-234, documentedAmount).remainder).toBe(0);
   });
 
   it("adds a correction whose original is not on the line, as before", () => {
-    expect(summarizeConnectedFiles([credit]).documentedAmount).toBe(1170);
-    expect(summarizeConnectedFiles([{ ...invoice, fileId: "f-other" }, credit]).documentedAmount).toBe(2574);
+    expect(summarizeConnectedFiles([credit], 1170).documentedAmount).toBe(1170);
+    expect(summarizeConnectedFiles([{ ...invoice, fileId: "f-other" }, credit], -234).documentedAmount).toBe(2574);
+  });
+
+  it("leaves a refund line carrying both Files a refund, documented as before", () => {
+    // The original beside its credit note on the +11,70 refund (#882): not a
+    // settlement, so nothing nets and no Remainder opens on the refund.
+    const { documentedAmount } = summarizeConnectedFiles([invoice, credit], 1170);
+    expect(documentedAmount).toBe(2574);
+    expect(deriveCoverage(1170, documentedAmount).isCovered).toBe(true);
+  });
+
+  it("does not net when a third File sits on the line, as the UVA does not settle it", () => {
+    const other = { fileId: "f-other", payment: 500, extractionPending: false };
+    const { documentedAmount } = summarizeConnectedFiles([invoice, credit, other], -734);
+    expect(documentedAmount).toBe(3074);
+    expect(isRemainderClosed(deriveCoverage(-734, documentedAmount).remainder)).toBe(false);
+  });
+
+  it("does not net when the original is connected to another Transaction too", () => {
+    const paidElsewhere = { ...invoice, transactionIds: ["t-paid", "t-charge"] };
+    expect(summarizeConnectedFiles([paidElsewhere, credit], -234).documentedAmount).toBe(2574);
   });
 
   it("counts the original paid in full by the settled line", () => {

@@ -10,7 +10,8 @@
 
 import { describe, it, expect } from "vitest";
 import { resolveCorrections, type CorrectionFileRecord } from "./resolveCorrections";
-import { calculateUva } from "../uva/calculateUva";
+import { calculateUva, RECONCILE_TOLERANCE_CENTS } from "../uva/calculateUva";
+import { SETTLEMENT_TOLERANCE_CENTS } from "./settledPair";
 import { buildUvaTransactions, type TransactionRecord } from "../uva/adapter";
 import { deriveTransactionVat } from "../uva/transactionVat";
 import { bookingSide } from "../uva/correction";
@@ -142,6 +143,10 @@ describe("an Invoice Correction settled with its original in one charge (#895)",
   it("does not settle a charge whose amount is not the original's total less the correction", () => {
     const wrong = tx("t-charge", "2025-08-04", -500, ["f-invoice", "f-credit"]);
     expect(resolve([wrong], [invoice(), creditNote()]).get("t-charge")).toMatchObject({ status: "unlinked" });
+  });
+
+  it("reads the settlement with the UVA's reconcile tolerance", () => {
+    expect(SETTLEMENT_TOLERANCE_CENTS).toBe(RECONCILE_TOLERANCE_CENTS);
   });
 
   it("does not settle when the original is connected to any other Transaction, on either side", () => {

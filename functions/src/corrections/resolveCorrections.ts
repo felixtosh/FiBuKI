@@ -27,7 +27,7 @@ import { deriveTransactionVat } from "../uva/transactionVat";
 import { priorCorrectedOf } from "../uva/correction";
 import { classifyCorrectionDocument } from "./classifyCorrectionDocument";
 import type { EcbRateTable } from "../fx/ecbRates";
-import { RECONCILE_TOLERANCE_CENTS } from "../uva/calculateUva";
+import { settledPair } from "./settledPair";
 import type { CorrectionBasis, CorrectionRateGroup, SettledCorrection, UvaCorrection } from "../uva/types";
 
 /** Who set a correction link (#564). */
@@ -189,13 +189,21 @@ export function settlementOf(
   const fileIds = tx.fileIds ?? [];
   if (!tx.amount || !fileIds.includes(original.id)) return null;
   if ((original.transactionIds ?? []).some((id) => id !== tx.id)) return null;
-  const corrections = filesOnLine.filter((f) => linkedOriginalFileId(f, invoicesById)?.fileId === original.id);
-  if (corrections.length === 0 || fileIds.length !== corrections.length + 1) return null;
-  const originalGross = payableTotalOf(original);
-  const correctionGross = corrections.reduce((s, f) => s + Math.abs(f.extractedAmount ?? 0), 0);
-  if (originalGross == null || correctionGross === 0 || correctionGross >= originalGross) return null;
-  if (Math.abs(Math.abs(tx.amount) - (originalGross - correctionGross)) > RECONCILE_TOLERANCE_CENTS) return null;
-  return { correctionGross, correctionFileIds: corrections.map((f) => f.id) };
+  // Every File on the line must be read: an unread one could be a third document.
+  const onLine = fileIds.map((id) => filesOnLine.find((f) => f.id === id));
+  if (onLine.some((f) => !f)) return null;
+  // The one predicate Coverage reads too.
+  const pair = settledPair(
+    tx.amount,
+    (onLine as CorrectionFileRecord[]).map((f) => ({
+      fileId: f.id,
+      payment: f.id === original.id ? payableTotalOf(f) : f.extractedAmount,
+      correctsFileId: f.id === original.id ? null : linkedOriginalFileId(f, invoicesById)?.fileId ?? null,
+      transactionIds: f.id === original.id ? original.transactionIds ?? [] : null,
+    }))
+  );
+  if (!pair || pair.originalFileId !== original.id) return null;
+  return { correctionGross: pair.correctionGross, correctionFileIds: pair.correctionFileIds };
 }
 
 /**

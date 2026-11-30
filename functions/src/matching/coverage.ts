@@ -18,6 +18,7 @@
  */
 
 import { countedDocuments } from "./countedDocuments";
+import { settledPair } from "../corrections/settledPair";
 
 /**
  * Is this Transaction documented? A ratio, because it has to hold for a 12 EUR
@@ -160,11 +161,13 @@ export interface ConnectedFileAmount {
   receiptOfFileId?: string | null;
   /**
    * The File this one is an Invoice Correction of (its correction link,
-   * #564). When that original sits on the same Transaction, the two were
-   * settled in one payment (#895) and the correction takes its amount off
-   * the original's instead of adding to it.
+   * #564), and the Transactions the File is connected to. With them,
+   * `settledPair` can tell an original and its corrections settled in one
+   * payment (#895): the corrections then take their amount off the
+   * original's instead of adding to it.
    */
   correctsFileId?: string | null;
+  transactionIds?: string[] | null;
 }
 
 /**
@@ -197,27 +200,46 @@ export function countConnectedFiles<T extends ConnectedFileAmount>(files: T[]): 
  * a freshly uploaded File must not make a documented Transaction look wholly
  * open. The panels print "1 File still being read"; the scorers read the same
  * documented amount (`documentedAmountsOf`), so the two cannot disagree.
+ *
+ * Given the line's amount, an original and its corrections settled in one
+ * payment (#895) explain the original's total less the corrections', by the
+ * one predicate the UVA reads (`settledPair`). Without it, or when the line
+ * is no settlement (a refund carrying both, a third File), every File adds.
  */
-export function summarizeConnectedFiles(files: ConnectedFileAmount[]): {
+export function summarizeConnectedFiles(
+  files: ConnectedFileAmount[],
+  transactionAmount?: number | null
+): {
   documentedAmount: number;
   pendingCount: number;
 } {
   let pendingCount = 0;
   const finished: Array<number | null | undefined> = [];
-  let settled = 0;
-  const onLine = new Set(files.map((f) => f.fileId).filter((id): id is string => !!id));
+  const counted: ConnectedFileAmount[] = [];
   for (const file of countConnectedFiles(files)) {
     // Only a File with nothing to count yet is pending. One that already
     // carries an amount counts as it always has, so the scorers' sums are
     // unchanged by this split.
     if (file.extractionPending && file.payment == null) pendingCount += 1;
-    // A correction beside its original was settled with it (#895): the
-    // line pays the original less the correction.
-    else if (file.correctsFileId && onLine.has(file.correctsFileId) && file.payment != null) {
-      settled += Math.abs(file.payment);
-    } else finished.push(file.payment);
+    else {
+      finished.push(file.payment);
+      counted.push(file);
+    }
   }
-  return { documentedAmount: Math.max(0, documentedAmountOf(finished) - settled), pendingCount };
+  const settled =
+    transactionAmount && pendingCount === 0 && counted.every((f) => f.fileId)
+      ? settledPair(
+          transactionAmount,
+          counted.map((f) => ({
+            fileId: f.fileId!,
+            payment: f.payment,
+            correctsFileId: f.correctsFileId,
+            transactionIds: f.transactionIds,
+          }))
+        )
+      : null;
+  if (settled) return { documentedAmount: settled.originalGross - settled.correctionGross, pendingCount };
+  return { documentedAmount: documentedAmountOf(finished), pendingCount };
 }
 
 // ============================================================================
@@ -312,11 +334,14 @@ export function deriveOutstanding(
   for (const payment of payments) {
     if (currencyKey(payment.transactionCurrency) !== currency) return null;
     // The File as given stands for itself, whatever the read behind `files` held.
-    const files = [self, ...payment.files.filter((f) => f.fileId !== file.fileId)];
+    // Its correction link and connections, as read with the line, still
+    // decide whether the line is a settlement (#895).
+    const stored = payment.files.find((f) => f.fileId === file.fileId);
+    const files = [{ ...stored, ...self }, ...payment.files.filter((f) => f.fileId !== file.fileId)];
     if (files.some((f) => f.payment != null && currencyKey(f.currency) !== currency)) return null;
 
     const documents = countConnectedFiles(files);
-    const { documentedAmount } = summarizeConnectedFiles(files);
+    const { documentedAmount } = summarizeConnectedFiles(files, payment.transactionAmount);
     const bank = Math.abs(payment.transactionAmount);
     const share = documentedAmount > bank ? bank / documentedAmount : 1;
 

@@ -52,8 +52,14 @@ export interface ConnectedFile {
   /** Its currency and Receipt Link (#571), so a pair on the Transaction counts once. */
   currency?: string | null;
   receiptOfFileId?: string | null;
-  /** Its correction link's original (#564), so a correction settled beside it nets off (#895). */
+  /**
+   * Its correction link's original (#564), its connections, and the line's
+   * amount, so `settledPair` can tell a settlement (#895). The line's amount
+   * is read only for a line holding a correction beside its original.
+   */
   correctsFileId?: string | null;
+  transactionIds?: string[] | null;
+  lineAmount?: number | null;
   /** Its document type, from which the Transaction's Documentation State without the scored File is derived (#644). */
   documentType?: DocumentType | null;
   /** The Files it declined a Receipt Link with (#571): a declined pair counts as unlinked (#713). */
@@ -129,6 +135,7 @@ export async function loadConnectedFiles(
         currency: fileData.extractedCurrency ?? null,
         receiptOfFileId: fileData.receiptLink?.fileId ?? null,
         correctsFileId: fileData.correctionLink?.fileId ?? null,
+        transactionIds: Array.isArray(fileData.transactionIds) ? fileData.transactionIds : null,
         documentType: asDocumentType(fileData.documentType),
         declinedPairFileIds: Array.isArray(fileData.receiptPairDeclinedFileIds)
           ? fileData.receiptPairDeclinedFileIds
@@ -142,6 +149,25 @@ export async function loadConnectedFiles(
       .map((id) => byFileId.get(id))
       .filter((f): f is ConnectedFile => f !== undefined);
     if (files.length > 0) connected.set(transactionId, files);
+  }
+
+  // A line holding a correction beside its original may be a settlement
+  // (#895), which only its amount can tell from a refund.
+  const settling = [...connected]
+    .filter(([, files]) => files.some((f) => f.correctsFileId && files.some((o) => o.fileId === f.correctsFileId)))
+    .map(([id]) => id);
+  for (let i = 0; i < settling.length; i += 30) {
+    const lines = await db()
+      .collection("transactions")
+      .where("__name__", "in", settling.slice(i, i + 30))
+      .get();
+    for (const line of lines.docs) {
+      const amount = line.data().amount;
+      const files = connected.get(line.id);
+      if (files && typeof amount === "number") {
+        connected.set(line.id, files.map((f) => ({ ...f, lineAmount: amount })));
+      }
+    }
   }
 
   return connected;
@@ -168,7 +194,9 @@ export function documentedAmountsOf(
         currency: f.currency,
         receiptOfFileId: f.receiptOfFileId,
         correctsFileId: f.correctsFileId,
-      }))
+        transactionIds: f.transactionIds,
+      })),
+      files[0]?.lineAmount
     ).documentedAmount;
     if (total > 0) documented.set(transactionId, total);
   }

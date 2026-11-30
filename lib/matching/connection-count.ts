@@ -86,6 +86,7 @@ export function coverageFromConnectedFiles(
     extractedCurrency?: string | null;
     receiptLink?: { fileId?: string | null } | null;
     correctionLink?: { fileId?: string | null } | null;
+    transactionIds?: string[] | null;
   }>
 ): Coverage | null {
   // Through the summary the scorer reads, so a Receipt beside the invoice it
@@ -98,7 +99,9 @@ export function coverageFromConnectedFiles(
       currency: f.extractedCurrency ?? null,
       receiptOfFileId: f.receiptLink?.fileId ?? null,
       correctsFileId: f.correctionLink?.fileId ?? null,
-    }))
+      transactionIds: f.transactionIds ?? null,
+    })),
+    transactionAmount
   ).documentedAmount;
   if (documented <= 0) return null;
   return deriveCoverage(transactionAmount, documented);

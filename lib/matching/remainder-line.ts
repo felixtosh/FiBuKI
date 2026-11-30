@@ -37,7 +37,7 @@ export function remainderLineState(
   // A Receipt beside the invoice it pays is no File of its own here (#571):
   // its currency or a missing amount cannot hide the pair's figure.
   const documents = countConnectedFiles(files);
-  const { documentedAmount, pendingCount } = summarizeConnectedFiles(documents);
+  const { documentedAmount, pendingCount } = summarizeConnectedFiles(documents, transactionAmount);
   const counted = documents.filter((f) => !(f.extractionPending && f.payment == null));
 
   if (counted.length === 0) {
