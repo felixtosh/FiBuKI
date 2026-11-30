@@ -30,7 +30,13 @@ import { SYSTEM_PROMPT } from "@/lib/chat/system-prompt";
 import { createChatModel, ModelProvider } from "./model";
 import { endedSilentlyAfterTools, SILENT_TURN_NUDGE } from "./silent-turn";
 import { checkToolCalls } from "./trajectory-guard";
-import { awaitingConfirmation, requiresConfirmation, type PresentedChoices } from "./choices";
+import {
+  awaitingConfirmation,
+  confirmationPreview,
+  requiresConfirmation,
+  withServerPreviews,
+  type PresentedChoices,
+} from "./choices";
 import { issueChoice } from "./pending-choice";
 
 /** Tool rounds per turn before the model must answer with what it has. */
@@ -198,7 +204,7 @@ async function toolsNode(state: AgentState, config?: RunnableConfig): Promise<Pa
         new ToolMessage({
           tool_call_id: id,
           name: call.name,
-          content: JSON.stringify(awaitingConfirmation(call.name, call.args, token)),
+          content: JSON.stringify(awaitingConfirmation(call.name, call.args, token, confirmationPreview(call, history))),
         })
       );
       awaitingUser = true;
@@ -219,8 +225,10 @@ async function toolsNode(state: AgentState, config?: RunnableConfig): Promise<Pa
     for (const message of result.messages) {
       const call = runnable.find((c) => c.id === message.tool_call_id);
       if (call?.name === "presentChoices") {
-        const shown = parseJson(message.content) as PresentedChoices | null;
-        if (shown?.status === "awaiting_choice") {
+        const echoed = parseJson(message.content) as PresentedChoices | null;
+        if (echoed?.status === "awaiting_choice") {
+          // A Combined Match option shows, stores and runs the server's set, not the model's words (#875)
+          const shown = withServerPreviews(echoed, history);
           const token = await issueChoice(userId, { kind: "choice", toolCallId: message.tool_call_id, options: shown.options });
           out.push(
             new ToolMessage({

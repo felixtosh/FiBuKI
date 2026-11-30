@@ -20,11 +20,16 @@
  * only what the agent proposed can run, once, for the User it was shown to.
  */
 
+import type { BaseMessage } from "@langchain/core/messages";
+import { listedCombinedMatch } from "./trajectory-guard";
+
 /**
  * Writes that wait for the User's yes: bulk changes, a rollback, a new bank
  * account, a new Cash Payment (a row the agent would otherwise invent in the
- * books). A single connect or Partner assignment does not: it is reversible
- * and the User wants it to feel like magic.
+ * books), a Combined Match accepted or rejected (several Files at once on
+ * one Transaction, or a set ruled out for good). A single connect or Partner
+ * assignment does not: it is reversible and the User wants it to feel like
+ * magic.
  */
 export const TOOLS_REQUIRING_CONFIRMATION = [
   "bulkUpdateTransactions",
@@ -32,6 +37,8 @@ export const TOOLS_REQUIRING_CONFIRMATION = [
   "createSource",
   "addCashPayment",
   "addCashPaymentFromFile",
+  "acceptCombinedMatch",
+  "rejectCombinedMatch",
 ] as const;
 
 export function requiresConfirmation(toolName: string): boolean {
@@ -50,6 +57,7 @@ export const CHOICE_ACTION_TOOLS = [
   "linkCorrection",
   "markFileAsCopy",
   "findReceiptForTransaction",
+  "acceptCombinedMatch",
 ] as const;
 
 export type ChoiceActionTool = (typeof CHOICE_ACTION_TOOLS)[number];
@@ -68,6 +76,11 @@ export interface ChoiceOption {
   action?: { tool: ChoiceActionTool; args: Record<string, unknown> };
   /** An app path the card opens (connect a mailbox, the browser extension page, a list). */
   navigate?: string;
+  /**
+   * For an option that accepts a Combined Match: the set as the server listed
+   * it. The card shows this instead of the model's label (#875).
+   */
+  preview?: ConfirmationPreview;
 }
 
 /** What a presentChoices call answers, and what the card renders. */
@@ -86,16 +99,83 @@ export interface AwaitingConfirmation {
   args: Record<string, unknown>;
   message: string;
   token: string;
+  /**
+   * What the card shows beside the arguments, from a server answer earlier in
+   * the conversation: a Combined Match's Files and their sum (#875), so the
+   * User never approves a set of ids blind.
+   */
+  preview?: ConfirmationPreview;
 }
 
-export function awaitingConfirmation(tool: string, args: Record<string, unknown>, token: string): AwaitingConfirmation {
+export interface ConfirmationPreview {
+  files: Array<{ fileId: string; fileName: string | null; amount: number }>;
+  sum: number;
+  currency: string;
+}
+
+export function awaitingConfirmation(
+  tool: string,
+  args: Record<string, unknown>,
+  token: string,
+  preview?: ConfirmationPreview
+): AwaitingConfirmation {
   return {
     status: "awaiting_confirmation",
     tool,
     args,
     message: "Not run: the user was shown Approve / Cancel for this change, and it runs only when they approve.",
     token,
+    ...(preview ? { preview } : {}),
   };
+}
+
+/**
+ * The preview a held write's card shows: for a Combined Match ruling, the set
+ * as the latest listCombinedMatches returned it (the guard already refused a
+ * set no listing returned). Nothing for any other write.
+ */
+export function confirmationPreview(
+  call: { name: string; args: Record<string, unknown> },
+  history: BaseMessage[]
+): ConfirmationPreview | undefined {
+  if (call.name !== "acceptCombinedMatch" && call.name !== "rejectCombinedMatch") return undefined;
+  const match = listedCombinedMatch(history, call.args.transactionId, call.args.fileIds);
+  if (!match || !Array.isArray(match.files) || typeof match.sum !== "number") return undefined;
+  return {
+    files: match.files.map((f) => ({ fileId: f.fileId, fileName: f.fileName ?? null, amount: f.amount })),
+    sum: match.sum,
+    currency: typeof match.currency === "string" ? match.currency : "EUR",
+  };
+}
+
+/**
+ * A choice card's Combined Match options, rewritten from the server's listing
+ * before the card is shown and its token issued (#875). A click on such an
+ * option connects the set, so what the option says must be what the server
+ * will connect: its label, detail and preview come from the latest
+ * listCombinedMatches, never from the model's text. An option whose set no
+ * listing holds loses its action (the guard refuses such a set already; this
+ * fails closed if it ever got through).
+ */
+export function withServerPreviews(shown: PresentedChoices, history: BaseMessage[]): PresentedChoices {
+  const options = shown.options.map((option): ChoiceOption => {
+    if (option.action?.tool !== "acceptCombinedMatch") return option;
+    const preview = confirmationPreview({ name: option.action.tool, args: option.action.args }, history);
+    if (!preview) {
+      const { action: _dropped, ...rest } = option;
+      return rest;
+    }
+    const { detail: _modelDetail, ...rest } = option;
+    return { ...rest, label: previewLabel(preview), preview };
+  });
+  return { ...shown, options };
+}
+
+/** The set in words, for the stored option and the model's note on a click. */
+function previewLabel(preview: ConfirmationPreview): string {
+  const money = (cents: number) => `${(cents / 100).toFixed(2)} ${preview.currency}`;
+  const files = preview.files.map((f) => `${f.fileName ?? f.fileId} (${money(f.amount)})`).join(" + ");
+  return `${files} = ${money(preview.sum)}`;
 }
 
 /** An internal app path: one leading slash, no scheme, no protocol-relative `//`. */

@@ -18,6 +18,7 @@ import {
   getSourceTool,
   getTransactionTool,
   listCategoriesTool,
+  listCombinedMatchesTool,
   listFilesTool,
   listPartnersTool,
   listSourcesTool,
@@ -611,6 +612,7 @@ export const READ_TOOLS = [
   listPartnersTool,
   getPartnerTool,
   listCategoriesTool,
+  listCombinedMatchesTool,
   lookupCompanyInfoTool,
   validateVatIdTool,
 ];

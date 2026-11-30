@@ -197,6 +197,7 @@ const TOOL_NOUN: { [tool: string]: NounKey } = {
   validateVatId: "company",
   findReceiptForTransaction: "receipts",
   generateSearchSuggestions: "receipts",
+  listCombinedMatches: "receipts",
   listCategories: "categories",
   getQueueStatus: "queue",
   getTransactionHistory: "history",

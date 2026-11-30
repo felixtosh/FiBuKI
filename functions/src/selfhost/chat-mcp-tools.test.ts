@@ -632,6 +632,98 @@ describe("a Cash Payment from a File: the chat runs add_cash_payment_from_file a
   });
 });
 
+/** Three AliExpress Files that add up to one charge, and no single File that matches it (#875). */
+async function seedCombinedMatch() {
+  const mine = { userId: USER, createdAt: Timestamp.now(), updatedAt: Timestamp.now() };
+  await db.collection("transactions").doc("t-ali").set({
+    ...mine, sourceId: "s-giro", date: day("2025-06-10"), amount: -3312, currency: "EUR",
+    name: "ALIEXPRESS.COM", fileIds: [], isComplete: false,
+  });
+  const file = {
+    ...mine, fileType: "application/pdf", extractionComplete: true, extractedCurrency: "EUR",
+    invoiceDirection: "incoming", transactionIds: [], uploadedAt: Timestamp.now(),
+  };
+  await db.collection("files").doc("f-ali-a").set({ ...file, fileName: "ali-a.pdf", extractedAmount: 1427, extractedDate: day("2025-06-08") });
+  await db.collection("files").doc("f-ali-b").set({ ...file, fileName: "ali-b.pdf", extractedAmount: 104, extractedDate: day("2025-06-08") });
+  await db.collection("files").doc("f-ali-c").set({ ...file, fileName: "ali-c.pdf", extractedAmount: 1781, extractedDate: day("2025-06-09") });
+}
+
+describe("a Combined Match: the chat runs the three MCP tools (#875, #879)", () => {
+  const set = ["f-ali-a", "f-ali-b", "f-ali-c"];
+
+  it("lists what MCP lists: the one set, in cents", async () => {
+    await seedCombinedMatch();
+    const { chat, mcp } = await both("listCombinedMatches", { transactionId: "t-ali" });
+    expect(chat).toEqual(mcp);
+    const matches = (chat as {
+      combinedMatches: Array<{ fileIds: string[]; sum: number; files: Array<{ fileId: string; fileName: string }> }>;
+    }).combinedMatches;
+    expect(matches.map((m) => [m.fileIds, m.sum])).toEqual([[set, 3312]]);
+    // Each File by name, for the Approve card
+    expect(matches[0].files.map((f) => [f.fileId, f.fileName]).sort()).toEqual([
+      ["f-ali-a", "ali-a.pdf"], ["f-ali-b", "ali-b.pdf"], ["f-ali-c", "ali-c.pdf"],
+    ]);
+  });
+
+  it("lists another User's Transaction as not found, with MCP's message", async () => {
+    await seedCombinedMatch();
+    await db.collection("transactions").doc("t-ali").update({ userId: OTHER });
+    const { chat, mcp } = await both("listCombinedMatches", { transactionId: "t-ali" });
+    expect((chat as { error?: string }).error).toMatch(/not found/i);
+    expect(chat).toEqual(mcp);
+  });
+
+  it("accepts as the agent: one File Connection per File with origin agent, the answer the shared tool gives the agent", async () => {
+    await seedCombinedMatch();
+    const chat = wire(await tool("acceptCombinedMatch").invoke({ transactionId: "t-ali", fileIds: set }, CONFIG)) as {
+      combinedMatchId: string;
+      outcomes: Array<Record<string, unknown>>;
+    };
+    expect(chat.outcomes.map((o) => [o.fileId, o.status])).toEqual(set.map((f) => [f, "connected"]));
+    const records = (await db.collection("fileConnections").get()).docs.map((d) => d.data());
+    expect(records.map((r) => r.origin)).toEqual(["agent", "agent", "agent"]);
+    expect(new Set(records.map((r) => r.combinedMatchId))).toEqual(new Set([chat.combinedMatchId]));
+
+    await seed();
+    await seedCombinedMatch();
+    const parsed = tool("acceptCombinedMatch").schema.parse({ transactionId: "t-ali", fileIds: set });
+    const agent = wire(await handleTool(USER, "accept_combined_match", parsed, AGENT)) as typeof chat;
+    const strip = (r: typeof chat) => ({
+      ...r,
+      outcomes: r.outcomes.map(({ connectionId: _c, ...rest }) => rest),
+    });
+    expect(strip(chat)).toEqual(strip(agent));
+  });
+
+  it("refuses a set the matcher does not propose, with MCP's message, and connects nothing", async () => {
+    await seedCombinedMatch();
+    const { chat, mcp } = await both("acceptCombinedMatch", { transactionId: "t-ali", fileIds: ["f-ali-a", "f-ali-b"] });
+    expect((chat as { error?: string }).error).toMatch(/not a Combined Match/);
+    expect(chat).toEqual(mcp);
+    expect((await db.collection("fileConnections").get()).docs).toHaveLength(0);
+  });
+
+  it("rejects as the agent: the set is gone from the list, the activity log says ai", async () => {
+    await seedCombinedMatch();
+    const chat = wire(
+      await tool("rejectCombinedMatch").invoke({ transactionId: "t-ali", fileIds: set, reason: "two orders" }, CONFIG)
+    );
+    expect(chat).toEqual({ alreadyRejected: false, fileIds: set });
+    const listed = (await tool("listCombinedMatches").invoke({ transactionId: "t-ali" }, CONFIG)) as {
+      combinedMatches: unknown[];
+    };
+    expect(listed.combinedMatches).toEqual([]);
+    const tx = (await db.collection("transactions").doc("t-ali").get()).data()!;
+    const logged = (tx.automationHistory as Array<Record<string, unknown>>).filter((e) => e.type === "combined_match_rejected");
+    expect(logged.map((e) => e.actor)).toEqual(["ai"]);
+
+    await seed();
+    await seedCombinedMatch();
+    const parsed = tool("rejectCombinedMatch").schema.parse({ transactionId: "t-ali", fileIds: set, reason: "two orders" });
+    expect(wire(await handleTool(USER, "reject_combined_match", parsed, AGENT))).toEqual(chat);
+  });
+});
+
 describe("assigning a Partner to a Transaction: one write, the caller's provenance (#665)", () => {
   it("the chat records ai, learned from and shown in the re-match review; MCP records api", async () => {
     const chat = (await tool("assignPartnerToTransaction").invoke(
@@ -1020,13 +1112,16 @@ describe("guard: a chat tool with an MCP twin never touches the database itself"
       getReceiptLink: { fileId: "f-amazon" },
       splitFile: { fileId: "f-amazon", ranges: [{ from: 1, to: 1 }, { from: 2, to: 2 }] },
       dismissSplitSuggestion: { fileId: "f-amazon" },
+      listCombinedMatches: { transactionId: "t-client" },
+      acceptCombinedMatch: { transactionId: "t-client", fileIds: ["f-coffee", "f-amazon"] },
+      rejectCombinedMatch: { transactionId: "t-client", fileIds: ["f-coffee", "f-amazon"] },
     };
     // Writes whose refusal of these fixtures is the shared tool's own answer
     // (a coffee receipt is no Copy of an Amazon invoice, a one-page PDF does
     // not split): the point here is that none of them reached the database.
     const mayRefuse = new Set([
       "markFileAsCopy", "unmarkFileAsCopy", "makeFileTheOriginal", "linkCorrection", "unlinkCorrection",
-      "linkReceipt", "unlinkReceipt", "splitFile", "dismissSplitSuggestion",
+      "linkReceipt", "unlinkReceipt", "splitFile", "dismissSplitSuggestion", "acceptCombinedMatch",
     ]);
     for (const t of wrappedTools) {
       const res = JSON.stringify(await t.invoke(own[t.name] ?? {}, CONFIG));

@@ -15,6 +15,15 @@ interface ChoiceOptionView {
   label: string;
   detail?: string;
   navigate?: string;
+  /** A Combined Match option: the set as the server listed it, shown instead of the model's label (#875). */
+  preview?: CombinedMatchPreview;
+}
+
+/** A Combined Match's Files and their sum, as the server listed them (#875). */
+interface CombinedMatchPreview {
+  files: Array<{ fileId: string; fileName: string | null; amount: number }>;
+  sum: number;
+  currency: string;
 }
 
 /** What presentChoices answered (lib/agent/choices.ts), as the card reads it. */
@@ -31,6 +40,8 @@ export interface AwaitingConfirmationView {
   tool: string;
   args: Record<string, unknown>;
   token: string;
+  /** A Combined Match's Files and their sum, as the server listed them (#875). */
+  preview?: CombinedMatchPreview;
 }
 
 const NONE = "none";
@@ -106,12 +117,21 @@ export function ChoiceCard({ choices, docked }: { choices: PresentedChoicesView;
   const answered = token ? answeredChoices.get(token) : undefined;
   const disabled = !token || !!answered || isLoading;
 
+  // A Combined Match option is titled from the server's set, never from the model's label (#875)
+  const titleOf = (option: ChoiceOptionView) =>
+    option.preview
+      ? t("choiceCombinedMatch", {
+          count: option.preview.files.length,
+          sum: formatCurrency(option.preview.sum, option.preview.currency),
+        })
+      : option.label;
+
   const choose = (option: ChoiceOptionView) => {
     if (option.navigate) {
       router.push(option.navigate);
       return;
     }
-    if (token) void chooseOption({ token, optionId: option.id, label: option.label });
+    if (token) void chooseOption({ token, optionId: option.id, label: titleOf(option) });
   };
 
   const sendNone = () => {
@@ -140,9 +160,16 @@ export function ChoiceCard({ choices, docked }: { choices: PresentedChoicesView;
           >
             <span className="flex items-center gap-1.5 font-medium">
               {answered === option.id ? <Check className="h-3.5 w-3.5 text-primary" /> : null}
-              {option.label}
+              {titleOf(option)}
             </span>
-            {option.detail ? <span className="text-xs font-normal text-muted-foreground">{option.detail}</span> : null}
+            {option.preview ? (
+              <span className="w-full text-xs font-normal">
+                <PreviewFiles preview={option.preview} />
+              </span>
+            ) : null}
+            {!option.preview && option.detail ? (
+              <span className="text-xs font-normal text-muted-foreground">{option.detail}</span>
+            ) : null}
           </Button>
         ))}
       </div>
@@ -177,19 +204,42 @@ export function ChoiceCard({ choices, docked }: { choices: PresentedChoicesView;
   );
 }
 
+/**
+ * The Files a Combined Match names, each with its amount, so the User sees
+ * what they approve or click. Spans, not a list: a choice option renders it
+ * inside its button.
+ */
+function PreviewFiles({ preview }: { preview: CombinedMatchPreview }) {
+  const t = useTranslations("chat");
+  return (
+    <span className="flex w-full flex-col gap-0.5 text-muted-foreground">
+      {preview.files.map((file) => (
+        <span key={file.fileId} className="flex justify-between gap-2">
+          <span className="truncate">{file.fileName ?? t("confirmPreviewUnnamed")}</span>
+          <span className="shrink-0 tabular-nums">{formatCurrency(file.amount, preview.currency)}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** A big or hard-to-undo write BuKI proposed: it runs only on Approve. */
 export function ConfirmCard({ pending, docked }: { pending: AwaitingConfirmationView; docked?: boolean }) {
   const t = useTranslations("chat");
   const { chooseOption, answeredChoices, isLoading } = useChat();
   const answered = answeredChoices.get(pending.token);
   const disabled = !!answered || isLoading;
-  const ids = pending.args.transactionIds;
+  // A bulk change counts its Transactions, a Combined Match its Files (#875)
+  const ids = pending.args.transactionIds ?? pending.args.fileIds;
+  const preview = pending.preview;
   const title = t(`confirmTitle.${pending.tool}` as "confirmTitle.bulkUpdateTransactions", {
     count: Array.isArray(ids) ? ids.length : 1,
     name: String(pending.args.name ?? ""),
     // A Cash Payment (#788): the figures the User approves, not only its text
     amount: typeof pending.args.amount === "number" ? formatCurrency(pending.args.amount) : "",
     date: String(pending.args.date ?? ""),
+    // A Combined Match (#875): what its Files add up to
+    sum: preview ? formatCurrency(preview.sum, preview.currency) : "",
   });
   const answer = (optionId: "approve" | "reject") =>
     void chooseOption({
@@ -202,6 +252,7 @@ export function ConfirmCard({ pending, docked }: { pending: AwaitingConfirmation
   return (
     <Card className={cn("flex flex-col gap-2 p-3 text-sm", docked && "shadow-md")}>
       <CardHeader title={title} token={pending.token} docked={docked} />
+      {preview ? <PreviewFiles preview={preview} /> : null}
       <div className="flex gap-2">
         <Button size="sm" disabled={disabled} onClick={() => answer("approve")}>
           {answered === "approve" ? <Check className="mr-1 h-3.5 w-3.5" /> : null}
