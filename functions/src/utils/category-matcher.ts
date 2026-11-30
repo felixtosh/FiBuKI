@@ -11,6 +11,7 @@
 
 import { Timestamp } from "firebase-admin/firestore";
 import { matchPatternFlexible } from "./pattern-utils";
+import { templateFitsAmount, templateRequiresConfirmation } from "../noReceiptCategories/templates";
 
 // ============ Types ============
 
@@ -53,6 +54,7 @@ export type NoReceiptCategoryId =
   | "bank-fees"
   | "interest"
   | "bank-rewards"
+  | "compensation-grants"
   | "internal-transfers"
   | "payment-provider-settlements"
   | "taxes-government"
@@ -82,6 +84,8 @@ export interface TransactionData {
   noReceiptCategoryId: string | null;
   /** Has files attached */
   fileIds: string[];
+  /** In cents; a money-in-only category matches positive amounts only (#883) */
+  amount: number;
 }
 
 export interface CategorySuggestion {
@@ -163,6 +167,11 @@ export function matchTransactionToCategories(
 
     // Skip inactive categories
     if (!category.isActive) {
+      continue;
+    }
+
+    // A money-in-only category is never suggested for money out (#883)
+    if (!templateFitsAmount(category.templateId, transaction.amount)) {
       continue;
     }
 
@@ -335,9 +344,11 @@ function matchSingleCategory(
 }
 
 /**
- * Check if a category suggestion should be auto-applied.
+ * Check if a category suggestion should be auto-applied. A category whose
+ * template requires confirmation (#883) never is, at any confidence.
  */
-export function shouldAutoApplyCategory(confidence: number): boolean {
+export function shouldAutoApplyCategory(confidence: number, templateId?: string): boolean {
+  if (templateRequiresConfirmation(templateId)) return false;
   return confidence >= CATEGORY_MATCH_CONFIG.AUTO_APPLY_THRESHOLD;
 }
 

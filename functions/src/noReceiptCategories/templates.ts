@@ -12,9 +12,15 @@ export interface NoReceiptCategoryTemplate {
   name: string;
   description: string;
   helperText: string;
+  /**
+   * Never applied by automation, only suggested, and a User's assignment does
+   * not teach it the Partner: each Transaction is the User's own call (#883).
+   */
   requiresConfirmation?: boolean;
   /** UVA treatment; copied onto a User's category when it is seeded. */
   vatTreatment?: "exempt-class" | "documented-elsewhere" | "needs-receipt";
+  /** Money in only ("in"); left out, the category fits either direction. */
+  direction?: "in";
 }
 
 /**
@@ -42,6 +48,19 @@ export const NO_RECEIPT_CATEGORY_TEMPLATES: NoReceiptCategoryTemplate[] = [
     description: "Interest-like bonuses paid by the bank itself (§ 6 (1) 8 UStG)",
     helperText: "Only for interest-like bonuses the bank pays on your account (e.g., welcome or loyalty interest bonuses). Cashback and referral bonuses do NOT belong here and still need a document.",
     vatTreatment: "exempt-class",
+  },
+  {
+    // Business income that pays for no supply, so it is not taxable turnover
+    // and reaches no Kennzahl (#883). Unlike Private, it stays in the books.
+    id: "compensation-grants",
+    name: "Compensation & Grants (no VAT)",
+    description: "Business income that pays for no goods or service: compensation, damages, public grants with no service in return",
+    helperText: "e.g., EU flight delay compensation, insurance payouts, damages, public grants with no service in return (öffentliche Förderungen ohne Gegenleistung). Not for payments for goods or services you sold, nor for a grant or subsidy tied to a service you provide.",
+    vatTreatment: "exempt-class",
+    direction: "in",
+    // A Partner that once paid compensation also pays for services: its next
+    // money-in line is revenue until the User says otherwise.
+    requiresConfirmation: true,
   },
   {
     id: "internal-transfers",
@@ -102,6 +121,25 @@ export function getCategoryTemplate(
   templateId: string
 ): NoReceiptCategoryTemplate | undefined {
   return NO_RECEIPT_CATEGORY_TEMPLATES.find((t) => t.id === templateId);
+}
+
+/**
+ * Whether a category made from this template may be given a Transaction of
+ * this amount: a money-in-only template takes positive amounts only. An
+ * unknown template fits either direction.
+ */
+export function templateFitsAmount(templateId: unknown, amount: unknown): boolean {
+  const template = typeof templateId === "string" ? getCategoryTemplate(templateId) : undefined;
+  if (template?.direction !== "in") return true;
+  return typeof amount === "number" && amount > 0;
+}
+
+/**
+ * Whether a category made from this template is the User's call on every
+ * Transaction: automation only suggests it and an assignment teaches nothing.
+ */
+export function templateRequiresConfirmation(templateId: unknown): boolean {
+  return typeof templateId === "string" && getCategoryTemplate(templateId)?.requiresConfirmation === true;
 }
 
 /**

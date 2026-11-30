@@ -10,6 +10,7 @@ import {
   CategoryMatchOptions,
 } from "../utils/category-matcher";
 import { categoryMatchWriter, seedCategories } from "../noReceiptCategories/categories";
+import { NO_RECEIPT_CATEGORY_TEMPLATES } from "../noReceiptCategories/templates";
 import { automationScope } from "../fiscalYears/settings";
 
 const db = getFirestore();
@@ -99,8 +100,10 @@ export async function matchCategoriesForUser(
     db.collection("noReceiptCategories").where("userId", "==", userId).where("isActive", "==", true).get();
   let categoriesSnapshot = await activeCategories();
 
-  if (categoriesSnapshot.empty) {
-    // A User with no categories gets them here, so their first Transactions are matched too (#630).
+  const have = new Set(categoriesSnapshot.docs.map((d) => d.data().templateId as string));
+  if (NO_RECEIPT_CATEGORY_TEMPLATES.some((t) => !have.has(t.id))) {
+    // A User with no categories gets them here, so their first Transactions are
+    // matched too (#630); one seeded before a template existed gets that one (#883).
     await seedCategories(db, userId);
     categoriesSnapshot = await activeCategories();
   }
@@ -226,6 +229,7 @@ export async function matchCategoriesForUser(
       reference: txData.reference || null,
       noReceiptCategoryId: txData.noReceiptCategoryId || null,
       fileIds: txData.fileIds || [],
+      amount: txData.amount ?? 0,
     };
 
     // Skip over-quota transactions (imported but processing limited)

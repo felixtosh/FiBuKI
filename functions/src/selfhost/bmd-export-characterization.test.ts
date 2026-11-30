@@ -549,6 +549,15 @@ describe("bmd characterization: generateBuchungenCsv no-receipt categories", () 
     );
   });
 
+  it("#883: compensation-grants income books other operating income 4800 at 0% with the BK symbol", () => {
+    // Compensation, damages and grants pay for no supply: exempt-class, no
+    // output VAT, and not booked as sales revenue (4000).
+    const csv = generateBuchungenCsv([catTx("compensation-grants", 25000, { name: "AUSTRIAN" })], new Map(), new Map());
+    expect(csv.split("\n")[1]).toBe(
+      "0;4800;;2026000001;20260315;20260315;250,00;2;0,00;0;Entschaedigung/Foerderung: AUSTRIAN;;BK;",
+    );
+  });
+
   it("#66: receipt-lost now books 0% like every other category", () => {
     // An Eigenbeleg is a self-issued voucher and never creates a deduction
     // (spec §3 step 0, treatment "needs-receipt"), which is why the UVA leaves

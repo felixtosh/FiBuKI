@@ -615,7 +615,8 @@ describe("every other origin goes through the module (#630)", () => {
 
     const now = await counts();
     for (const c of now) expect(c.stored, c.id).toBe(c.actual);
-    expect(Object.fromEntries(now.map((c) => [c.id, c.actual]))).toEqual({ "c-fees": 3, "c-private": 1, "c-lost": 2 });
+    // Matching also seeded the templates this User had no category for (#883); those hold nothing.
+    expect(Object.fromEntries(now.filter((c) => c.actual > 0).map((c) => [c.id, c.actual]))).toEqual({ "c-fees": 3, "c-private": 1, "c-lost": 2 });
   });
 });
 

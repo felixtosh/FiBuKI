@@ -189,6 +189,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
             "bank-fees",
             "interest",
             "bank-rewards",
+            "compensation-grants",
             "internal-transfers",
             "payment-provider-settlements",
             "taxes-government",
@@ -1638,7 +1639,9 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: "list_no_receipt_categories",
     annotation: "read-only",
-    description: "List categories for transactions that don't need receipts",
+    description:
+      "List categories for transactions that don't need receipts. A category with direction 'in' is for money in only " +
+      "(positive amounts) and is refused for a money-out transaction.",
     inputSchema: { type: "object", properties: {} },
   },
   {

@@ -7,6 +7,7 @@ export type NoReceiptCategoryId =
   | "bank-fees"
   | "interest"
   | "bank-rewards"
+  | "compensation-grants"
   | "internal-transfers"
   | "payment-provider-settlements"
   | "taxes-government"
@@ -39,6 +40,8 @@ export interface NoReceiptCategoryTemplate {
   requiresConfirmation?: boolean;
   /** UVA treatment; copied onto user categories at initialization */
   vatTreatment?: CategoryVatTreatment;
+  /** Money in only ("in"); left out, the category fits either direction (#883) */
+  direction?: "in";
 }
 
 /**

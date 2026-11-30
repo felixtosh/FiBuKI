@@ -761,7 +761,8 @@ _Avoid (de)_: Konto, Sachkonto (what the Tax Advisor books it to, downstream of 
 
 **No-document Category**:
 How a Transaction that has no File is legitimately resolved — bank fees, interest,
-internal transfers, payroll, taxes, private, and so on. A stated reason no document
+internal transfers, payroll, taxes, private, compensation and public grants with no
+service in return (money in that pays for no supply), and so on. A stated reason no document
 exists, not an excuse for a missing one.
 _Deutsch_: Kategorie ohne Beleg
 _Avoid_: no-receipt category, exception, uncategorised, missing-receipt flag.

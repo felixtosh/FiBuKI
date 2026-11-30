@@ -17,6 +17,7 @@ type NoReceiptCategoryId =
   | "bank-fees"
   | "interest"
   | "bank-rewards"
+  | "compensation-grants"
   | "internal-transfers"
   | "payment-provider-settlements"
   | "taxes-government"

@@ -28,7 +28,7 @@ import { activityEntry, logActivity, type ActivityActor } from "../utils/activit
 import { toDateSafe } from "../utils/toDateSafe";
 import { shouldAutoApplyCategory, type CategoryData, type CategorySuggestion } from "../utils/category-matcher";
 import { categoryMatchActivity } from "../matching/categoryActivity";
-import { NO_RECEIPT_CATEGORY_TEMPLATES } from "./templates";
+import { NO_RECEIPT_CATEGORY_TEMPLATES, templateFitsAmount, templateRequiresConfirmation } from "./templates";
 
 type Db = FirebaseFirestore.Firestore;
 type Data = Record<string, unknown>;
@@ -614,6 +614,15 @@ export interface AssignNoReceiptCategoryResult {
   partnerAdded: boolean;
 }
 
+/** A money-in-only category (#883) refuses a Transaction that is not money in. */
+function assertCategoryFitsAmount(category: Data, transaction: Data): void {
+  if (templateFitsAmount(category.templateId, transaction.amount)) return;
+  throw new HttpsError(
+    "failed-precondition",
+    `Category "${category.name ?? category.templateId}" is for money in only`
+  );
+}
+
 function isDocId(id: unknown): id is string {
   return typeof id === "string" && id.length > 0 && !id.includes("/");
 }
@@ -660,7 +669,8 @@ function confidenceFromRow(
  * (off the category it had, onto this one), and, when the Transaction has a
  * Partner and the assignment is confirmed (manual or auto, not a bare
  * suggestion), adds that Partner to the category's matchedPartnerIds so later
- * Transactions from it apply above the threshold.
+ * Transactions from it apply above the threshold. A category whose template
+ * requires confirmation (#883) learns no Partner and no pattern from it.
  *
  * The Transaction and the counts are written in one transaction that reads
  * the Transaction itself, so the count moves only when the category on the
@@ -692,6 +702,7 @@ export async function assignNoReceiptCategoryToTransaction(
   if (!txBefore.exists || txBefore.data()?.userId !== userId) throw new Error(notFound.transaction);
   await assertTransactionEditable(db, userId, txBefore.data()!);
   if (!categoryBefore.exists || categoryBefore.data()?.userId !== userId) throw new Error(notFound.category);
+  assertCategoryFitsAmount(categoryBefore.data()!, txBefore.data()!);
 
   const { lessons, own } = lessonsFor(options);
   // The Transaction and category's one lesson; a retried callback writes the same one.
@@ -704,6 +715,7 @@ export async function assignNoReceiptCategoryToTransaction(
     if (!categorySnap.exists || categorySnap.data()?.userId !== userId) throw new Error(notFound.category);
     const txData = txSnap.data()!;
     const categoryData = categorySnap.data()!;
+    assertCategoryFitsAmount(categoryData, txData);
 
     // Confirming the category the Transaction already has (the check mark on
     // an automatic one) re-assigns it as the User's own; it is not one more
@@ -731,7 +743,10 @@ export async function assignNoReceiptCategoryToTransaction(
 
     const partnerId: string | undefined = txData.partnerId;
     const existingMatchedPartnerIds: string[] = categoryData.matchedPartnerIds || [];
+    // A category the User confirms each time (#883) learns nothing from it.
+    const learns = !templateRequiresConfirmation(categoryData.templateId);
     const partnerAdded =
+      learns &&
       !!partnerId &&
       (matchedBy === "manual" || matchedBy === "auto") &&
       !existingMatchedPartnerIds.includes(partnerId);
@@ -753,7 +768,7 @@ export async function assignNoReceiptCategoryToTransaction(
     if (teaches) {
       t.set(lessonRef!, newLesson(userId, lessons!, writeId, now, {
         removal: removalOf("clear", partnerId!, categoryId, transactionId, txData),
-        learn: { partnerId: partnerId!, categoryId, transactionId },
+        ...(learns ? { learn: { partnerId: partnerId!, categoryId, transactionId } } : {}),
       }));
     }
 
@@ -952,11 +967,12 @@ export async function removeNoReceiptCategoryFromTransaction(
     if (lessons) {
       const taught = said.matchedBy === "auto" || said.matchedBy === "suggestion" || said.matchedBy === "manual";
       const partnerLesson = said.partnerId && taught ? said.partnerId : null;
+      const learns = !templateRequiresConfirmation(category.data()?.templateId);
       t.set(lessonRefFor(db, userId, transactionId, categoryId), newLesson(userId, lessons, writeId, now, {
         ...(partnerLesson
           ? {
               removal: removalOf("store", partnerLesson, categoryId, transactionId, tx),
-              learn: { partnerId: partnerLesson, categoryId, transactionId },
+              ...(learns ? { learn: { partnerId: partnerLesson, categoryId, transactionId } } : {}),
             }
           : {}),
         rematch: transactionId,
@@ -1101,7 +1117,7 @@ export function categoryMatchWriter(db: Db, categories: CategoryData[], via: str
       }
       const top = matches[0];
 
-      if (!shouldAutoApplyCategory(top.confidence)) {
+      if (!shouldAutoApplyCategory(top.confidence, top.templateId)) {
         const updates: Data = { categorySuggestions: suggestionsOf(matches), updatedAt: FieldValue.serverTimestamp() };
         const logged = categoryMatchActivity(before, updates, categories, via);
         if (logged) updates.automationHistory = FieldValue.arrayUnion(logged);

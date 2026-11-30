@@ -29,6 +29,7 @@ export const NO_RECEIPT_SACHKONTO_MAP: Record<string, { expense: string | null; 
   "bank-fees":                    { expense: "7780", income: null,   symbol: "BK", name: "Bankspesen" },
   "interest":                     { expense: "7810", income: "8100", symbol: "BK", name: "Zinsen" },
   "bank-rewards":                 { expense: null,   income: "8100", symbol: "BK", name: "Bankbonus" },
+  "compensation-grants":          { expense: null,   income: "4800", symbol: "BK", name: "Entschaedigung/Foerderung" },
   "internal-transfers":           { expense: "2800", income: "2800", symbol: "UM", name: "Umbuchung" },
   "payment-provider-settlements": { expense: "7780", income: null,   symbol: "BK", name: "PSP-Spesen" },
   "taxes-government":             { expense: "3520", income: null,   symbol: "BK", name: "Steuern/Abgaben" },
