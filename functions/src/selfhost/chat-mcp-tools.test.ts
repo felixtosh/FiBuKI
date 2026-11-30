@@ -655,8 +655,14 @@ describe("a Combined Match: the chat runs the three MCP tools (#875, #879)", () 
     await seedCombinedMatch();
     const { chat, mcp } = await both("listCombinedMatches", { transactionId: "t-ali" });
     expect(chat).toEqual(mcp);
-    const matches = (chat as { combinedMatches: Array<{ fileIds: string[]; sum: number }> }).combinedMatches;
+    const matches = (chat as {
+      combinedMatches: Array<{ fileIds: string[]; sum: number; files: Array<{ fileId: string; fileName: string }> }>;
+    }).combinedMatches;
     expect(matches.map((m) => [m.fileIds, m.sum])).toEqual([[set, 3312]]);
+    // Each File by name, for the Approve card
+    expect(matches[0].files.map((f) => [f.fileId, f.fileName]).sort()).toEqual([
+      ["f-ali-a", "ali-a.pdf"], ["f-ali-b", "ali-b.pdf"], ["f-ali-c", "ali-c.pdf"],
+    ]);
   });
 
   it("lists another User's Transaction as not found, with MCP's message", async () => {

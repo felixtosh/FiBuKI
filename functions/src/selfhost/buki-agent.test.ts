@@ -19,7 +19,13 @@ import { trimHistory } from "@/lib/agent/history";
 import { resolveChatProvider } from "@/lib/agent/model";
 import { traceSteps, type TraceView } from "@/lib/agent/trace";
 import { RUBRIC_CHECKS, scoreTrace, passRate, looksGerman } from "@/lib/agent/rubric";
-import { isAppPath, parseChoiceRequest, requiresConfirmation } from "@/lib/agent/choices";
+import {
+  awaitingConfirmation,
+  confirmationPreview,
+  isAppPath,
+  parseChoiceRequest,
+  requiresConfirmation,
+} from "@/lib/agent/choices";
 
 function call(id: string, name: string, args: Record<string, unknown>) {
   return new AIMessage({ content: "", tool_calls: [{ id, name, args }] });
@@ -151,6 +157,42 @@ describe("the trajectory guard on a Combined Match (#875)", () => {
     expect(checkToolCalls([good], listed).size).toBe(0);
     const bad = { id: "n3", name: "presentChoices", args: { question: "?", options: [option(["f-a", "f-b", "f-c"]), option(["f-a", "f-d"])] } };
     expect(checkToolCalls([bad], listed).get("n3")?.guard).toBe("combined_match_not_listed");
+  });
+
+  it("takes the latest listing: a set a newer listing dropped is refused", () => {
+    const relisted = [
+      ...listed,
+      call("c3", "listCombinedMatches", { transactionId: "tx-ali" }),
+      result("c3", { combinedMatches: [{ id: "cm-2", transactionId: "tx-ali", fileIds: ["f-a", "f-d"], sum: 3312 }] }),
+    ];
+    const stale = { id: "n1", name: "rejectCombinedMatch", args: { transactionId: "tx-ali", fileIds: ["f-a", "f-b", "f-c"] } };
+    expect(checkToolCalls([stale], relisted).get("n1")?.guard).toBe("combined_match_not_listed");
+    const current = { id: "n2", name: "acceptCombinedMatch", args: { transactionId: "tx-ali", fileIds: ["f-d", "f-a"] } };
+    expect(checkToolCalls([current], relisted).size).toBe(0);
+  });
+
+  it("the Approve card's preview is the listed set's Files and sum, never the model's arguments", () => {
+    const history = [
+      new HumanMessage("find the receipts for tx-ali"),
+      call("c1", "listCombinedMatches", { transactionId: "tx-ali" }),
+      result("c1", {
+        combinedMatches: [{
+          fileIds: ["f-a", "f-b"], sum: 3312, currency: "EUR",
+          files: [{ fileId: "f-a", amount: 1427, fileName: "ali-a.pdf" }, { fileId: "f-b", amount: 1885, fileName: null }],
+        }],
+      }),
+    ];
+    const preview = confirmationPreview({ name: "acceptCombinedMatch", args: { transactionId: "tx-ali", fileIds: ["f-b", "f-a"] } }, history);
+    expect(preview).toEqual({
+      files: [{ fileId: "f-a", fileName: "ali-a.pdf", amount: 1427 }, { fileId: "f-b", fileName: null, amount: 1885 }],
+      sum: 3312,
+      currency: "EUR",
+    });
+    expect(confirmationPreview({ name: "acceptCombinedMatch", args: { transactionId: "tx-ali", fileIds: ["f-a"] } }, history)).toBeUndefined();
+    expect(confirmationPreview({ name: "bulkUpdateTransactions", args: { transactionIds: ["tx-ali"] } }, history)).toBeUndefined();
+    const held = awaitingConfirmation("acceptCombinedMatch", { transactionId: "tx-ali", fileIds: ["f-a", "f-b"] }, "tok", preview);
+    expect(held.preview?.sum).toBe(3312);
+    expect(awaitingConfirmation("createSource", { name: "x" }, "tok")).not.toHaveProperty("preview");
   });
 
   it("does not count a failed listing", () => {

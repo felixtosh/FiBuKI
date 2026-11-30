@@ -111,23 +111,51 @@ function combinedMatchRulings(call: ProposedToolCall): Array<Record<string, unkn
 const fileSetKey = (ids: unknown) =>
   Array.isArray(ids) ? [...new Set(ids.filter((v): v is string => typeof v === "string"))].sort().join("|") : "";
 
-/** The file sets listCombinedMatches returned for each Transaction, as sorted keys. */
+/** One Combined Match as listCombinedMatches returned it. */
+export interface ListedCombinedMatch {
+  fileIds: string[];
+  files?: Array<{ fileId: string; amount: number; fileName?: string | null }>;
+  sum?: number;
+  currency?: string;
+}
+
+/**
+ * The sets the latest successful listCombinedMatches returned for each
+ * Transaction, by sorted key. A newer listing replaces an older one: a set it
+ * no longer holds was rejected, connected elsewhere or changed since.
+ */
 function listedCombinedMatches(
   calls: Array<{ name: string; args: Record<string, unknown>; result?: string }>
-): Map<string, Set<string>> {
-  const listed = new Map<string, Set<string>>();
+): Map<string, Map<string, ListedCombinedMatch>> {
+  const listed = new Map<string, Map<string, ListedCombinedMatch>>();
   for (const c of calls) {
     if (c.name !== "listCombinedMatches" || typeof c.args.transactionId !== "string" || !c.result) continue;
     try {
-      const parsed = JSON.parse(c.result) as { combinedMatches?: Array<{ fileIds?: unknown }> };
-      const sets = listed.get(c.args.transactionId) ?? new Set<string>();
-      for (const m of parsed.combinedMatches ?? []) sets.add(fileSetKey(m.fileIds));
+      const parsed = JSON.parse(c.result) as { combinedMatches?: ListedCombinedMatch[] };
+      if (!Array.isArray(parsed.combinedMatches)) continue;
+      const sets = new Map<string, ListedCombinedMatch>();
+      for (const m of parsed.combinedMatches) sets.set(fileSetKey(m.fileIds), m);
       listed.set(c.args.transactionId, sets);
     } catch {
       /* not a listing: nothing listed */
     }
   }
   return listed;
+}
+
+/**
+ * The Combined Match a held ruling names, as the latest listing returned it:
+ * what the Approve card shows (its Files and their sum), from the server's
+ * answer, never from the model's arguments.
+ */
+export function listedCombinedMatch(
+  history: BaseMessage[],
+  transactionId: unknown,
+  fileIds: unknown
+): ListedCombinedMatch | null {
+  if (typeof transactionId !== "string") return null;
+  const succeeded = pastCalls(history).filter((c) => !failed(c.result));
+  return listedCombinedMatches(succeeded).get(transactionId)?.get(fileSetKey(fileIds)) ?? null;
 }
 
 /** Every tool call the conversation made, with its result text when it has one. */

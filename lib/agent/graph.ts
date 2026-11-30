@@ -30,7 +30,7 @@ import { SYSTEM_PROMPT } from "@/lib/chat/system-prompt";
 import { createChatModel, ModelProvider } from "./model";
 import { endedSilentlyAfterTools, SILENT_TURN_NUDGE } from "./silent-turn";
 import { checkToolCalls } from "./trajectory-guard";
-import { awaitingConfirmation, requiresConfirmation, type PresentedChoices } from "./choices";
+import { awaitingConfirmation, confirmationPreview, requiresConfirmation, type PresentedChoices } from "./choices";
 import { issueChoice } from "./pending-choice";
 
 /** Tool rounds per turn before the model must answer with what it has. */
@@ -198,7 +198,7 @@ async function toolsNode(state: AgentState, config?: RunnableConfig): Promise<Pa
         new ToolMessage({
           tool_call_id: id,
           name: call.name,
-          content: JSON.stringify(awaitingConfirmation(call.name, call.args, token)),
+          content: JSON.stringify(awaitingConfirmation(call.name, call.args, token, confirmationPreview(call, history))),
         })
       );
       awaitingUser = true;

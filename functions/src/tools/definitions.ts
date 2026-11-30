@@ -1094,7 +1094,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     annotation: "read-only",
     description:
       "Combined Matches for one transaction: sets of 2 to 4 unconnected files whose amounts add up to the " +
-      "transaction's amount to the cent, best first, each with its files, their amounts in cents, the sum and " +
+      "transaction's amount to the cent, best first, each with its files (id, file name, amount in cents), the sum and " +
       "FiBuKI's confidence. Only for a transaction that holds no file yet and that no single file matches exactly. " +
       "Accept one with accept_combined_match, refuse one with reject_combined_match. Read-only.",
     inputSchema: {

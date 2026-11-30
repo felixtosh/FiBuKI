@@ -178,15 +178,27 @@ export type { ToolName };
 
 const db = getFirestore();
 
-/** A Transaction's Combined Matches (#875), amounts in integer cents, without the score breakdown. */
+/**
+ * A Transaction's Combined Matches (#875), amounts in integer cents, without
+ * the score breakdown. Each counted document carries its file name, so a
+ * person approving the set sees which Files it holds.
+ */
 async function listCombinedMatchesTool(userId: string, args: Record<string, unknown>) {
   const matches = await listCombinedMatches(db, userId, args.transactionId);
+  const ids = [...new Set(matches.flatMap((m) => m.files.map((f) => f.fileId)))];
+  const snaps = await Promise.all(ids.map((id) => db.collection("files").doc(id).get()));
+  // The matcher only proposes the User's own Files; the check stays anyway.
+  const names = new Map(
+    snaps
+      .filter((s) => s.exists && s.data()?.userId === userId)
+      .map((s) => [s.id, typeof s.data()?.fileName === "string" ? (s.data()!.fileName as string) : null])
+  );
   return {
     combinedMatches: matches.map((m) => ({
       id: m.id,
       transactionId: m.transactionId,
       fileIds: m.fileIds,
-      files: m.files,
+      files: m.files.map((f) => ({ ...f, fileName: names.get(f.fileId) ?? null })),
       sum: m.sum,
       currency: m.currency,
       confidence: m.confidence,

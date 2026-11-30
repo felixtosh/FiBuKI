@@ -20,6 +20,9 @@
  * only what the agent proposed can run, once, for the User it was shown to.
  */
 
+import type { BaseMessage } from "@langchain/core/messages";
+import { listedCombinedMatch } from "./trajectory-guard";
+
 /**
  * Writes that wait for the User's yes: bulk changes, a rollback, a new bank
  * account, a new Cash Payment (a row the agent would otherwise invent in the
@@ -91,15 +94,52 @@ export interface AwaitingConfirmation {
   args: Record<string, unknown>;
   message: string;
   token: string;
+  /**
+   * What the card shows beside the arguments, from a server answer earlier in
+   * the conversation: a Combined Match's Files and their sum (#875), so the
+   * User never approves a set of ids blind.
+   */
+  preview?: ConfirmationPreview;
 }
 
-export function awaitingConfirmation(tool: string, args: Record<string, unknown>, token: string): AwaitingConfirmation {
+export interface ConfirmationPreview {
+  files: Array<{ fileId: string; fileName: string | null; amount: number }>;
+  sum: number;
+  currency: string;
+}
+
+export function awaitingConfirmation(
+  tool: string,
+  args: Record<string, unknown>,
+  token: string,
+  preview?: ConfirmationPreview
+): AwaitingConfirmation {
   return {
     status: "awaiting_confirmation",
     tool,
     args,
     message: "Not run: the user was shown Approve / Cancel for this change, and it runs only when they approve.",
     token,
+    ...(preview ? { preview } : {}),
+  };
+}
+
+/**
+ * The preview a held write's card shows: for a Combined Match ruling, the set
+ * as the latest listCombinedMatches returned it (the guard already refused a
+ * set no listing returned). Nothing for any other write.
+ */
+export function confirmationPreview(
+  call: { name: string; args: Record<string, unknown> },
+  history: BaseMessage[]
+): ConfirmationPreview | undefined {
+  if (call.name !== "acceptCombinedMatch" && call.name !== "rejectCombinedMatch") return undefined;
+  const match = listedCombinedMatch(history, call.args.transactionId, call.args.fileIds);
+  if (!match || !Array.isArray(match.files) || typeof match.sum !== "number") return undefined;
+  return {
+    files: match.files.map((f) => ({ fileId: f.fileId, fileName: f.fileName ?? null, amount: f.amount })),
+    sum: match.sum,
+    currency: typeof match.currency === "string" ? match.currency : "EUR",
   };
 }
 

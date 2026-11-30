@@ -898,9 +898,10 @@
       "createSource": "Bankkonto „{name}“ anlegen",
       "addCashPayment": "Barzahlung „{name}“ eintragen, {amount} am {date}",
       "addCashPaymentFromFile": "Beleg als Barzahlung eintragen und verbinden",
-      "acceptCombinedMatch": "Sammelvorschlag zuordnen: {count} Belege mit dieser Transaktion verbinden",
+      "acceptCombinedMatch": "Sammelvorschlag zuordnen: {count} Belege, zusammen {sum}, mit dieser Transaktion verbinden",
       "rejectCombinedMatch": "Diese {count} Belege nie wieder gemeinsam für diese Transaktion vorschlagen"
     },
+    "confirmPreviewUnnamed": "Beleg ohne Namen",
     "rateUp": "Gute Antwort",
     "rateDown": "Schlechte Antwort",
     "rateCommentPlaceholder": "Was hätte BuKI tun sollen?",

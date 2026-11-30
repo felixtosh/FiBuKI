@@ -898,9 +898,10 @@
       "createSource": "Create the bank account “{name}”",
       "addCashPayment": "Add the cash payment “{name}”, {amount} on {date}",
       "addCashPaymentFromFile": "Add the receipt as a cash payment, connected to it",
-      "acceptCombinedMatch": "Connect these {count} files that add up to this transaction",
+      "acceptCombinedMatch": "Connect these {count} files, together {sum}, to this transaction",
       "rejectCombinedMatch": "Never suggest these {count} files together for this transaction again"
     },
+    "confirmPreviewUnnamed": "Unnamed file",
     "rateUp": "Good answer",
     "rateDown": "Bad answer",
     "rateCommentPlaceholder": "What should BuKI have done?",

@@ -31,6 +31,12 @@ export interface AwaitingConfirmationView {
   tool: string;
   args: Record<string, unknown>;
   token: string;
+  /** A Combined Match's Files and their sum, as the server listed them (#875). */
+  preview?: {
+    files: Array<{ fileId: string; fileName: string | null; amount: number }>;
+    sum: number;
+    currency: string;
+  };
 }
 
 const NONE = "none";
@@ -177,6 +183,21 @@ export function ChoiceCard({ choices, docked }: { choices: PresentedChoicesView;
   );
 }
 
+/** The Files a held Combined Match ruling names, each with its amount, so the User sees what they approve. */
+function PreviewFiles({ preview }: { preview: NonNullable<AwaitingConfirmationView["preview"]> }) {
+  const t = useTranslations("chat");
+  return (
+    <ul className="flex flex-col gap-0.5 text-muted-foreground">
+      {preview.files.map((file) => (
+        <li key={file.fileId} className="flex justify-between gap-2">
+          <span className="truncate">{file.fileName ?? t("confirmPreviewUnnamed")}</span>
+          <span className="shrink-0 tabular-nums">{formatCurrency(file.amount, preview.currency)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** A big or hard-to-undo write BuKI proposed: it runs only on Approve. */
 export function ConfirmCard({ pending, docked }: { pending: AwaitingConfirmationView; docked?: boolean }) {
   const t = useTranslations("chat");
@@ -185,12 +206,15 @@ export function ConfirmCard({ pending, docked }: { pending: AwaitingConfirmation
   const disabled = !!answered || isLoading;
   // A bulk change counts its Transactions, a Combined Match its Files (#875)
   const ids = pending.args.transactionIds ?? pending.args.fileIds;
+  const preview = pending.preview;
   const title = t(`confirmTitle.${pending.tool}` as "confirmTitle.bulkUpdateTransactions", {
     count: Array.isArray(ids) ? ids.length : 1,
     name: String(pending.args.name ?? ""),
     // A Cash Payment (#788): the figures the User approves, not only its text
     amount: typeof pending.args.amount === "number" ? formatCurrency(pending.args.amount) : "",
     date: String(pending.args.date ?? ""),
+    // A Combined Match (#875): what its Files add up to
+    sum: preview ? formatCurrency(preview.sum, preview.currency) : "",
   });
   const answer = (optionId: "approve" | "reject") =>
     void chooseOption({
@@ -203,6 +227,7 @@ export function ConfirmCard({ pending, docked }: { pending: AwaitingConfirmation
   return (
     <Card className={cn("flex flex-col gap-2 p-3 text-sm", docked && "shadow-md")}>
       <CardHeader title={title} token={pending.token} docked={docked} />
+      {preview ? <PreviewFiles preview={preview} /> : null}
       <div className="flex gap-2">
         <Button size="sm" disabled={disabled} onClick={() => answer("approve")}>
           {answered === "approve" ? <Check className="mr-1 h-3.5 w-3.5" /> : null}
