@@ -94,15 +94,13 @@ beforeEach(async () => {
 });
 
 describe("an invoice and its credit note settled in one charge (#895)", () => {
-  it("the period run claims the invoice's Vorsteuer, reverses the credit note's share, and lists nothing unresolved", async () => {
+  it("the period run claims the net Vorsteuer in KZ 060, nothing in KZ 067, and lists nothing unresolved", async () => {
     await seedSettled();
     const { result } = await runUvaForPeriod(db as never, ME, Q3);
-    expect(result.kennzahlen["060"].value).toBe(234);
-    expect(result.kennzahlen["067"].value).toBe(-195);
+    expect(result.kennzahlen["060"].value).toBe(39);
+    expect(result.kennzahlen["067"]).toBeUndefined();
     expect(result.unresolved.filter((u) => u.transactionId === "t-charge")).toEqual([]);
-    expect(result.corrections).toEqual([
-      expect.objectContaining({ transactionId: "t-charge", status: "linked", paidByTransactionIds: ["t-charge"] }),
-    ]);
+    expect(result.corrections).toEqual([]);
   });
 
   it("the correction view names the charge as what paid the original", async () => {
@@ -232,8 +230,8 @@ describe("the pair is suggested for the charge (#895)", () => {
     const charge = (await db.collection("transactions").doc("t-charge").get()).data();
     expect([...((charge?.fileIds as string[] | undefined) ?? [])].sort()).toEqual(["f-credit", "f-invoice"]);
     const { result } = await runUvaForPeriod(db as never, ME, Q3);
-    expect(result.kennzahlen["060"].value).toBe(234);
-    expect(result.kennzahlen["067"].value).toBe(-195);
+    expect(result.kennzahlen["060"].value).toBe(39);
+    expect(result.kennzahlen["067"]).toBeUndefined();
   });
 
   it("suggests nothing when the credit note is not linked to the invoice, or another Partner issued it", async () => {

@@ -111,7 +111,7 @@ export function deriveTransactionVat(
     );
     return {
       kind: "groups",
-      step: bookingSide(tx) === "purchase" ? "purchase-correction" : "sale-correction",
+      step: "invoice",
       groups: net.map((g) => ({ ...g, gross: g.net + g.vat })),
       foreignVat: [],
       nonClaimableVat: [],

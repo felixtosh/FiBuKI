@@ -93,15 +93,14 @@ describe("an Invoice Correction settled with its original in one charge (#895)",
     });
   });
 
-  it("claims the original's Vorsteuer and reverses the correction's share, and lists nothing unresolved", () => {
+  it("claims the net Vorsteuer in KZ 060, nothing in KZ 067, and lists nothing unresolved", () => {
     const report = uvaFor([charge], [invoice(), creditNote()]);
-    expect(report.kennzahlen["060"].value).toBe(234);
-    expect(report.kennzahlen["067"].value).toBe(-195);
+    expect(report.kennzahlen["060"].value).toBe(39);
+    expect(report.kennzahlen["067"]).toBeUndefined();
     expect(report.totalInputVat).toBe(39);
     expect(report.unresolved).toEqual([]);
-    expect(report.corrections).toEqual([
-      expect.objectContaining({ transactionId: "t-charge", status: "linked", corrected: [{ rate: 20, net: 975, vat: 195 }] }),
-    ]);
+    // Nothing claimed was ever corrected: the original was never paid alone.
+    expect(report.corrections).toEqual([]);
   });
 
   it("books the charge as a purchase of what is left, for the export and the per-line VAT", () => {

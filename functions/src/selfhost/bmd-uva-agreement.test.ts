@@ -58,6 +58,40 @@ function linkedCorrection(
   };
 }
 
+/**
+ * An original and its Invoice Correction settled in one payment (#895): the
+ * line pays the original's total less the correction's.
+ */
+function settled(
+  kind: "purchase" | "sale",
+  amount: number,
+  original: { gross: number; claimed: Array<{ rate: number; net: number; vat: number }> },
+  correctionGross: number,
+): Fixture {
+  return {
+    name: `${kind} settled with its Invoice Correction in one payment`,
+    tx: {
+      id: "t",
+      date: DATE,
+      amount,
+      fileIds: ["f1", "f2"],
+      correction: {
+        status: "linked",
+        kind,
+        basis: "link",
+        original: { fileId: "f1", paidByTransactionIds: ["t"], ...original },
+        priorCorrected: [],
+        correctionFileId: "f2",
+        settlement: { correctionGross, correctionFileIds: ["f2"] },
+      },
+    },
+    files: [
+      { id: "f1", fileName: "invoice.pdf", extractedAmount: original.gross, extractedVatPercent: 20 },
+      { id: "f2", fileName: "credit.pdf", extractedAmount: -correctionGross, extractedVatPercent: 20 },
+    ],
+  };
+}
+
 const withFile = (
   name: string,
   amount: number,
@@ -189,6 +223,8 @@ const FIXTURES: Fixture[] = [
     extractedVatAmount: -1000,
     extractedVatPercent: 20,
   }, { correction: linkedCorrection("sale") }),
+  settled("purchase", -234, { gross: 1404, claimed: [{ rate: 20, net: 1170, vat: 234 }] }, 1170),
+  settled("sale", 6000, { gross: 10000, claimed: [{ rate: 20, net: 8333, vat: 1667 }] }, 4000),
   withFile("purchase refund, unlinked (defaults to 20% revenue)", 3000, {
     extractedAmount: -3000,
     extractedVatAmount: -500,
@@ -292,6 +328,26 @@ describe("bmd/uva agreement (#580): only an invoice carries Vorsteuer", () => {
       expect(reportVatCents(f)).toBe(vat);
     });
   }
+});
+
+describe("bmd/uva agreement (#895): an invoice settled with its correction in one charge", () => {
+  const purchase = settled("purchase", -234, { gross: 1404, claimed: [{ rate: 20, net: 1170, vat: 234 }] }, 1170);
+  const sale = settled("sale", 6000, { gross: 10000, claimed: [{ rate: 20, net: 8333, vat: 1667 }] }, 4000);
+
+  it("claims the net Vorsteuer in KZ 060 and nothing in KZ 067, as the export books it", () => {
+    const report = uvaReportFor(purchase);
+    expect(report.kennzahlen["060"].value).toBe(39);
+    expect(report.kennzahlen["067"]).toBeUndefined();
+    expect(exportVatCents(purchase)).toBe(39);
+  });
+
+  it("owes the net tax of a settled sale in the ordinary Kennzahlen, as the export books it", () => {
+    const report = uvaReportFor(sale);
+    expect(report.kennzahlen["000"].value).toBe(5000);
+    expect(report.kennzahlen["022"].value).toBe(5000);
+    expect(report.totalOutputVat).toBe(1000);
+    expect(exportVatCents(sale)).toBe(1000);
+  });
 });
 
 describe("bmd/uva agreement (#66)", () => {

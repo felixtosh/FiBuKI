@@ -32,13 +32,17 @@ The rules:
    so a blocked period never understates.
 5. **A correction settled with its original pays the original.** A supplier may credit
    part of an invoice it never charged and charge the difference once (#895). When one
-   Transaction carries the original and only corrections linked to it, nothing paid the
-   original on the other side of the bank, and its amount is the original's total less the
-   corrections', the original counts as paid by that Transaction at its full total. The
-   line claims what the original claimed (or owes what it owed) and reverses the
-   corrections' share of it, both on that line and in its period, by the formula of
-   rule 3. Matching proposes such a pair as a Combined Match and never connects it by
-   itself.
+   Transaction carries the original and only corrections linked to it, all in EUR and of
+   one Partner, the original sits on no other Transaction, and the amount is the
+   original's total less the corrections', the original counts as paid by that
+   Transaction. The line is then an ordinary payment, not a correction: under
+   Istbesteuerung Vorsteuer is deducted on payment (§ 12 Abs 1 Z 1 lit b UStG), and the
+   original was never paid alone, so nothing was deducted that a correction could
+   reverse. A purchase claims the net Vorsteuer (the original's less the corrections'
+   share, by the formula of rule 3) in KZ 060 and nothing in KZ 067; a sale owes the net
+   base and tax in KZ 000 and the rate fields. Both book in the bank line's period, as
+   the BMD Export books the line. Matching proposes such a pair as a Combined Match and
+   never connects it by itself.
 
 ## Considered options
 

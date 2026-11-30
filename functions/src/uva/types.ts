@@ -349,9 +349,8 @@ export type UvaCorrection =
       /**
        * The original and its correction were settled against each other in
        * this one payment (#895): the line pays the original's total less the
-       * corrections, so it claims (or owes) what the original did and
-       * reverses the corrections' share of it, both on this line. Absent on
-       * a refund.
+       * corrections, and books once, net, as an ordinary purchase or sale
+       * (ADR-0010 rule 5). Absent on a refund.
        */
       settlement?: SettledCorrection | null;
     }

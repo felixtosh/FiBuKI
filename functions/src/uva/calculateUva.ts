@@ -404,11 +404,14 @@ export function calculateUva(input: UvaCalculationInput): UvaReportResult {
   }
 
   /**
-   * An original settled with its corrections on one payment (#895). The line
-   * pays the original, so a purchase claims the original's Vorsteuer in KZ
-   * 060 and reverses the corrections' share of it in KZ 067, as a refund of
-   * that size would; a sale owes what the original owed less what its
-   * corrections give back, in KZ 000 and the rate fields.
+   * An original settled with its corrections on one payment (#895). Under
+   * Istbesteuerung Vorsteuer is deducted on payment (§ 12 Abs 1 Z 1 lit b
+   * UStG), and the original was never paid alone: nothing was deducted that
+   * a correction could reverse. So the line books once, net, as the ordinary
+   * payment it is: a purchase claims the original's Vorsteuer less the
+   * corrections' share in KZ 060, nothing in KZ 067; a sale owes the net base
+   * and tax in KZ 000 and the rate fields, a 0% part where any 0% sale
+   * belongs. It is no correction entry.
    */
   function applySettlement(
     tx: UvaTransaction,
@@ -416,29 +419,17 @@ export function calculateUva(input: UvaCalculationInput): UvaReportResult {
     correctionGross: number
   ) {
     const s = settlementAmounts(c.original.claimed, c.original.gross, correctionGross, c.priorCorrected);
-    recordCorrection(tx, c, s.reversed);
-    const claimedVat = s.claimed.reduce((sum, g) => sum + g.vat, 0);
-    const reversedVat = s.reversed.groups.reduce((sum, g) => sum + g.vat, 0);
-    if (c.kind === "purchase") {
-      if (claimedVat !== 0) addKz("060", claimedVat, "purchase-correction");
-      if (reversedVat !== 0) addKz("067", -reversedVat, "purchase-correction");
-      totalInputVat += claimedVat - reversedVat;
-      recordDerivation(tx, { step: "purchase-correction", inputVat: claimedVat - reversedVat });
-      return;
-    }
-    // A sale owes what is left, booked like any sale so a 0% part lands
-    // where a 0% sale belongs (KZ 011, or off the form for a service abroad).
     applyGroups(
       tx,
       {
         ok: true,
-        step: "sale-correction",
+        step: "invoice",
         groups: s.net.map((g) => ({ ...g, gross: g.net + g.vat })),
         foreignVat: [],
         nonClaimableVat: [],
         fxConversions: [],
       },
-      true,
+      c.kind === "sale",
       null
     );
   }
