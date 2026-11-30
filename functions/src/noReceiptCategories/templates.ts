@@ -54,8 +54,8 @@ export const NO_RECEIPT_CATEGORY_TEMPLATES: NoReceiptCategoryTemplate[] = [
     // and reaches no Kennzahl (#883). Unlike Private, it stays in the books.
     id: "compensation-grants",
     name: "Compensation & Grants (no VAT)",
-    description: "Business income that pays for no goods or service: compensation, damages, public grants",
-    helperText: "e.g., EU flight delay compensation, insurance payouts, damages, public grants. Not for payments for goods or services you sold.",
+    description: "Business income that pays for no goods or service: compensation, damages, public grants with no service in return",
+    helperText: "e.g., EU flight delay compensation, insurance payouts, damages, public grants with no service in return (öffentliche Förderungen ohne Gegenleistung). Not for payments for goods or services you sold, nor for a grant or subsidy tied to a service you provide.",
     vatTreatment: "exempt-class",
     direction: "in",
     // A Partner that once paid compensation also pays for services: its next
