@@ -57,6 +57,8 @@ Only a cent-exact amount within three days reaches the auto threshold.
   with nothing to undo.
 - A Platform's noise in a bank line (`MKTP`, `PENDING`) is a generic banking term and no
   longer reaches a Partner name comparison.
-- A Transaction with no Partner yet can still be filled with the seller by the payee rule
-  (ADR-0011) once every File on it names the same seller. Telling that rule about
-  Platforms is a separate decision.
+- A Platform's charge is never filled from its Files by the payee rule (ADR-0011), even
+  when every File names the same seller. The seller is not the payee, and a seller on the
+  line would match the next charge of that Platform against one seller. The line keeps no
+  Partner until Partner matching gives it the Platform. A seller such a line took before
+  this rule goes when one of its Files is disconnected.

@@ -133,7 +133,9 @@ export async function partnerRevertForRemovedConnection(
     .filter((s) => s.exists && s.data()?.userId === userId && !s.data()?.deletedAt)
     .map((s) => s.data() as FilePartnerRef);
 
-  const fill = payeeFillFromFiles({ partnerId: null }, remaining);
+  // The bank line goes along: a Platform's charge is never filled from its
+  // Files (#887), so a seller it took before that rule goes here.
+  const fill = payeeFillFromFiles({ ...txData, partnerId: null }, remaining);
   if (fill && fill.partnerId === txData.partnerId) return none;
 
   const fileName = typeof fileData.fileName === "string" && fileData.fileName ? fileData.fileName : fileId;
