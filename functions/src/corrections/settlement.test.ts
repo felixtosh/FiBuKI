@@ -11,7 +11,7 @@
 import { describe, it, expect } from "vitest";
 import { resolveCorrections, type CorrectionFileRecord } from "./resolveCorrections";
 import { calculateUva, RECONCILE_TOLERANCE_CENTS } from "../uva/calculateUva";
-import { SETTLEMENT_TOLERANCE_CENTS } from "./settledPair";
+import { SETTLEMENT_TOLERANCE_CENTS, settledPair } from "./settledPair";
 import { summarizeConnectedFiles } from "../matching/coverage";
 import { buildUvaTransactions, type TransactionRecord } from "../uva/adapter";
 import { deriveTransactionVat } from "../uva/transactionVat";
@@ -257,6 +257,15 @@ describe("an Invoice Correction settled with its original in one charge (#895)",
       ]),
     }).get("t-paid");
     expect(c).toMatchObject({ status: "unlinked", reason: "original-unpaid" });
+  });
+
+  it("reads a Partner nobody stated as not settled, in the shared predicate", () => {
+    const docs = [
+      { fileId: "f-invoice", payment: 1404, transactionIds: ["t-charge"] },
+      { fileId: "f-credit", payment: -1170, correctsFileId: "f-invoice" },
+    ];
+    expect(settledPair(-234, docs)).toBeNull();
+    expect(settledPair(-234, docs.map((d) => ({ ...d, partnerId: "p-soft" })))).not.toBeNull();
   });
 
   it("reads the settlement with the UVA's reconcile tolerance", () => {

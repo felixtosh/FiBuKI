@@ -168,7 +168,7 @@ export interface ConnectedFileAmount {
    */
   correctsFileId?: string | null;
   transactionIds?: string[] | null;
-  /** Its Partner, which a settlement's documents share. Undefined when unknown. */
+  /** Its Partner, which a settlement's documents share; without one nothing settles. */
   partnerId?: string | null;
 }
 

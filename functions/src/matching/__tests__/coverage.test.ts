@@ -430,8 +430,8 @@ describe("deriveOutstanding", () => {
 });
 
 describe("an invoice and its correction settled on one line (#895)", () => {
-  const invoice = { fileId: "f-invoice", payment: 1404, extractionPending: false };
-  const credit = { fileId: "f-credit", payment: -1170, extractionPending: false, correctsFileId: "f-invoice" };
+  const invoice = { fileId: "f-invoice", payment: 1404, extractionPending: false, partnerId: "p-soft" };
+  const credit = { fileId: "f-credit", payment: -1170, extractionPending: false, correctsFileId: "f-invoice", partnerId: "p-soft" };
 
   it("nets the correction off its original, so the line is documented to the cent", () => {
     const { documentedAmount } = summarizeConnectedFiles([invoice, credit], -234);
@@ -464,6 +464,9 @@ describe("an invoice and its correction settled on one line (#895)", () => {
     expect(summarizeConnectedFiles([usd(invoice), usd(credit)], -234).documentedAmount).toBe(2574);
     expect(
       summarizeConnectedFiles([{ ...invoice, partnerId: "p-a" }, { ...credit, partnerId: "p-b" }], -234).documentedAmount
+    ).toBe(2574);
+    expect(
+      summarizeConnectedFiles([{ ...invoice, partnerId: null }, { ...credit, partnerId: null }], -234).documentedAmount
     ).toBe(2574);
   });
 
