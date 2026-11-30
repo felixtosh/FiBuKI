@@ -368,13 +368,15 @@ describe("case 1: a refund with no credit note gets its original purchase File (
   });
 });
 
+const AMAZON_EU = { name: "Amazon EU S.à r.l.", vatId: "LU20260743", address: null };
+
 describe("#888: a Platform's refund line gets the seller's document", () => {
   beforeEach(async () => {
     await seedPartner("p-amzn", "Amazon", ["AMZN Mktp DE"]);
     await seedPartner("p-seller", "Shenzhen Lianchuang Trading Co., Ltd.");
   });
 
-  /** A marketplace seller's receipt naming Amazon, on the AMZN Mktp charge it paid. */
+  /** A marketplace seller's receipt Amazon wrote in the seller's name, on the AMZN Mktp charge it paid. */
   async function seedPaidSellerOrder(fileId: string, chargeId: string, date: string, amount: number, extra = {}) {
     await seedFile(fileId, {
       extractedAmount: amount,
@@ -382,7 +384,8 @@ describe("#888: a Platform's refund line gets the seller's document", () => {
       extractedVatPercent: 20,
       extractedDate: day(date),
       extractedPartner: "Shenzhen Lianchuang Trading Co., Ltd.",
-      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nBestellt über Amazon.de",
+      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nAusgestellt von Amazon EU S.à r.l.",
+      extractedInvoicingAgent: AMAZON_EU,
       partnerId: "p-seller",
       transactionMatchComplete: true,
       ...extra,
@@ -428,7 +431,8 @@ describe("#888: a Platform's refund line gets the seller's document", () => {
       extractedVatPercent: 20,
       extractedDate: day("2025-11-13"),
       extractedPartner: "Shenzhen Lianchuang Trading Co., Ltd.",
-      extractedText: "Verkauft von Shenzhen Lianchuang Trading Co., Ltd.\nBestellt über Amazon.de",
+      extractedText: "Verkauft von Shenzhen Lianchuang Trading Co., Ltd.\nAusgestellt von Amazon EU S.à r.l.",
+      extractedInvoicingAgent: AMAZON_EU,
       partnerId: "p-seller",
     });
     await seedLine("t-charge", "2025-11-14", -3008, { name: "AMZN Mktp DE*482T24AF5", partnerId: "p-amzn" });
@@ -440,7 +444,10 @@ describe("#888: a Platform's refund line gets the seller's document", () => {
   });
 
   it("finds the receipt of a seller the User always pays through Amazon, though it names no Platform (#880)", async () => {
-    const plain = { extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd." };
+    const plain = {
+      extractedText: "Rechnung\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nBestellt über Amazon.de",
+      extractedInvoicingAgent: null,
+    };
     await seedPaidSellerOrder("f-old-1", "t-old-1", "2025-10-01", 1299, plain);
     await seedPaidSellerOrder("f-old-2", "t-old-2", "2025-10-08", 4550, plain);
     await seedPaidSellerOrder("f-seller", "t-charge", "2025-11-13", 3008, plain);
@@ -494,7 +501,8 @@ describe("#888: a Platform's refund line gets the seller's document", () => {
       extractedDate: day("2025-12-10"),
       extractedSelfDesignation: "Gutschrift",
       extractedPartner: "Shenzhen Lianchuang Trading Co., Ltd.",
-      extractedText: "Gutschrift\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nBestellt über Amazon.de",
+      extractedText: "Gutschrift\nVerkauft von Shenzhen Lianchuang Trading Co., Ltd.\nAusgestellt von Amazon EU S.à r.l.",
+      extractedInvoicingAgent: AMAZON_EU,
       partnerId: "p-seller",
       correctionLink: { fileId: "f-seller", setBy: "auto" },
     });
