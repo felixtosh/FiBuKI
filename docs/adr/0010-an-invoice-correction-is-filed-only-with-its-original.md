@@ -32,10 +32,12 @@ The rules:
    so a blocked period never understates.
 5. **A correction settled with its original pays the original.** A supplier may credit
    part of an invoice it never charged and charge the difference once (#895). When one
-   Transaction carries the original and only corrections linked to it, all in EUR and of
-   one Partner, the original sits on no other Transaction, and the amount is the
-   original's total less the corrections', the original counts as paid by that
-   Transaction. The line is then an ordinary payment, not a correction: under
+   Transaction carries the original and only corrections linked to it by a stored
+   correction link, all in EUR and of one known Partner, the original sits on no other
+   Transaction, and the amount is the original's total less the corrections', the
+   original counts as paid by that Transaction. A Receipt that pays the original counts
+   as part of it, not as a third document. An Invoice Correction FiBuKI issued carries no
+   stored link and is not settled this way. The line is then an ordinary payment, not a correction: under
    Istbesteuerung Vorsteuer is deducted on payment (§ 12 Abs 1 Z 1 lit b UStG), and the
    original was never paid alone, so nothing was deducted that a correction could
    reverse. A purchase claims the net Vorsteuer (the original's less the corrections'
